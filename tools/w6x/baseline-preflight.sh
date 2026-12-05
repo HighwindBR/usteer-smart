@@ -49,7 +49,9 @@ for f in /lib/apk/packages/usteer.*; do
 done
 cp -p "$B/$OLD" "$B/$NEW" "$R/tmp/"
 lab() { apk --root "$R" --no-network --no-cache "$@"; }
-lab_add() { lab --allow-untrusted add --no-scripts --no-commit-hooks "$@"; }
+# Local APKs are deliberately offline; the temporary root has no package cache.
+# This override is restricted to the disposable root, never the live system.
+lab_add() { lab --allow-untrusted --force-non-repository add --no-scripts --no-commit-hooks "$@"; }
 snapshot() { apk info -v > "$T/live.unsorted"; sort "$T/live.unsorted" > "$T/live.$1"; }
 lab_snapshot() { lab info -v > "$T/lab.unsorted"; sort "$T/lab.unsorted" > "$T/lab.$1"; }
 snapshot before
