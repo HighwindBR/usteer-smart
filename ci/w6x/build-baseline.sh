@@ -26,18 +26,29 @@ cp feeds.buildinfo "$out/"
 mkdir sdk
 tar --zstd -xf "$sdkname" -C sdk --strip-components=1
 cd sdk
-cp "$work/feeds.buildinfo" feeds.conf
-# Only packages feed is needed in addition to SDK core packages.
-./scripts/feeds update packages
+# The release manifest lists external feeds, but the SDK's own default
+# configuration also supplies the pinned OpenWrt base source tree.
+awk '$1 ~ /^src-git/ && ($2 == "base" || $3 == "base") {print}' feeds.conf.default > feeds.conf
+test "$(wc -l < feeds.conf)" -eq 1
+cat "$work/feeds.buildinfo" >> feeds.conf
+cp feeds.conf "$out/feeds.conf"
+./scripts/feeds update base packages
+base_rev="$(git -C feeds/base rev-parse HEAD)"
+printf '%s\n' "$base_rev" > "$out/base-feed-commit.txt"
+[[ "$base_rev" == 981c978eff* ]]
 test "$(git -C feeds/packages rev-parse HEAD)" = 093d551675b1119a06ef224d419905e8d6b2af1a
-./scripts/feeds install -p packages libpcap
+./scripts/feeds install -p base libpcap libubox libubus libblobmsg-json libnl-tiny libjson-c
 mkdir -p package/usteer-ng/src
 cp "$repo/ci/w6x/Makefile" package/usteer-ng/Makefile
 tar -xf "$work/source.tar" -C package/usteer-ng/src
 touch .config
 sed -i '/^CONFIG_PACKAGE_usteer-ng=/d; /^# CONFIG_PACKAGE_usteer-ng is not set$/d' .config
 printf '\nCONFIG_PACKAGE_usteer-ng=m\n' >> .config
-make defconfig
+make defconfig 2>&1 | tee "$out/defconfig.log"
+if grep -E "WARNING:.*package/usteer-ng/Makefile.*does not exist" "$out/defconfig.log"; then
+    echo "Missing usteer-ng dependencies in SDK feed metadata" >&2
+    exit 1
+fi
 grep -Fx 'CONFIG_PACKAGE_usteer-ng=m' .config
 make -j2 package/usteer-ng/compile V=s 2>&1 | tee "$out/compile.log"
 mapfile -t apks < <(find bin -type f -name 'usteer-ng-*.apk' -print)
