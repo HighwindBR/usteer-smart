@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+trap 'rc=$?; printf "ERROR: line %s (exit %s): %s\n" "$LINENO" "$rc" "$BASH_COMMAND" >&2' ERR
 repo="$(git rev-parse --show-toplevel)"
 base=081a655bbcb97964481c593eb461ece6e7823e1e
 url=https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic
@@ -35,9 +36,19 @@ cp feeds.conf "$out/feeds.conf"
 ./scripts/feeds update base packages
 base_rev="$(git -C feeds/base rev-parse HEAD)"
 printf '%s\n' "$base_rev" > "$out/base-feed-commit.txt"
-[[ "$base_rev" == 981c978eff* ]]
-test "$(git -C feeds/packages rev-parse HEAD)" = 093d551675b1119a06ef224d419905e8d6b2af1a
-./scripts/feeds install -p base libpcap libubox libubus libblobmsg-json libnl-tiny libjson-c
+# The SDK release commit follows the displayed firmware revision by one
+# release-metadata-only commit. Preserve the exact SDK source pin.
+expected_base=64900e756efa667774214f9c6b17c113222e01f7
+printf 'SDK base: expected=%s actual=%s\n' "$expected_base" "$base_rev"
+test "$base_rev" = "$expected_base"
+packages_rev="$(git -C feeds/packages rev-parse HEAD)"
+printf 'Packages feed: %s\n' "$packages_rev" | tee "$out/packages-feed-commit.txt"
+test "$packages_rev" = 093d551675b1119a06ef224d419905e8d6b2af1a
+./scripts/feeds install -p base libpcap libubox libubus libblobmsg-json libnl-tiny libjson-c 2>&1 | tee "$out/feed-install.log"
+# Verify the core package recipes are actually available through the SDK.
+for recipe in libs/libpcap libs/libubox system/ubus libs/libnl-tiny libs/libjson-c; do
+    test -f "feeds/base/$recipe/Makefile"
+done
 mkdir -p package/usteer-ng/src
 cp "$repo/ci/w6x/Makefile" package/usteer-ng/Makefile
 tar -xf "$work/source.tar" -C package/usteer-ng/src
@@ -54,7 +65,14 @@ make -j2 package/usteer-ng/compile V=s 2>&1 | tee "$out/compile.log"
 mapfile -t apks < <(find bin -type f -name 'usteer-ng-*.apk' -print)
 test "${#apks[@]}" -eq 1
 cp "${apks[0]}" "$out/"
-binary="$(find build_dir -type f -name usteerd -path '*/usteer-ng-0.0.1/usteerd' -print -quit)"
+# SDK autoremove can delete uninstalled build products; prefer packaged ELF.
+binary="$(find build_dir -type f -path '*/usteer-ng-0.0.1/.pkgdir/usteer-ng/sbin/usteerd' -print -quit)"
+if [ -z "$binary" ]; then
+    binary="$(find build_dir -type f -path '*/usteer-ng-0.0.1/usteerd' -print -quit)"
+fi
+if [ -z "$binary" ]; then
+    binary="$(find staging_dir -type f -path '*/root-mediatek/sbin/usteerd' -print -quit)"
+fi
 test -n "$binary"
 readelf -h -l -d "$binary" > "$out/usteerd-elf.txt"
 grep -q AArch64 "$out/usteerd-elf.txt"
