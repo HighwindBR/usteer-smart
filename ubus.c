@@ -266,8 +266,13 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 
 	/* Validate known fields before changing live state. Unknown keys
 	 * remain ignored for compatibility with existing clients. */
-	if (!msg || blobmsg_parse(config_policy, __CFG_MAX, tb, blob_data(msg), blob_len(msg)))
+	/* libubox rejects zero-length input; an empty request has no fields. */
+	memset(tb, 0, sizeof(tb));
+	rem = 0;
+	if (msg && blob_len(msg) &&
+	    blobmsg_parse(config_policy, __CFG_MAX, tb, blob_data(msg), blob_len(msg)))
 		return UBUS_STATUS_INVALID_ARGUMENT;
+	if (msg) {
 	blob_for_each_attr(cur, msg, rem) {
 		if (!blobmsg_check_attr_len(cur, true, rem))
 			return UBUS_STATUS_INVALID_ARGUMENT;
@@ -283,9 +288,10 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 	}
 	if (rem)
 		return UBUS_STATUS_INVALID_ARGUMENT;
+	}
 	for (i = 0; i < __CFG_MAX; i++) {
 		if (tb[i] && config_data[i].type == CFG_ARRAY_CB &&
-		    !blobmsg_check_attr_list(tb[i], BLOBMSG_TYPE_STRING))
+		    !blobmsg_check_attr_list_len(tb[i], BLOBMSG_TYPE_STRING, blob_raw_len(tb[i])))
 			return UBUS_STATUS_INVALID_ARGUMENT;
 	}
 	if (tb[CFG_aggressiveness] &&

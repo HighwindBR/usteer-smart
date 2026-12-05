@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+repo="$(git rev-parse --show-toplevel)"
+out="$repo/w6x-integration-output"
+mkdir -p "$out"
+exec > >(tee "$out/lab-build.log") 2>&1
+work="$(mktemp -d /tmp/usteer-lab.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+trap 'printf "ERROR: line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
+prefix="$work/prefix"
+socket="$work/sock/ubus.sock"
+mkdir -p "$prefix" "$work/sock" "$work/acl" "$work/baseline" "$work/candidate"
+baseline=081a655bbcb97964481c593eb461ece6e7823e1e
+candidate="$(git -C "$repo" rev-parse HEAD)"
+ubox=7dd127841e82eb1cfb61185da37dde7b9bd9ba6d
+ubus=24864e7840b3a02a9ef76284a373f6b2f00b8a9b
+printf 'baseline=%s\ncandidate=%s\nlibubox=%s\nubus=%s\n' "$baseline" "$candidate" "$ubox" "$ubus" > "$out/source-pins.txt"
+cc --version > "$out/native-compiler.txt"
+uname -a >> "$out/native-compiler.txt"
+fetch_pin() {
+    local name="$1" pin="$2"
+    git init -q "$work/$name"
+    git -C "$work/$name" fetch --no-tags --depth=1 "https://github.com/openwrt/$name.git" "$pin"
+    git -C "$work/$name" checkout --detach FETCH_HEAD
+    test "$(git -C "$work/$name" rev-parse HEAD)" = "$pin"
+}
+fetch_pin libubox "$ubox"
+fetch_pin ubus "$ubus"
+# Only test dependency modification: bind the default RPC socket to this disposable lab.
+# Neither tested usteerd source tree is modified.
+grep -Fx 'SET(UBUS_UNIX_SOCKET "/var/run/ubus/ubus.sock")' "$work/ubus/CMakeLists.txt"
+sed -i "s@SET(UBUS_UNIX_SOCKET \"/var/run/ubus/ubus.sock\")@SET(UBUS_UNIX_SOCKET \"$socket\")@" "$work/ubus/CMakeLists.txt"
+git -C "$work/ubus" diff > "$out/private-socket.patch"
+cmake -S "$work/libubox" -B "$work/libubox-build" \
+    -DCMAKE_INSTALL_PREFIX="$prefix" -DBUILD_LUA=OFF -DBUILD_EXAMPLES=OFF -DABIVERSION=20260213
+cmake --build "$work/libubox-build" -j2
+cmake --install "$work/libubox-build"
+export LD_LIBRARY_PATH="$prefix/lib"
+cmake -S "$work/ubus" -B "$work/ubus-build" \
+    -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_INSTALL_PREFIX="$prefix" \
+    -DCMAKE_INSTALL_RPATH="$prefix/lib" -DBUILD_LUA=OFF -DBUILD_EXAMPLES=OFF -DABIVERSION=20251202
+cmake --build "$work/ubus-build" -j2
+cmake --install "$work/ubus-build"
+git -C "$repo" archive "$baseline" | tar -xf - -C "$work/baseline"
+git -C "$repo" archive "$candidate" | tar -xf - -C "$work/candidate"
+for version in baseline candidate; do
+    # No radio/netlink backend: these tests exercise config RPC, not wireless policy.
+    cmake -S "$work/$version" -B "$work/$version-build" \
+        -DPKG_CONFIG=/bin/false -DCMAKE_PREFIX_PATH="$prefix" \
+        -DCMAKE_C_FLAGS="-I$prefix/include -fsanitize=undefined -fno-sanitize-recover=all" \
+        -DCMAKE_EXE_LINKER_FLAGS="-L$prefix/lib -Wl,-rpath,$prefix/lib -fsanitize=undefined"
+    cmake --build "$work/$version-build" --target usteerd -j2
+    ldd "$work/$version-build/usteerd" > "$out/$version-ldd.txt"
+done
+cc -std=gnu99 -Wall -Wextra -Werror -I"$prefix/include" \
+    "$repo/tests/ubus_duplicate.c" -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" \
+    -lubus -lubox -o "$work/duplicate"
+# ubusd ACL authorization expects uid 0 for unrestricted configuration calls.
+# Private socket, empty ACL directory, no hostapd, no connection to a live OpenWrt.
+sudo env LD_LIBRARY_PATH="$prefix/lib" UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+    python3 "$repo/tests/ubus_regression.py" "$work" "$out"

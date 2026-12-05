@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Real native ubusd/usteerd integration tests; never connects to a live router."""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+work, out = map(pathlib.Path, sys.argv[1:3])
+socket = work / "sock" / "ubus.sock"
+ubus = work / "prefix/bin/ubus"
+ubusd = work / "prefix/sbin/ubusd"
+cases = []
+os.umask(0o022)
+
+def record(name, **data):
+    row = {"case": name, **data}
+    cases.append(row)
+    print(json.dumps(row, sort_keys=True), flush=True)
+    (out / "regression-results.json").write_text(json.dumps(cases, indent=2) + "\n")
+
+def require(ok, name, **data):
+    record(name, passed=bool(ok), **data)
+    if not ok:
+        raise AssertionError(name)
+
+def rpc(method, payload=None, expect_ok=True):
+    cmd = [str(ubus), "-s", str(socket), "-t", "3", "call", "usteer", method]
+    if payload is not None:
+        cmd.append(json.dumps(payload))
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+    record("rpc:" + method, payload=payload, rc=p.returncode, stdout=p.stdout, stderr=p.stderr)
+    if expect_ok:
+        assert p.returncode == 0, (cmd, p.stderr)
+    else:
+        assert p.returncode != 0 and "Invalid argument" in p.stderr, (cmd, p.returncode, p.stderr)
+    return json.loads(p.stdout) if p.stdout.strip() else None
+
+def cfg():
+    return rpc("get_config")
+
+def stop(p):
+    if p is not None and p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait(timeout=4)
+
+def ready(p, args):
+    for _ in range(50):
+        assert p.poll() is None, "service exited before readiness"
+        q = subprocess.run(args, capture_output=True, timeout=5)
+        if q.returncode == 0:
+            return
+        time.sleep(0.1)
+    raise AssertionError("service readiness timeout")
+
+def seed():
+    rpc("set_config", {
+        "local_mode": True, "syslog": False, "debug_level": 2,
+        "aggressiveness": 1, "ssid_list": ["lab-ssid"],
+        "event_log_types": ["signal_kick", "auth_req_deny"],
+        "aggressiveness_mac_list": ["02:00:00:00:00:01,1"],
+        "interfaces": [], "band_steering_interval": 120000,
+        "roam_scan_snr": 0, "roam_trigger_snr": 0,
+        "local_sta_update": 1000, "node_up_script": "/bin/false",
+    })
+    c = cfg()
+    require(c.get("ssid_list") == ["lab-ssid"] and c.get("aggressiveness_mac_list") ==
+            ["02:00:00:00:00:01,1"] and set(c.get("event_log_types", [])) ==
+            {"signal_kick", "auth_req_deny"}, "seed verified", config=c)
+    return c
+
+def baseline_tests():
+    c = cfg()
+    require(c["aggressiveness"] == 3 and c["band_steering_interval"] == 30000
+            and c["roam_scan_snr"] == -65, "baseline defaults", config=c)
+    before = seed()
+    rpc("update_config", {"aggressiveness": 0})
+    after = cfg()
+    require(after["aggressiveness"] == 0 and not after.get("ssid_list") and
+            not after.get("aggressiveness_mac_list"), "baseline list loss reproduced",
+            before=before, after=after)
+
+def candidate_tests():
+    c = cfg()
+    require(c["aggressiveness"] == 1 and c["band_steering_interval"] == 0
+            and c["roam_scan_snr"] == 0, "candidate safe defaults", config=c)
+    before = seed()
+    rpc("update_config", {"aggressiveness": 0})
+    expected = dict(before, aggressiveness=0)
+    require(cfg() == expected, "partial scalar update preserves all other fields")
+    rpc("update_config", {})
+    require(cfg() == expected, "empty update is a no-op")
+    rpc("update_config", {"unknown_future_field": "ignored"})
+    require(cfg() == expected, "unknown field compatibility")
+    rpc("update_config", {"ssid_list": ["one", "two"]})
+    expected["ssid_list"] = ["one", "two"]
+    require(cfg() == expected, "explicit replacement preserves other fields")
+    for payload in [
+        {"aggressiveness": 5}, {"aggressiveness": -1}, {"aggressiveness": "1"},
+        {"local_sta_update": 0}, {"local_sta_update": -1},
+        {"ssid_list": [7]}, {"ssid_list": "bad"},
+        {"event_log_types": [False]}, {"interfaces": [1]},
+        {"aggressiveness_mac_list": ["bad"]},
+        {"aggressiveness_mac_list": ["02:00:00:00:00:01,5"]},
+        {"aggressiveness_mac_list": ["02:00:00:00:00:01,1" + "A" * 1024]},
+        {"debug_level": 3, "aggressiveness": 99},
+    ]:
+        rpc("update_config", payload, expect_ok=False)
+        require(cfg() == expected, "rejection leaves complete config unchanged", payload=payload)
+    rpc("set_config", {"local_mode": True, "ssid_list": ["bad"], "aggressiveness": 99}, expect_ok=False)
+    require(cfg() == expected, "invalid full reset does not mutate existing config")
+    p = subprocess.run([str(work / "duplicate"), str(socket)], capture_output=True, text=True, timeout=5)
+    require(p.returncode == 0, "binary duplicate RPC rejected", stdout=p.stdout, stderr=p.stderr)
+    require(cfg() == expected, "duplicate rejection leaves config unchanged")
+    rpc("update_config", {"ssid_list": [], "aggressiveness_mac_list": [], "event_log_types": []})
+    after = cfg()
+    require(not after.get("ssid_list") and not after.get("aggressiveness_mac_list")
+            and not after["event_log_types"], "explicit empty arrays clear lists")
+    for key in ("ssid_list", "aggressiveness_mac_list", "event_log_types"):
+        expected.pop(key, None)
+        after.pop(key, None)
+    require(after == expected, "clearing lists preserves other fields")
+    seed()
+    rpc("set_config", {"local_mode": True, "syslog": False})
+    c = cfg()
+    require(c["aggressiveness"] == 1 and c["band_steering_interval"] == 0
+            and not c.get("ssid_list") and not c.get("aggressiveness_mac_list"),
+            "full replacement resets omitted scalars and owned lists", config=c)
+    for _ in range(10):
+        rpc("set_config", {"local_mode": True, "syslog": False,
+                           "ssid_list": ["repeat"], "aggressiveness_mac_list": ["02:00:00:00:00:01,2"]})
+    require(cfg().get("ssid_list") == ["repeat"], "repeated full resets remain responsive")
+
+for name, test in [("baseline", baseline_tests), ("candidate", candidate_tests)]:
+    broker = daemon = None
+    with (out / f"{name}-ubusd.log").open("w") as blog, (out / f"{name}-usteerd.log").open("w") as dlog:
+        try:
+            broker = subprocess.Popen([str(ubusd), "-A", str(work / "acl"), "-s", str(socket)],
+                                      stdout=blog, stderr=subprocess.STDOUT)
+            ready(broker, [str(ubus), "-s", str(socket), "-t", "1", "list"])
+            daemon = subprocess.Popen([str(work / f"{name}-build/usteerd")], stdout=dlog, stderr=subprocess.STDOUT)
+            ready(daemon, [str(ubus), "-s", str(socket), "-t", "1", "call", "usteer", "get_config"])
+            test()
+            require(daemon.poll() is None, name + " daemon alive after tests")
+        finally:
+            stop(daemon)
+            stop(broker)
+    require("runtime error:" not in (out / f"{name}-usteerd.log").read_text(), name + " UBSan log clean")
+record("complete", passed=True)
+print("PASS: baseline reproduction and candidate real ubus integration", flush=True)
