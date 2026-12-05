@@ -47,9 +47,13 @@ backup_check() {
 }
 stage_config() {
     d="$1"
-    mkdir -p "$d/uci-delta"
+    # -P sets CLI_FLAG_NOCOMMIT; -t changes the savedir without disabling commit.
+    # Refuse pending live UCI deltas before preparing the independent copy.
+    pending="$(uci changes usteer)" || return 1
+    [ -z "$pending" ] || die "Pending live UCI changes; review before staging"
+    mkdir -p "$d/uci-delta" "$d/verify-delta"
     cp -p "$B/usteer.config" "$d/usteer"
-    uci -c "$d" -P "$d/uci-delta" batch <<'EOF'
+    uci -c "$d" -t "$d/uci-delta" batch <<'EOF'
 set usteer.@usteer[0].aggressiveness='1'
 set usteer.@usteer[0].band_steering_signal_threshold='5'
 set usteer.@usteer[0].band_steering_interval='120000'
@@ -70,12 +74,24 @@ set usteer.@usteer[0].signal_diff_threshold='0'
 commit usteer
 EOF
     # No inherited per-MAC override may enable stronger policies.
-    if uci -c "$d" -P "$d/uci-delta" -q get 'usteer.@usteer[0].aggressiveness_mac_list' >/dev/null; then
-        uci -c "$d" -P "$d/uci-delta" delete 'usteer.@usteer[0].aggressiveness_mac_list'
-        uci -c "$d" -P "$d/uci-delta" commit usteer
+    if uci -c "$d" -t "$d/uci-delta" -q get 'usteer.@usteer[0].aggressiveness_mac_list' >/dev/null; then
+        uci -c "$d" -t "$d/uci-delta" delete 'usteer.@usteer[0].aggressiveness_mac_list'
+        uci -c "$d" -t "$d/uci-delta" commit usteer
     fi
-    [ "$(uci -c "$d" -P "$d/uci-delta" get 'usteer.@usteer[0].aggressiveness')" = 1 ]
+    # Verify the on-disk file using a second, empty savedir, not the editing cursor.
+    [ -z "$(uci -c "$d" -t "$d/uci-delta" changes usteer)" ] || die "Uncommitted staged UCI changes"
+    for pair in aggressiveness:1 band_steering_signal_threshold:5 band_steering_interval:120000 band_steering_min_snr:-60 link_measurement_interval:60000 steer_reject_timeout:300000 local_mode:1 assoc_steering:0 probe_steering:0 min_connect_snr:0 min_snr:0 load_kick_enabled:0 roam_scan_snr:0 roam_trigger_snr:0 initial_connect_delay:0 roam_trigger_interval:60000 signal_diff_threshold:0; do
+        key="${pair%%:*}"; value="${pair#*:}"
+        actual="$(uci -c "$d" -t "$d/verify-delta" get "usteer.@usteer[0].$key")" || return 1
+        [ "$actual" = "$value" ] || die "Persisted UCI $key=$actual expected $value"
+        grep -Eq "^[[:space:]]*option[[:space:]]+$key[[:space:]]+'?$value'?[[:space:]]*$" "$d/usteer" || die "Missing physical UCI option $key"
+    done
+    [ "$(uci -c "$d" -t "$d/verify-delta" get 'usteer.@usteer[0].ssid_list')" = "$(uci get 'usteer.@usteer[0].ssid_list')" ] || die "SSID list changed"
+    if uci -c "$d" -t "$d/verify-delta" -q get 'usteer.@usteer[0].aggressiveness_mac_list' >/dev/null; then
+        die "Unexpected per-station aggressiveness override"
+    fi
     cmp -s "$B/usteer.config" /etc/config/usteer
+    echo 'PASS: staged UCI persisted and independently verified'
 }
 check() {
     backup_check
@@ -99,8 +115,10 @@ check() {
         diff -u "$B/usteer.config" "$T/stage/usteer" || :
     else
         echo '=== STAGED UCI (diff unavailable) ==='
-        uci -c "$T/stage" -P "$T/stage/uci-delta" show usteer
+        uci -c "$T/stage" -t "$T/stage/uci-delta" show usteer
     fi
+    echo '=== PHYSICAL STAGED UCI ==='
+    cat "$T/stage/usteer"
     echo '=== LIVE SIMULATION (NO CHANGES) ==='
     plan "$T/install.plan" "usteer (2025.10.04~1d6524c6-r1)" "usteer-ng (0.0.1-r1)" "$B/$NEW" || die "Unexpected plan"
     echo 'PASS: live preflight; no package or configuration changed'
@@ -202,6 +220,8 @@ worker() {
     apk_local "$B/$NEW"
     hashcheck "$NEW_ELF" /sbin/usteerd
     restore_file "$S/stage/usteer" /etc/config/usteer
+    cmp -s "$S/stage/usteer" /etc/config/usteer
+    [ "$(uci -q get 'usteer.@usteer[0].aggressiveness')" = 1 ]
     rm -f /etc/config/usteer.apk-new
     pkglist "$S/current.packages"
     cmp -s "$S/expected.packages" "$S/current.packages"
