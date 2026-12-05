@@ -39,11 +39,11 @@ restore_enabled() {
     if [ "$(cat "$B/service-enabled")" = 1 ]; then "$INIT" enable; else "$INIT" disable; fi
 }
 backup_check() {
-    (cd "$B" && sha256sum -c SHA256SUMS)
-    hashcheck "$OLDHASH" "$B/$OLD"
-    hashcheck "$NEWHASH" "$B/$NEW"
-    hashcheck "$OLD_ELF" "$B/usteerd"
-    case "$(cat "$B/service-enabled")" in 0|1) ;; *) die "Invalid saved enable state";; esac
+    (cd "$B" && sha256sum -c SHA256SUMS) || return 1
+    hashcheck "$OLDHASH" "$B/$OLD" || return 1
+    hashcheck "$NEWHASH" "$B/$NEW" || return 1
+    hashcheck "$OLD_ELF" "$B/usteerd" || return 1
+    case "$(cat "$B/service-enabled")" in 0|1) ;; *) return 1;; esac
 }
 stage_config() {
     d="$1"
@@ -176,10 +176,11 @@ rollback() {
     state ROLLED_BACK
 }
 worker() {
-    # EXIT trap also handles failures during the replacement itself.
-    trap 'rc=$?; trap - EXIT; if [ "$(readstate)" != CONFIRMED ]; then if rollback; then :; else state ROLLBACK_FAILED; fi; fi; exit "$rc"' EXIT
+    # Before touching live state, failures must not restore a stale backup.
+    armed=0
+    trap 'rc=$?; trap - EXIT; if [ "$(readstate)" != CONFIRMED ]; then if [ "$armed" = 1 ]; then if rollback; then :; else state ROLLBACK_FAILED; fi; else state PRECHECK_FAILED; fi; fi; exit "$rc"' EXIT
     trap 'exit 1' HUP INT TERM
-    state INSTALLING
+    state PRECHECK
     backup_check
     hashcheck "$OLD_ELF" /sbin/usteerd
     cmp -s "$B/apk-world" /etc/apk/world
@@ -187,6 +188,10 @@ worker() {
     pkglist "$S/current.packages"
     cmp -s "$S/original.packages" "$S/current.packages"
     plan "$S/install.plan" "usteer (2025.10.04~1d6524c6-r1)" "usteer-ng (0.0.1-r1)" "$B/$NEW"
+    [ ! -f "$S/request-rollback" ]
+    [ ! -e /etc/config/usteer.apk-new ]
+    armed=1
+    state INSTALLING
     stop_service
     # Both package lifecycle scripts and commit hooks are suppressed.
     apk_local "$B/$NEW"
@@ -282,7 +287,7 @@ case "$1" in
         echo "Confirmation requested; verify final state with --status"
         ;;
     --rollback)
-        case "$(readstate)" in STARTING|INSTALLING|WAIT_CONFIRM) ;; *) die "No pending transaction; this mode only aborts a pending installation";; esac
+        case "$(readstate)" in STARTING|PRECHECK|INSTALLING|WAIT_CONFIRM) ;; *) die "No pending transaction; this mode only aborts a pending installation";; esac
         kill -0 "$(cat "$S/pid")" 2>/dev/null || die "Worker not running"
         : > "$S/request-rollback"
         echo "Rollback requested; verify final state with --status"
