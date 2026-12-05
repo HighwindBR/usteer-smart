@@ -40,7 +40,7 @@
 #define APMGR_PORT_STR		_STR(APMGR_PORT)
 #define APMGR_BUFLEN		(64 * 1024)
 
-#define DIV_ROUND_UP(n,d) (((n) + (d) - 1) / (d))
+#define DIV_ROUND_UP(n,d) ((n) / (d) + ((n) % (d) != 0))
 
 enum usteer_event_type {
 	EVENT_TYPE_PROBE,

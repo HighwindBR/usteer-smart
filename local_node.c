@@ -30,6 +30,7 @@
 #include <libubox/blobmsg_json.h>
 #include "usteer.h"
 #include "node.h"
+#include "steering_safety.h"
 
 AVL_TREE(local_nodes, avl_strcmp, false, NULL);
 static struct blob_buf b;
@@ -382,6 +383,8 @@ usteer_local_node_assoc_update(struct sta_info *si, struct blob_attr *data)
 				}
 			}
 		}
+		if (!si->connected_since)
+			si->connected_since = current_time;
 		si->connected = STA_CONNECTED;
 	}
 }
@@ -708,6 +711,7 @@ usteer_local_node_update(struct uloop_timeout *timeout)
 
 	ln = container_of(timeout, struct usteer_local_node, update);
 	node = &ln->node;
+	usteer_update_time();
 
 	list_for_each_entry(h, &node_handlers, list) {
 		if (!h->update_node)
@@ -738,7 +742,7 @@ usteer_local_node_process_bss_tm_queries(struct uloop_timeout *timeout)
 	ln = container_of(timeout, struct usteer_local_node, bss_tm_queries_timeout);
 	node = &ln->node;
 
-	validity_period = 10000 / usteer_local_node_get_beacon_interval(ln); /* ~ 10 seconds */
+	validity_period = usteer_btm_validity(usteer_local_node_get_beacon_interval(ln));
 
 	list_for_each_entry_safe(query, tmp, &ln->bss_tm_queries, list) {
 		sta = usteer_sta_get(query->sta_addr, false);

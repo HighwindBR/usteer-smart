@@ -137,6 +137,8 @@ usteer_sta_info_get(struct sta *sta, struct usteer_node *node, bool *create)
 	list_add(&si->list, &sta->nodes);
 	list_add(&si->node_list, &node->sta_info);
 	si->created = current_time;
+	si->signal = NO_SIGNAL;
+	si->band_steering.signal_threshold = NO_SIGNAL;
 	*create = true;
 
 	/* Node is by default not connected. */
@@ -185,6 +187,11 @@ void usteer_sta_disconnected(struct sta_info *si)
 	si->connected = STA_NOT_CONNECTED;
 	si->kick_time = 0;
 	si->connected_since = 0;
+	si->band_steering.signal_threshold = NO_SIGNAL;
+	si->band_steering.below_snr = false;
+	si->roam_transition_start = 0;
+	si->roam_state = ROAM_TRIGGER_IDLE;
+	si->roam_tries = 0;
 	usteer_sta_info_update_timeout(si, config.local_sta_timeout);
 }
 

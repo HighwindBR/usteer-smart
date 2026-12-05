@@ -35,6 +35,7 @@
 
 #include "usteer.h"
 #include "node.h"
+#include "steering_safety.h"
 
 static struct unl unl;
 static struct nlattr *tb[NL80211_ATTR_MAX + 1];
@@ -271,7 +272,8 @@ static void nl80211_update_sta(struct usteer_node *node, struct sta_info *si)
 		signal = (int8_t) nla_get_u8(tb_sta[NL80211_STA_INFO_SIGNAL_AVG]);
 	
 	if (tb_sta[NL80211_STA_INFO_CONNECTED_TIME])
-		si->connected_since = current_time - (nla_get_u32(tb_sta[NL80211_STA_INFO_CONNECTED_TIME]) * 1000);
+		si->connected_since = usteer_elapsed(current_time,
+			(uint64_t)nla_get_u32(tb_sta[NL80211_STA_INFO_CONNECTED_TIME]) * 1000);
 
 	usteer_sta_info_update(si, signal, true);
 

@@ -17,6 +17,7 @@
 
 #include "usteer.h"
 #include "node.h"
+#include "steering_safety.h"
 
 void usteer_band_steering_sta_update(struct sta_info *si)
 {
@@ -26,7 +27,7 @@ void usteer_band_steering_sta_update(struct sta_info *si)
 		}
 		return;
 	}
-	if (si->node->freq >= 4000)
+	if (si->signal == NO_SIGNAL || si->node->freq <= 0 || si->node->freq >= 4000)
 		return;
 	if (!si->sta->seen_5ghz)
 		return;
@@ -45,7 +46,8 @@ void usteer_band_steering_sta_update(struct sta_info *si)
 			si->band_steering.signal_threshold--;
 			MSG(DEBUG, "band steering station " MAC_ADDR_FMT " (%s) reduce threshold %d, signal: %d\n", MAC_ADDR_DATA(si->sta->addr), usteer_node_name(si->node), si->band_steering.signal_threshold, si->signal);
 		}
-		if (si->signal < si->band_steering.signal_threshold + config.band_steering_signal_threshold)
+		if (!usteer_signal_margin(si->signal, si->band_steering.signal_threshold,
+					  config.band_steering_signal_threshold))
 			si->band_steering.below_snr = true;
 	}
 	if (si->signal < usteer_snr_to_signal(si->node, config.band_steering_min_snr))
@@ -54,7 +56,7 @@ void usteer_band_steering_sta_update(struct sta_info *si)
 
 bool usteer_band_steering_is_target(struct usteer_local_node *ln, struct usteer_node *node)
 {
-	if (&ln->node == node)
+	if (&ln->node == node || node->disabled || !node->rrm_nr)
 		return false;
 
 	if (strcmp(ln->node.ssid, node->ssid))
@@ -95,7 +97,7 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 		return;
 
 	/* Band-Steering is only available on 2.4 GHz interfaces */
-	if (ln->node.freq > 4000)
+	if (ln->node.disabled || ln->node.freq <= 0 || ln->node.freq >= 4000)
 		return;
 
 	/* Check if we have an interface we can steer to */
@@ -112,7 +114,7 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 
 	list_for_each_entry(si, &ln->node.sta_info, node_list) {
 		/* Check if client supports 5Ghz */
-		if (!si->sta->seen_5ghz)
+		if (!si->sta->seen_5ghz || si->signal == NO_SIGNAL)
 			continue;
 
 		/* Check if client is eligable to be steerd */
@@ -130,18 +132,20 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 			continue;
 
 		if (si->bss_transition) {
-			si->roam_transition_request_validity_end = current_time + 10000;
-			validity_period = 10000 / usteer_local_node_get_beacon_interval(ln); /* ~ 10 seconds */
-			if (si->sta->aggressiveness >= 2) {
-				if (!si->kick_time)
-					si->kick_time = current_time + config.roam_kick_delay;
-				if (si->sta->aggressiveness >= 3)
-					disassoc_timer = (si->kick_time - current_time) / usteer_local_node_get_beacon_interval(ln);
-				else
-					disassoc_timer = 0;
-				usteer_ubus_band_steering_request(si, 0, true, disassoc_timer, true, validity_period);
-			} else
-				usteer_ubus_band_steering_request(si, 0, false, 0, true, validity_period);
+			uint64_t deadline = usteer_deadline(current_time, config.roam_kick_delay);
+			int interval = usteer_local_node_get_beacon_interval(ln);
+			bool imminent = si->sta->aggressiveness >= 2;
+			int ret;
+
+			validity_period = usteer_btm_validity(interval);
+			disassoc_timer = si->sta->aggressiveness >= 3 ?
+				usteer_btm_timer(current_time, deadline, interval) : 0;
+			ret = usteer_ubus_band_steering_request(si, 0, imminent,
+				disassoc_timer, true, validity_period);
+			/* Rate-limit failed requests too; never arm a kick on failure. */
+			si->roam_transition_request_validity_end = usteer_deadline(current_time, 10000);
+			if (!ret && si->sta->aggressiveness >= 4)
+				si->kick_time = deadline;
 		}
 
 		si->band_steering.below_snr = false;

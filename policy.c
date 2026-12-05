@@ -20,12 +20,13 @@
 #include "usteer.h"
 #include "node.h"
 #include "event.h"
+#include "steering_safety.h"
 
 static bool
 below_assoc_threshold(struct usteer_node *node_cur, struct usteer_node *node_new)
 {
-	int n_assoc_cur = node_cur->n_assoc;
-	int n_assoc_new = node_new->n_assoc;
+	int64_t n_assoc_cur = node_cur->n_assoc;
+	int64_t n_assoc_new = node_new->n_assoc;
 	bool ref_5g = node_cur->freq > 4000;
 	bool node_5g = node_new->freq > 4000;
 
@@ -45,8 +46,8 @@ below_assoc_threshold(struct usteer_node *node_cur, struct usteer_node *node_new
 static bool
 better_signal_strength(int signal_cur, int signal_new)
 {
-	const bool is_better = signal_new - signal_cur
-				> (int) config.signal_diff_threshold;
+	const bool is_better = signal_cur != NO_SIGNAL && signal_new != NO_SIGNAL &&
+		(int64_t)signal_new - signal_cur > (int64_t)config.signal_diff_threshold;
 
 	if (!config.signal_diff_threshold)
 		return false;
@@ -94,7 +95,8 @@ is_better_candidate(struct sta_info *si_cur, struct sta_info *si_new)
 	int new_signal = si_new->signal;
 	uint32_t reasons = 0;
 
-	if (!usteer_policy_node_below_max_assoc(new_node))
+	if (new_node->disabled || new_signal == NO_SIGNAL ||
+	    !usteer_policy_node_below_max_assoc(new_node))
 		return 0;
 
 	if (!over_min_signal(new_node, new_signal))
@@ -124,7 +126,7 @@ find_better_candidate(struct sta_info *si_ref, struct uevent *ev, uint32_t requi
 		if (si == si_ref)
 			continue;
 
-		if (current_time - si->seen > config.seen_policy_timeout)
+		if (si->seen > current_time || usteer_elapsed(current_time, si->seen) > config.seen_policy_timeout)
 			continue;
 
 		if (strcmp(si->node->ssid, si_ref->node->ssid) != 0)
@@ -304,11 +306,11 @@ usteer_roam_sm_start_scan(struct sta_info *si, struct uevent *ev)
 static struct sta_info *
 usteer_roam_sm_found_better_node(struct sta_info *si, struct uevent *ev, enum roam_trigger_state next_state)
 {
-	uint64_t max_age = 2 * config.roam_scan_interval;
+	uint64_t max_age = 2ULL * config.roam_scan_interval;
 	struct sta_info *candidate;
 
-	if (max_age > current_time - si->roam_scan_start)
-		max_age = current_time - si->roam_scan_start;
+	if (max_age > usteer_elapsed(current_time, si->roam_scan_start))
+		max_age = usteer_elapsed(current_time, si->roam_scan_start);
 
 	candidate = find_better_candidate(si, ev, (1 << UEV_SELECT_REASON_SIGNAL), max_age);
 	if (candidate)
@@ -338,7 +340,7 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 			break;
 
 		/* Only scan every scan-interval */
-		if (current_time - si->roam_event < config.roam_scan_interval)
+		if (usteer_elapsed(current_time, si->roam_event) < config.roam_scan_interval)
 			break;
 
 		/* Check if no node was found within roam_scan_tries tries */
@@ -364,7 +366,7 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 
 	case ROAM_TRIGGER_SCAN_DONE:
 		/* Roaming time over, switch back to ROAM_TRIGGER_IDLE */
-		if (si->roam_transition_start && current_time - si->roam_transition_start > config.roam_kick_delay) {
+		if (si->roam_transition_start && usteer_elapsed(current_time, si->roam_transition_start) > config.roam_kick_delay) {
 			si->roam_transition_start = 0;
 			usteer_roam_set_state(si, ROAM_TRIGGER_IDLE, &ev);
 			break;
@@ -377,28 +379,26 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 			break;
 		}
 
-		if (!candidate->node->rrm_nr)
-			MSG(VERBOSE, "Candidates node rrm nr not returned from hostapd. Neighbor list empty!");
+		if (!candidate->node->rrm_nr || !si->bss_transition) {
+			usteer_roam_set_state(si, ROAM_TRIGGER_IDLE, &ev);
+			break;
+		}
 
-		if (!si->roam_transition_start)
-			si->roam_transition_start = current_time;
-		si->roam_transition_request_validity_end = current_time + 10000;
-		validity_period = 10000 / usteer_local_node_get_beacon_interval(ln); /* ~ 10 seconds */
-		if (si->sta->aggressiveness >= 2) {
-			if (!si->kick_time)
-				si->kick_time = current_time + config.roam_kick_delay;
-			if (si->sta->aggressiveness >= 3)
-				disassoc_timer = (si->kick_time - current_time) / usteer_local_node_get_beacon_interval(ln);
-			else
-				disassoc_timer = 0;
-			usteer_ubus_bss_transition_request(si, 1, true, disassoc_timer, true, validity_period, candidate->node);
-			/* Countdown end */
-			if (disassoc_timer < validity_period) {
-				si->roam_transition_start = 0;
-				usteer_roam_set_state(si, ROAM_TRIGGER_IDLE, &ev);
-			}
-		} else {
-			usteer_ubus_bss_transition_request(si, 1, false, 0, true, validity_period, candidate->node);
+		{
+			uint64_t deadline = usteer_deadline(current_time, config.roam_kick_delay);
+			int interval = usteer_local_node_get_beacon_interval(ln);
+			bool imminent = si->sta->aggressiveness >= 2;
+			int ret;
+
+			validity_period = usteer_btm_validity(interval);
+			disassoc_timer = si->sta->aggressiveness >= 3 ?
+				usteer_btm_timer(current_time, deadline, interval) : 0;
+			ret = usteer_ubus_bss_transition_request(si, 1, imminent,
+				disassoc_timer, true, validity_period, candidate->node);
+			si->roam_transition_request_validity_end = usteer_deadline(current_time, 10000);
+			if (!ret && si->sta->aggressiveness >= 4)
+				si->kick_time = deadline;
+			si->roam_transition_start = 0;
 			usteer_roam_set_state(si, ROAM_TRIGGER_IDLE, &ev);
 		}
 		break;
@@ -410,7 +410,7 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 bool usteer_policy_can_perform_roam(struct sta_info *si)
 {
 	/* Only trigger for connected STAs */
-	if (si->connected != STA_CONNECTED)
+	if (si->connected != STA_CONNECTED || si->node->disabled || si->signal == NO_SIGNAL)
 		return false;
 
 	/* Only trigger for STA with active roaming */
@@ -418,27 +418,25 @@ bool usteer_policy_can_perform_roam(struct sta_info *si)
 		return false;
 
 	/* Skip on pending kick */
-	if (si->kick_time && si->kick_time <= current_time)
+	if (si->kick_time)
 		return false;
 
 	/* Skip if in validity period */
 	if (current_time < si->roam_transition_request_validity_end)
 		return false;
 
-	/* Skip on rejected transition */
-	if (si->bss_transition_response.status_code && current_time - si->bss_transition_response.timestamp < config.steer_reject_timeout)
+	/* Acceptance is not proof of migration. While still associated,
+	 * use at least the same cooldown as a rejection. */
+	uint32_t cooldown = config.steer_reject_timeout;
+	if (!si->bss_transition_response.status_code && cooldown < config.roam_kick_delay)
+		cooldown = config.roam_kick_delay;
+	if (usteer_btm_cooldown(current_time, si->bss_transition_response.timestamp, cooldown))
 		return false;
 
-	/* Skip if transition accepted */
-	if (!si->bss_transition_response.status_code && current_time - si->bss_transition_response.timestamp < config.roam_kick_delay)
+	if (si->roam_kick && usteer_elapsed(current_time, si->roam_kick) < config.roam_trigger_interval)
 		return false;
 
-	/* Skip on previous kick attempt */
-	if (current_time - si->roam_kick < config.roam_trigger_interval)
-		return false;
-
-	/* Skip if connection is established shorter than the trigger-interval */
-	if (current_time - si->connected_since < config.roam_trigger_interval)
+	if (!si->connected_since || usteer_elapsed(current_time, si->connected_since) < config.roam_trigger_interval)
 		return false;
 
 	return true;
@@ -619,6 +617,10 @@ usteer_local_node_perform_kick(struct usteer_local_node *ln)
 	struct sta_info *si;
 
 	list_for_each_entry(si, &ln->node.sta_info, node_list) {
+		if (si->connected != STA_CONNECTED || si->sta->aggressiveness < 4) {
+			si->kick_time = 0;
+			continue;
+		}
 		if (!si->kick_time || si->kick_time > current_time)
 			continue;
 

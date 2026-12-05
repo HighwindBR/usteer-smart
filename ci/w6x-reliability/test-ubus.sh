@@ -55,6 +55,9 @@ done
 cc -std=gnu99 -Wall -Wextra -Werror -I"$prefix/include" \
     "$repo/tests/ubus_duplicate.c" -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" \
     -lubus -lubox -o "$work/duplicate"
+cc -std=gnu99 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all \
+    "$repo/tests/steering_safety.c" -o "$work/steering-safety"
+"$work/steering-safety" | tee "$out/steering-safety.log"
 # ubusd ACL authorization expects uid 0 for unrestricted configuration calls.
 # Private socket, empty ACL directory, no hostapd, no connection to a live OpenWrt.
 sudo env LD_LIBRARY_PATH="$prefix/lib" UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \

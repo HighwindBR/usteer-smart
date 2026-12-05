@@ -661,7 +661,7 @@ usteer_add_nr_entry(struct usteer_node *ln, struct usteer_node *node)
 	};
 	struct blob_attr *tb[3];
 
-	if (!node->rrm_nr)
+	if (ln == node || node->disabled || !node->rrm_nr)
 		return false;
 
 	if (strcmp(ln->ssid, node->ssid) != 0)
@@ -670,10 +670,11 @@ usteer_add_nr_entry(struct usteer_node *ln, struct usteer_node *node)
 	if (!usteer_policy_node_below_max_assoc(node))
 		return false;
 
-	blobmsg_parse_array(policy, ARRAY_SIZE(tb), tb,
-			    blobmsg_data(node->rrm_nr),
-			    blobmsg_data_len(node->rrm_nr));
-	if (!tb[2])
+	if (blobmsg_check_array(node->rrm_nr, BLOBMSG_TYPE_STRING) != 3 ||
+	    blobmsg_parse_array(policy, ARRAY_SIZE(tb), tb,
+				blobmsg_data(node->rrm_nr),
+				blobmsg_data_len(node->rrm_nr)) ||
+	    !tb[2] || !*blobmsg_get_string(tb[2]))
 		return false;
 
 	blobmsg_add_field(&b, BLOBMSG_TYPE_STRING, "",
@@ -683,14 +684,16 @@ usteer_add_nr_entry(struct usteer_node *ln, struct usteer_node *node)
 	return true;
 }
 
-static void
+static bool
 usteer_ubus_disassoc_add_neighbor(struct sta_info *si, struct usteer_node *node)
 {
 	void *c;
 
+	bool added;
 	c = blobmsg_open_array(&b, "neighbors");
-	usteer_add_nr_entry(si->node, node);
+	added = config.max_neighbor_reports && usteer_add_nr_entry(si->node, node);
 	blobmsg_close_array(&b, c);
+	return added;
 }
 
 static void
@@ -752,7 +755,8 @@ int usteer_ubus_bss_transition_request(struct sta_info *si,
 		usteer_ubus_disassoc_add_neighbors(si);
 	} else {
 		MSG(VERBOSE, "roaming station " MAC_ADDR_FMT " to " MAC_ADDR_FMT " (%s) disassociation timer %u, signal %d\n", MAC_ADDR_DATA(si->sta->addr), MAC_ADDR_DATA(target_node->bssid), usteer_node_name(target_node), disassoc_timer, si->signal);
-		usteer_ubus_disassoc_add_neighbor(si, target_node);
+		if (!usteer_ubus_disassoc_add_neighbor(si, target_node))
+			return UBUS_STATUS_NOT_FOUND;
 	}
 	return ubus_invoke(ubus_ctx, ln->obj_id, "bss_transition_request", b.head, NULL, 0, 100);
 }
@@ -766,6 +770,7 @@ int usteer_ubus_band_steering_request(struct sta_info *si,
 {
 	struct usteer_local_node *ln = container_of(si->node, struct usteer_local_node, node);
 	struct usteer_node *node;
+	unsigned int count = 0;
 	void *c;
 
 	blob_buf_init(&b, 0);
@@ -785,15 +790,20 @@ int usteer_ubus_band_steering_request(struct sta_info *si,
 		if (!usteer_band_steering_is_target(ln, node))
 			continue;
 	
-		usteer_add_nr_entry(si->node, node);
+		if (count >= config.max_neighbor_reports)
+			break;
+		if (!usteer_add_nr_entry(si->node, node))
+			continue;
+		count++;
 		MSG(DEBUG, "band steering station " MAC_ADDR_FMT " adding neighbor " MAC_ADDR_FMT " (%s)\n", MAC_ADDR_DATA(si->sta->addr), MAC_ADDR_DATA(node->bssid), usteer_node_name(node));
 	}
 	blobmsg_close_array(&b, c);
-	if (sizeof(si->node) > 0) {
+	if (count) {
 		MSG(VERBOSE, "band steering station " MAC_ADDR_FMT " disassociation timer %u, signal %d\n", MAC_ADDR_DATA(si->sta->addr), disassoc_timer, si->signal);
 		return ubus_invoke(ubus_ctx, ln->obj_id, "bss_transition_request", b.head, NULL, 0, 100);
 	} else
 		MSG(VERBOSE, "band steering no targets found for station " MAC_ADDR_FMT "\n", MAC_ADDR_DATA(si->sta->addr));
+	return UBUS_STATUS_NOT_FOUND;
 }
 
 int usteer_ubus_trigger_link_measurement(struct sta_info *si)

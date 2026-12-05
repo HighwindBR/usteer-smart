@@ -5,3 +5,7 @@ Development only; do not install with the baseline installer. SDK and feed pins 
 ## Candidate 2
 
 Native configuration RPC comparison uses the exact libubox/ubus revisions from the SDK recipes and the original baseline source pin. Only the lab libubus default socket is changed to a disposable path. No radio backend; no live OpenWrt. CI archives request/response logs and assertions, requires integration success before the W6x cross-build. Explicit empty update is a no-op; duplicate field test uses binary RPC (not JSON). Package release bumped to r2 to distinguish it from the previous candidate. No assertion of wireless behavior or full security validation.
+
+## Candidate 3 — first policy hardening pass
+
+Signed RSSI margin, safe beacon counters and elapsed time, wider band cycle counter, no BTM with empty explicit candidates, cap band candidate count, no autonomous BTM on disabled/unknown nodes, no local forced kick at levels 0–3 or failed BTM RPC, pending kick blocks new requests, accepted-but-still-associated response uses rejection cooldown minimum. Preserve client-initiated query reply path. Tests cover arithmetic and prior config regressions. Still require policy/hostapd fixture tests, token correlation, timing validation and live evaluation. No destination measurement selection change.
