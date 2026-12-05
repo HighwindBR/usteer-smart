@@ -13,7 +13,7 @@ INIT=/etc/init.d/usteer
 die() { echo "ERROR: $*" >&2; exit 1; }
 hashcheck() { printf '%s  %s\n' "$1" "$2" | sha256sum -c -; }
 atomic_text() { printf '%s\n' "$2" > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"; }
-state() { atomic_text "$S/state" "$1"; echo "STATE: $1"; }
+state() { atomic_text "$S/state" "$1" || return 1; echo "STATE: $1"; }
 readstate() { cat "$S/state" 2>/dev/null || echo unknown; }
 now() { awk '{print int($1)}' /proc/uptime; }
 pkglist() { apk info -v > "$1.raw" && sort "$1.raw" > "$1" && rm -f "$1.raw"; }
@@ -94,8 +94,13 @@ check() {
     sort "$B/installed-packages.txt" > "$T/saved"
     cmp -s "$T/live" "$T/saved" || die "Installed packages changed since backup"
     stage_config "$T/stage"
-    echo '=== STAGED UCI DIFF ==='
-    diff -u "$B/usteer.config" "$T/stage/usteer" || :
+    if command -v diff >/dev/null 2>&1; then
+        echo '=== STAGED UCI DIFF ==='
+        diff -u "$B/usteer.config" "$T/stage/usteer" || :
+    else
+        echo '=== STAGED UCI (diff unavailable) ==='
+        uci -c "$T/stage" -P "$T/stage/uci-delta" show usteer
+    fi
     echo '=== LIVE SIMULATION (NO CHANGES) ==='
     plan "$T/install.plan" "usteer (2025.10.04~1d6524c6-r1)" "usteer-ng (0.0.1-r1)" "$B/$NEW" || die "Unexpected plan"
     echo 'PASS: live preflight; no package or configuration changed'
@@ -146,8 +151,8 @@ stop_service() {
 # Only this worker performs transactions. Requests are files, not signals.
 await_decision() {
     deadline=$(( $(now) + $1 ))
-    atomic_text "$S/deadline" "$deadline"
-    state WAIT_CONFIRM
+    atomic_text "$S/deadline" "$deadline" || return 1
+    state WAIT_CONFIRM || return 1
     while [ "$(now)" -lt "$deadline" ]; do
         [ ! -f "$S/request-rollback" ] || return 1
         [ ! -f "$S/request-confirm" ] || return 0
@@ -156,7 +161,7 @@ await_decision() {
     return 1
 }
 rollback() {
-    state ROLLING_BACK
+    state ROLLING_BACK || return 1
     backup_check || return 1
     stop_service || return 1
     if apk info -e usteer-ng >/dev/null 2>&1; then
