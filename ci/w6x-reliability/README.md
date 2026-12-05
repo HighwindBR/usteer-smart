@@ -9,3 +9,5 @@ Native configuration RPC comparison uses the exact libubox/ubus revisions from t
 ## Candidate 3 — first policy hardening pass
 
 Signed RSSI margin, safe beacon counters and elapsed time, wider band cycle counter, no BTM with empty explicit candidates, cap band candidate count, no autonomous BTM on disabled/unknown nodes, no local forced kick at levels 0–3 or failed BTM RPC, pending kick blocks new requests, accepted-but-still-associated response uses rejection cooldown minimum. Preserve client-initiated query reply path. Tests cover arithmetic and prior config regressions. Still require policy/hostapd fixture tests, token correlation, timing validation and live evaluation. No destination measurement selection change.
+
+Candidate 3 policy fixture links actual band_steering.c, policy.c and ubus.c with real blob serialization; only the outgoing hostapd RPC and unrelated environment functions are stubbed. Tests cover valid/empty candidate lists, limits, disabled targets, levels 0–4, failed RPC, acceptance/rejection cooldown, and RSSI threshold boundaries. This is not a real hostapd subscriber/event or radio test.

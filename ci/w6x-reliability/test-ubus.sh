@@ -58,6 +58,15 @@ cc -std=gnu99 -Wall -Wextra -Werror -I"$prefix/include" \
 cc -std=gnu99 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all \
     "$repo/tests/steering_safety.c" -o "$work/steering-safety"
 "$work/steering-safety" | tee "$out/steering-safety.log"
+# Link the actual policy and RPC construction functions. Dead-code elimination
+# excludes unrelated daemon handlers; the fixture intercepts only hostapd RPC.
+cc -std=gnu99 -Os -Wall -ffunction-sections -fdata-sections \
+    -fsanitize=undefined -fno-sanitize-recover=all -I"$prefix/include" \
+    "$repo/tests/steering_policy.c" "$repo/band_steering.c" "$repo/policy.c" "$repo/ubus.c" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--gc-sections \
+    -lubus -lubox -lblobmsg_json -o "$work/steering-policy"
+"$work/steering-policy" | tee "$out/steering-policy.log"
+
 # ubusd ACL authorization expects uid 0 for unrestricted configuration calls.
 # Private socket, empty ACL directory, no hostapd, no connection to a live OpenWrt.
 sudo env LD_LIBRARY_PATH="$prefix/lib" UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
