@@ -25,6 +25,7 @@
 #endif
 
 #include "usteer.h"
+#include "config_safety.h"
 #include "node.h"
 #include "event.h"
 
@@ -257,14 +258,56 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 		      struct ubus_request_data *req, const char *method,
 		      struct blob_attr *msg)
 {
-	struct blob_attr *tb[__CFG_MAX];
+	struct blob_attr *tb[__CFG_MAX], *cur;
+	unsigned int rem;
+	bool full = !strcmp(method, "set_config");
+	bool seen[__CFG_MAX] = {};
 	int i;
 
-	if (!strcmp(method, "set_config"))
-		usteer_init_defaults();
-
-	blobmsg_parse(config_policy, __CFG_MAX, tb, blob_data(msg), blob_len(msg));
+	/* Validate known fields before changing live state. Unknown keys
+	 * remain ignored for compatibility with existing clients. */
+	if (!msg || blobmsg_parse(config_policy, __CFG_MAX, tb, blob_data(msg), blob_len(msg)))
+		return UBUS_STATUS_INVALID_ARGUMENT;
+	blob_for_each_attr(cur, msg, rem) {
+		if (!blobmsg_check_attr_len(cur, true, rem))
+			return UBUS_STATUS_INVALID_ARGUMENT;
+		for (i = 0; i < __CFG_MAX; i++) {
+			if (strcmp(blobmsg_name(cur), config_policy[i].name))
+				continue;
+			if (seen[i] || !tb[i] ||
+			    blobmsg_type(cur) != config_policy[i].type)
+				return UBUS_STATUS_INVALID_ARGUMENT;
+			seen[i] = true;
+			break;
+		}
+	}
+	if (rem)
+		return UBUS_STATUS_INVALID_ARGUMENT;
 	for (i = 0; i < __CFG_MAX; i++) {
+		if (tb[i] && config_data[i].type == CFG_ARRAY_CB &&
+		    !blobmsg_check_attr_list(tb[i], BLOBMSG_TYPE_STRING))
+			return UBUS_STATUS_INVALID_ARGUMENT;
+	}
+	if (tb[CFG_aggressiveness] &&
+	    !usteer_config_aggressiveness_valid(blobmsg_get_u32(tb[CFG_aggressiveness])))
+		return UBUS_STATUS_INVALID_ARGUMENT;
+	if (tb[CFG_local_sta_update] &&
+	    !usteer_config_update_interval_valid(blobmsg_get_u32(tb[CFG_local_sta_update])))
+		return UBUS_STATUS_INVALID_ARGUMENT;
+	if (tb[CFG_aggressiveness_mac_list]) {
+		blobmsg_for_each_attr(cur, tb[CFG_aggressiveness_mac_list], rem) {
+			uint8_t mac[6];
+			uint32_t level;
+			if (!usteer_parse_aggressiveness(blobmsg_get_string(cur), mac, &level))
+				return UBUS_STATUS_INVALID_ARGUMENT;
+		}
+	}
+	if (full)
+		usteer_init_defaults();
+	for (i = 0; i < __CFG_MAX; i++) {
+		/* Omitted fields in partial updates are not clearing requests. */
+		if (!full && !tb[i])
+			continue;
 		switch(config_data[i].type) {
 		case CFG_BOOL:
 			if (!tb[i])

@@ -106,6 +106,9 @@ void debug_hexdump(const char *prefix, const void *data, int len)
 
 void usteer_init_defaults(void)
 {
+	/* Release owned lists before resetting configuration. */
+	free(config.ssid_list);
+	free(config.aggressiveness_mac_list);
 	memset(&config, 0, sizeof(config));
 
 	config.syslog = true;
@@ -128,12 +131,12 @@ void usteer_init_defaults(void)
 	config.remote_update_interval = 1000;
 	config.initial_connect_delay = 0;
 	config.remote_node_timeout = 10;
-	config.aggressiveness = 3;
+	config.aggressiveness = 1;
 	config.reassociation_delay = 30;
 
 	config.steer_reject_timeout = 60 * 1000;
 
-	config.band_steering_interval = 30 * 1000;
+	config.band_steering_interval = 0; /* opt-in */
 	config.band_steering_min_snr = -60;
 	config.band_steering_signal_threshold = 5;
 
@@ -146,7 +149,7 @@ void usteer_init_defaults(void)
 	config.roam_scan_tries = 3;
 	config.roam_scan_timeout = 0;
 	config.roam_scan_interval = 10 * 1000;
-	config.roam_scan_snr = -65;
+	config.roam_scan_snr = 0;
 	config.roam_trigger_interval = 30 * 1000;
 	config.roam_trigger_snr = 0;
 

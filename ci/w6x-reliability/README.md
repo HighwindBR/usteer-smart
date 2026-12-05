@@ -1,0 +1,3 @@
+# Reliability 0.1.0 — candidate 1
+
+Development only; do not install with the baseline installer. SDK and feed pins unchanged; build archives exact HEAD. Defaults: aggression 1, periodic steering and scan opt-in. Partial updates preserve omitted fields; explicit empty arrays clear lists. Full reset frees owned lists, keeps existing interface/script omission semantics. Validate known field types, duplicates, arrays, aggression, local station update interval and MAC overrides before mutation. Unknown keys ignored. Native unit test covers actual MAC parser and scalar bounds. Further real libubox/ubus integration tests, timing audit, signing, and rollback from confirmed baseline required. No RCPI/RSNI or destination-selection changes yet.

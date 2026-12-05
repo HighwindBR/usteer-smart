@@ -98,7 +98,7 @@ uci_usteer() {
 load_config() {
 	[ "$ENABLED" -gt 0 ] || return
 
-	ubus -t 10 wait_for usteer
+	ubus -t 10 wait_for usteer || return 1
 
 	json_init
 	json_add_array interfaces
@@ -107,15 +107,15 @@ load_config() {
 	done
 	json_close_array
 
-	config_load usteer
+	config_load usteer || return 1
 	config_foreach uci_usteer usteer
 
 	ubus call usteer set_config "$(json_dump)"
 }
 
 reload_service() {
+	# start already invokes service_started/load_config.
 	start
-	load_config
 }
 
 service_started() {

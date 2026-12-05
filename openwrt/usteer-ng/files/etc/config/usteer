@@ -81,7 +81,7 @@ config usteer
 	# 2 = BSS-transition-request with disassociation imminent
 	# 3 = BSS-transition-request with disassociation imminent and timer
 	# 4 = BSS-transition-request with disassociation imminent, timer and forced disassociation
-	#option aggressiveness 3
+	#option aggressiveness 1
 
 	# List of MACs (lower case) to set aggressiveness per station (ff:ff:ff:ff:ff,2)
 	#list aggressiveness_mac_list ''
@@ -96,7 +96,7 @@ config usteer
 	# Maximum signal-to-noise ratio or signal level (dBm) before attempting to trigger
 	# client scans for roaming
 	# Related: should be higher than `roam_trigger_snr`
-	#option roam_scan_snr -65
+	#option roam_scan_snr 0
 
 	# Maximum number of client roaming scan trigger attempts
 	#option roam_scan_tries 3
@@ -142,7 +142,7 @@ config usteer
 
 	# Attempting to steer clients to a higher frequency-band every n ms.
 	# A value of 0 disabled band-steering.
-	#option band_steering_interval 30000
+	#option band_steering_interval 0
 
 	# Minimal SNR or absolute signal a device has to maintain over band_steering_interval to be
 	# steered to a higher frequency band
