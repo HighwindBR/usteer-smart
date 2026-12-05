@@ -627,7 +627,22 @@ usteer_ubus_update_node_data(struct ubus_context *ctx, struct ubus_object *obj,
 	return 0;
 }
 
+static int
+usteer_ubus_get_diagnostics(struct ubus_context *ctx, struct ubus_object *obj,
+			   struct ubus_request_data *req, const char *method,
+			   struct blob_attr *msg)
+{
+	/* Separate buffer: no config writes, timers, or hostapd calls. */
+	struct blob_buf diag = {};
+	blob_buf_init(&diag, 0);
+	usteer_diag_dump(&diag);
+	ubus_send_reply(ctx, req, diag.head);
+	blob_buf_free(&diag);
+	return 0;
+}
+
 static const struct ubus_method usteer_methods[] = {
+	UBUS_METHOD_NOARG("get_diagnostics", usteer_ubus_get_diagnostics),
 	UBUS_METHOD_NOARG("local_info", usteer_ubus_local_info),
 	UBUS_METHOD_NOARG("remote_hosts", usteer_ubus_remote_hosts),
 	UBUS_METHOD_NOARG("remote_info", usteer_ubus_remote_info),
@@ -755,10 +770,14 @@ int usteer_ubus_bss_transition_request(struct sta_info *si,
 		usteer_ubus_disassoc_add_neighbors(si);
 	} else {
 		MSG(VERBOSE, "roaming station " MAC_ADDR_FMT " to " MAC_ADDR_FMT " (%s) disassociation timer %u, signal %d\n", MAC_ADDR_DATA(si->sta->addr), MAC_ADDR_DATA(target_node->bssid), usteer_node_name(target_node), disassoc_timer, si->signal);
-		if (!usteer_ubus_disassoc_add_neighbor(si, target_node))
+		if (!usteer_ubus_disassoc_add_neighbor(si, target_node)) {
+			usteer_diag_record(si, DIAG_NO_CANDIDATE, UBUS_STATUS_NOT_FOUND);
 			return UBUS_STATUS_NOT_FOUND;
+		}
 	}
-	return ubus_invoke(ubus_ctx, ln->obj_id, "bss_transition_request", b.head, NULL, 0, 100);
+	int ret = ubus_invoke(ubus_ctx, ln->obj_id, "bss_transition_request", b.head, NULL, 0, 100);
+	usteer_diag_record(si, target_node ? DIAG_ROAM_REQUEST : DIAG_QUERY_REPLY, ret);
+	return ret;
 }
 
 int usteer_ubus_band_steering_request(struct sta_info *si,
@@ -800,9 +819,12 @@ int usteer_ubus_band_steering_request(struct sta_info *si,
 	blobmsg_close_array(&b, c);
 	if (count) {
 		MSG(VERBOSE, "band steering station " MAC_ADDR_FMT " disassociation timer %u, signal %d\n", MAC_ADDR_DATA(si->sta->addr), disassoc_timer, si->signal);
-		return ubus_invoke(ubus_ctx, ln->obj_id, "bss_transition_request", b.head, NULL, 0, 100);
+		int ret = ubus_invoke(ubus_ctx, ln->obj_id, "bss_transition_request", b.head, NULL, 0, 100);
+		usteer_diag_record(si, DIAG_BAND_REQUEST, ret);
+		return ret;
 	} else
 		MSG(VERBOSE, "band steering no targets found for station " MAC_ADDR_FMT "\n", MAC_ADDR_DATA(si->sta->addr));
+	usteer_diag_record(si, DIAG_NO_CANDIDATE, UBUS_STATUS_NOT_FOUND);
 	return UBUS_STATUS_NOT_FOUND;
 }
 

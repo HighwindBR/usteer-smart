@@ -28,6 +28,7 @@
 #include <libubus.h>
 #include "utils.h"
 #include "timeout.h"
+#include "diagnostics.h"
 
 #define NO_SIGNAL 0xff
 
@@ -283,6 +284,9 @@ struct sta_info {
 		int signal_threshold;
 	} band_steering;
 
+	/* Last evaluated decisions; diagnostics never drive the policy. */
+	enum usteer_diag_reason diag_band, diag_roam;
+	uint64_t diag_band_time, diag_roam_time;
 	uint64_t kick_time;
 
 	int kick_count;

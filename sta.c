@@ -192,6 +192,8 @@ void usteer_sta_disconnected(struct sta_info *si)
 	si->roam_transition_start = 0;
 	si->roam_state = ROAM_TRIGGER_IDLE;
 	si->roam_tries = 0;
+	si->diag_band = si->diag_roam = DIAG_NOT_EVALUATED;
+	si->diag_band_time = si->diag_roam_time = 0;
 	usteer_sta_info_update_timeout(si, config.local_sta_timeout);
 }
 

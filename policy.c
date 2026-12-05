@@ -375,11 +375,13 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 		candidate = usteer_roam_sm_found_better_node(si, &ev, ROAM_TRIGGER_SCAN_DONE);
 		/* Kick back in case no better node is found */
 		if (!candidate) {
+			si->diag_roam = DIAG_NO_TARGET;
 			usteer_roam_set_state(si, ROAM_TRIGGER_IDLE, &ev);
 			break;
 		}
 
 		if (!candidate->node->rrm_nr || !si->bss_transition) {
+			si->diag_roam = !si->bss_transition ? DIAG_NO_BTM_SUPPORT : DIAG_NO_TARGET;
 			usteer_roam_set_state(si, ROAM_TRIGGER_IDLE, &ev);
 			break;
 		}
@@ -395,6 +397,7 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 				usteer_btm_timer(current_time, deadline, interval) : 0;
 			ret = usteer_ubus_bss_transition_request(si, 1, imminent,
 				disassoc_timer, true, validity_period, candidate->node);
+			si->diag_roam = ret ? DIAG_RPC_FAILED : DIAG_RPC_OK;
 			si->roam_transition_request_validity_end = usteer_deadline(current_time, 10000);
 			if (!ret && si->sta->aggressiveness >= 4)
 				si->kick_time = deadline;
@@ -407,50 +410,62 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 	return false;
 }
 
-bool usteer_policy_can_perform_roam(struct sta_info *si)
+enum usteer_diag_reason usteer_policy_roam_reason(struct sta_info *si, uint64_t *remaining)
 {
-	/* Only trigger for connected STAs */
-	if (si->connected != STA_CONNECTED || si->node->disabled || si->signal == NO_SIGNAL)
-		return false;
-
-	/* Only trigger for STA with active roaming */
-	if (!si->sta->aggressiveness)
-		return false;
-
-	/* Skip on pending kick */
-	if (si->kick_time)
-		return false;
-
-	/* Skip if in validity period */
-	if (current_time < si->roam_transition_request_validity_end)
-		return false;
-
-	/* Acceptance is not proof of migration. While still associated,
-	 * use at least the same cooldown as a rejection. */
 	uint32_t cooldown = config.steer_reject_timeout;
+	uint64_t age;
+	*remaining = 0;
+	if (si->connected != STA_CONNECTED) return DIAG_NOT_CONNECTED;
+	if (si->node->disabled) return DIAG_NODE_DISABLED;
+	if (si->signal == NO_SIGNAL) return DIAG_UNKNOWN_SIGNAL;
+	if (!si->sta->aggressiveness) return DIAG_AGGRESSION_DISABLED;
+	if (si->kick_time) {
+		*remaining = usteer_elapsed(si->kick_time, current_time);
+		return DIAG_PENDING_KICK;
+	}
+	if (current_time < si->roam_transition_request_validity_end) {
+		*remaining = si->roam_transition_request_validity_end - current_time;
+		return DIAG_VALIDITY;
+	}
 	if (!si->bss_transition_response.status_code && cooldown < config.roam_kick_delay)
 		cooldown = config.roam_kick_delay;
-	if (usteer_btm_cooldown(current_time, si->bss_transition_response.timestamp, cooldown))
-		return false;
+	if (usteer_btm_cooldown(current_time, si->bss_transition_response.timestamp, cooldown)) {
+		*remaining = cooldown - usteer_elapsed(current_time, si->bss_transition_response.timestamp);
+		return DIAG_RESPONSE_COOLDOWN;
+	}
+	age = usteer_elapsed(current_time, si->roam_kick);
+	if (si->roam_kick && age < config.roam_trigger_interval) {
+		*remaining = config.roam_trigger_interval - age;
+		return DIAG_KICK_COOLDOWN;
+	}
+	age = usteer_elapsed(current_time, si->connected_since);
+	if (!si->connected_since || age < config.roam_trigger_interval) {
+		*remaining = si->connected_since ? config.roam_trigger_interval - age : 0;
+		return DIAG_CONNECTION_AGE;
+	}
+	return DIAG_ELIGIBLE;
+}
 
-	if (si->roam_kick && usteer_elapsed(current_time, si->roam_kick) < config.roam_trigger_interval)
-		return false;
-
-	if (!si->connected_since || usteer_elapsed(current_time, si->connected_since) < config.roam_trigger_interval)
-		return false;
-
-	return true;
+bool usteer_policy_can_perform_roam(struct sta_info *si)
+{
+	uint64_t remaining;
+	return usteer_policy_roam_reason(si, &remaining) == DIAG_ELIGIBLE;
 }
 
 static bool
 usteer_local_node_roam_sm_active(struct sta_info *si, int min_signal)
 {
-	if (!usteer_policy_can_perform_roam(si))
+	uint64_t remaining;
+	si->diag_roam_time = current_time;
+	si->diag_roam = usteer_policy_roam_reason(si, &remaining);
+	if (si->diag_roam != DIAG_ELIGIBLE)
 		return false;
 
 	/* Signal has to be below scan / roam threshold */
-	if (si->signal >= min_signal)
+	if (si->signal >= min_signal) {
+		si->diag_roam = DIAG_SIGNAL_ABOVE_TRIGGER;
 		return false;
+	}
 
 	return true;
 }

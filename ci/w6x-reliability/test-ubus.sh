@@ -62,10 +62,11 @@ cc -std=gnu99 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=a
 # excludes unrelated daemon handlers; the fixture intercepts only hostapd RPC.
 cc -std=gnu99 -Os -Wall -ffunction-sections -fdata-sections \
     -fsanitize=undefined -fno-sanitize-recover=all -I"$prefix/include" \
-    "$repo/tests/steering_policy.c" "$repo/band_steering.c" "$repo/policy.c" "$repo/ubus.c" \
+    "$repo/tests/steering_policy.c" "$repo/band_steering.c" "$repo/policy.c" "$repo/ubus.c" "$repo/diagnostics.c" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--gc-sections \
     -lubus -lubox -lblobmsg_json -o "$work/steering-policy"
 "$work/steering-policy" | tee "$out/steering-policy.log"
+python3 "$repo/tests/check_diagnostics.py" "$out/steering-policy.log" | tee "$out/diagnostics-test.log"
 
 # ubusd ACL authorization expects uid 0 for unrestricted configuration calls.
 # Private socket, empty ACL directory, no hostapd, no connection to a live OpenWrt.

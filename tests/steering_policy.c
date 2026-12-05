@@ -6,6 +6,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <libubox/blobmsg_json.h>
 
 struct usteer_config config;
 struct ubus_context *ubus_ctx;
@@ -153,6 +154,25 @@ int main(void)
 	si.signal = -50;
 	usteer_band_steering_sta_update(&si);
 	assert(!si.band_steering.below_snr);
+	/* Observe real RPC results; then overflow the bounded history. */
+	struct blob_buf diag = {};
+	blob_buf_init(&diag, 0);
+	usteer_diag_dump(&diag);
+	char *json = blobmsg_format_json(diag.head, true);
+	assert(json);
+	puts(json);
+	free(json);
+	blob_buf_free(&diag);
+	for (unsigned int i = 0; i < USTEER_DIAG_CAPACITY + 20; i++)
+		usteer_diag_record(&si, DIAG_RESPONSE, i % 2 ? 7 : 0);
+	blob_buf_init(&diag, 0);
+	usteer_diag_dump(&diag);
+	json = blobmsg_format_json(diag.head, true);
+	assert(json);
+	puts(json);
+	free(json);
+	blob_buf_free(&diag);
+	assert(usteer_policy_can_perform_roam(&si));
 	blob_buf_free(&b1); blob_buf_free(&b2);
 	puts("PASS: real policy/BTM functions, candidate limits, levels 0-4, RPC failure and cooldown");
 	return 0;

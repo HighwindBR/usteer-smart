@@ -113,16 +113,21 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 	ln->band_steering_interval = 0;
 
 	list_for_each_entry(si, &ln->node.sta_info, node_list) {
+		uint64_t remaining;
+		si->diag_band_time = current_time;
 		/* Check if client supports 5Ghz */
-		if (!si->sta->seen_5ghz || si->signal == NO_SIGNAL)
+		if (!si->sta->seen_5ghz || si->signal == NO_SIGNAL) {
+			si->diag_band = si->signal == NO_SIGNAL ? DIAG_UNKNOWN_SIGNAL : DIAG_NO_5GHZ_EVIDENCE;
 			continue;
+		}
 
-		/* Check if client is eligable to be steerd */
-		if (!usteer_policy_can_perform_roam(si))
+		si->diag_band = usteer_policy_roam_reason(si, &remaining);
+		if (si->diag_band != DIAG_ELIGIBLE)
 			continue;
 
 		/* Skip clients with insufficient SNR-state */
 		if (si->band_steering.below_snr) {
+			si->diag_band = DIAG_BELOW_THRESHOLD;
 			si->band_steering.below_snr = false;
 			continue;
 		}
@@ -142,10 +147,13 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 				usteer_btm_timer(current_time, deadline, interval) : 0;
 			ret = usteer_ubus_band_steering_request(si, 0, imminent,
 				disassoc_timer, true, validity_period);
+			si->diag_band = ret ? DIAG_RPC_FAILED : DIAG_RPC_OK;
 			/* Rate-limit failed requests too; never arm a kick on failure. */
 			si->roam_transition_request_validity_end = usteer_deadline(current_time, 10000);
 			if (!ret && si->sta->aggressiveness >= 4)
 				si->kick_time = deadline;
+		} else {
+			si->diag_band = DIAG_NO_BTM_SUPPORT;
 		}
 
 		si->band_steering.below_snr = false;
