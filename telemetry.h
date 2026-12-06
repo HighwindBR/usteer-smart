@@ -75,9 +75,43 @@ struct usteer_telemetry_sample {
 	uint8_t rcpi, rsni;
 	bool present;
 	bool possible_repeat;
+	bool receiver_connected_at_receive, association_invalidated;
+	int receiver_freq;
 	struct usteer_report_metadata metadata;
 	struct usteer_correlation correlation;
 };
+
+/* Quality dimensions, not an additive confidence score. */
+enum usteer_quality_flag {
+	QUALITY_STALE = 1U << 0,
+	QUALITY_CLOCK = 1U << 1,
+	QUALITY_RCPI_INVALID = 1U << 2,
+	QUALITY_RCPI_CENSORED = 1U << 3,
+	QUALITY_RSNI_ZERO = 1U << 4,
+	QUALITY_RSNI_UNAVAILABLE = 1U << 5,
+	QUALITY_METADATA = 1U << 6,
+	QUALITY_REPORT_FLAGS = 1U << 7,
+	QUALITY_REPEAT = 1U << 8,
+	QUALITY_CORRELATION = 1U << 9,
+	QUALITY_ASSOCIATION = 1U << 10,
+	QUALITY_TARGET = 1U << 11,
+	QUALITY_SOURCE = 1U << 12
+};
+#define USTEER_COMPARISON_WINDOW_MS 3000U
+struct usteer_calibration_evidence {
+	bool comparable;
+	uint64_t receive_gap_ms;
+	int standard_difference_x2;
+	int alternative_difference_x2;
+};
+
+uint32_t usteer_quality_flags(const struct usteer_telemetry_sample *s,
+	enum usteer_measurement_source source, uint64_t now, uint32_t ttl,
+	bool receiver_connected_now, bool target_unchanged);
+const char *usteer_quality_status(uint32_t flags);
+struct usteer_calibration_evidence usteer_calibration_compare(
+	const struct usteer_telemetry_sample *beacon,
+	const struct usteer_telemetry_sample *link, uint32_t beacon_flags, uint32_t link_flags);
 
 enum usteer_uplink_source {
 	UPLINK_SOURCE_NONE, UPLINK_SOURCE_AP_EVENT, UPLINK_SOURCE_NL80211_AVG

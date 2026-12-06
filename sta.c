@@ -51,6 +51,7 @@ usteer_sta_info_del(struct sta_info *si)
 	    MAC_ADDR_DATA(sta->addr), usteer_node_name(si->node));
 
 	usteer_request_invalidate(si->sta->addr, si->node->bssid);
+	usteer_telemetry_invalidate(si->sta, si->node->bssid);
 	usteer_timeout_cancel(&tq, &si->timeout);
 	list_del(&si->list);
 	list_del(&si->node_list);
@@ -187,6 +188,7 @@ void usteer_sta_disconnected(struct sta_info *si)
 {
 	si->connected = STA_NOT_CONNECTED;
 	usteer_request_invalidate(si->sta->addr, si->node->bssid);
+	usteer_telemetry_invalidate(si->sta, si->node->bssid);
 	usteer_uplink_clear(&si->uplink);
 	si->kick_time = 0;
 	si->connected_since = 0;

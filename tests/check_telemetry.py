@@ -2,7 +2,7 @@ import json
 import sys
 with open(sys.argv[1]) as f:
     values = [json.loads(line) for line in f if line.startswith("{")]
-assert len(values) == 1
+assert len(values) == 3
 d = values[0]
 assert d["schema_version"] == 1 and d["mode"] == "observation_only"
 assert d["uplink_collection_ttl_ms"] == 3000
@@ -54,3 +54,27 @@ assert h["requests"][0]["requested_op_class"] == 128
 assert h["requests"][0]["requested_bssid_scope"] == "wildcard"
 assert all(r["rpc_complete"] and r["rpc_status"] == 0 for r in h["requests"])
 print("PASS: correlation evidence snapshot and bounded request history JSON")
+
+assert b["quality"]["status"] == "limited"
+assert set(b["quality"]["limitations"]) == {
+    "receive_age_expired", "rsni_zero_ambiguous", "nonzero_report_mode", "possible_repeat"
+}
+assert l["quality"]["status"] == "reference_candidate"
+assert l["quality"]["limitations"] == []
+assert b["calibration_evidence"]["status"] == "not_comparable"
+for s in (b, l):
+    assert s["quality"]["calibration"] == "uncalibrated"
+    assert s["quality"]["rf_sample_age"] == "unknown"
+pair = {s["source"]: s for s in values[1]["downlink"]}
+e = pair["beacon_report"]["calibration_evidence"]
+assert pair["beacon_report"]["quality"]["limitations"] == ["rsni_zero_ambiguous"]
+assert e["status"] == "same_link_consistency_only" and not e["calibrated"]
+assert e["receive_gap_ms"] == 2
+assert e["standard_minus_link_db_x2"] == -10
+assert e["alternative_minus_link_db_x2"] == -162
+after = {s["source"]: s for s in values[2]["downlink"]}
+assert after["beacon_report"]["calibration_evidence"]["status"] == "not_comparable"
+assert all(s["quality"]["association_invalidated"] for s in after.values())
+assert all("association_not_established_or_invalidated" in s["quality"]["limitations"] for s in after.values())
+assert all(not s["steering_eligible"] for v in values for s in v["downlink"])
+print("PASS: independent quality limitations, same-link evidence, and disconnect invalidation")

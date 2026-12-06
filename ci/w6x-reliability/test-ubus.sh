@@ -68,10 +68,13 @@ cc -std=gnu99 -Os -Wall -ffunction-sections -fdata-sections \
 "$work/steering-policy" | tee "$out/steering-policy.log"
 python3 "$repo/tests/check_diagnostics.py" "$out/steering-policy.log" | tee "$out/diagnostics-test.log"
 cc -std=gnu99 -Os -Wall -Werror -fsanitize=undefined -fno-sanitize-recover=all \
-    -I"$prefix/include" "$repo/tests/telemetry.c" "$repo/measurement.c" "$repo/timeout.c" "$repo/correlation.c" \
+    -I"$prefix/include" "$repo/tests/telemetry.c" "$repo/measurement.c" "$repo/timeout.c" "$repo/correlation.c" "$repo/quality.c" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubox -lblobmsg_json -o "$work/telemetry"
 "$work/telemetry" | tee "$out/telemetry.log"
 python3 "$repo/tests/check_telemetry.py" "$out/telemetry.log" | tee "$out/telemetry-test.log"
+cc -std=c99 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all \
+    "$repo/tests/quality.c" "$repo/quality.c" -o "$work/quality"
+"$work/quality" | tee "$out/quality-test.log"
 cc -std=c99 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all \
     "$repo/tests/correlation.c" "$repo/correlation.c" -o "$work/correlation"
 "$work/correlation" | tee "$out/correlation-test.log"

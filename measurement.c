@@ -188,6 +188,32 @@ static bool telemetry_possible_repeat(const struct usteer_telemetry_sample *s,
 		s->rcpi == rcpi && s->rsni == rsni && timestamp >= s->received_ms;
 }
 
+/* Observed association, not proof that no reassociation happened between polls. */
+static bool telemetry_receiver_connected(struct sta *sta, const uint8_t bssid[6], int freq)
+{
+	struct sta_info *si;
+	list_for_each_entry(si, &sta->nodes, list) {
+		if (si->node->type == NODE_TYPE_LOCAL && !si->node->disabled &&
+		    si->connected == STA_CONNECTED && si->node->freq == freq &&
+		    !memcmp(si->node->bssid, bssid, 6))
+			return true;
+	}
+	return false;
+}
+
+void usteer_telemetry_invalidate(struct sta *sta, const uint8_t receiver[6])
+{
+	struct usteer_measurement_report *mr;
+	unsigned int i;
+	list_for_each_entry(mr, &sta->measurements, sta_list) {
+		for (i = 0; i < MEAS_SOURCE_COUNT; i++) {
+			struct usteer_telemetry_sample *s = &mr->samples[i];
+			if (s->present && !memcmp(s->receiver_bssid, receiver, 6))
+				s->association_invalidated = true;
+		}
+	}
+}
+
 /* New telemetry retains both report types, without changing legacy consumers. */
 struct usteer_measurement_report *
 usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
@@ -217,9 +243,77 @@ usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 	s->rcpi = rcpi;
 	s->rsni = rsni;
 	s->freq = target->freq;
+	s->receiver_freq = receiver->freq;
+	s->receiver_connected_at_receive = telemetry_receiver_connected(sta, receiver->bssid, receiver->freq);
+	s->association_invalidated = false;
 	memcpy(s->receiver_bssid, receiver->bssid, 6);
 	memcpy(s->target_bssid, target->bssid, 6);
 	return mr;
+}
+
+static uint32_t telemetry_quality(struct usteer_measurement_report *mr,
+	enum usteer_measurement_source source, uint64_t now)
+{
+	const struct usteer_telemetry_sample *s = &mr->samples[source];
+	return usteer_quality_flags(s, source, now, config.measurement_report_timeout,
+		telemetry_receiver_connected(mr->sta, s->receiver_bssid, s->receiver_freq),
+		!mr->node->disabled && mr->node->freq == s->freq &&
+		!memcmp(mr->node->bssid, s->target_bssid, 6));
+}
+
+static void telemetry_quality_dump(struct blob_buf *b, struct usteer_measurement_report *mr,
+	enum usteer_measurement_source source, uint64_t now)
+{
+	static const struct { uint32_t bit; const char *name; } reasons[] = {
+		{ QUALITY_STALE, "receive_age_expired" },
+		{ QUALITY_CLOCK, "invalid_receive_clock" },
+		{ QUALITY_RCPI_INVALID, "invalid_rcpi" },
+		{ QUALITY_RCPI_CENSORED, "censored_rcpi" },
+		{ QUALITY_RSNI_ZERO, "rsni_zero_ambiguous" },
+		{ QUALITY_RSNI_UNAVAILABLE, "rsni_unavailable" },
+		{ QUALITY_METADATA, "insufficient_or_malformed_metadata" },
+		{ QUALITY_REPORT_FLAGS, "nonzero_report_mode" },
+		{ QUALITY_REPEAT, "possible_repeat" },
+		{ QUALITY_CORRELATION, "no_unique_compatible_request" },
+		{ QUALITY_ASSOCIATION, "association_not_established_or_invalidated" },
+		{ QUALITY_TARGET, "target_context_changed_or_unknown" },
+		{ QUALITY_SOURCE, "unknown_source" },
+	};
+	const struct usteer_telemetry_sample *s = &mr->samples[source];
+	uint32_t flags = telemetry_quality(mr, source, now);
+	struct usteer_calibration_evidence e;
+	void *q, *a, *c;
+	unsigned int i;
+
+	q = blobmsg_open_table(b, "quality");
+	blobmsg_add_string(b, "status", usteer_quality_status(flags));
+	blobmsg_add_string(b, "calibration", "uncalibrated");
+	blobmsg_add_string(b, "rf_sample_age", "unknown");
+	blobmsg_add_u8(b, "receiver_connected_at_receive", s->receiver_connected_at_receive);
+	blobmsg_add_u8(b, "receiver_connected_now",
+		telemetry_receiver_connected(mr->sta, s->receiver_bssid, s->receiver_freq));
+	blobmsg_add_u8(b, "association_invalidated", s->association_invalidated);
+	a = blobmsg_open_array(b, "limitations");
+	for (i = 0; i < ARRAY_SIZE(reasons); i++)
+		if (flags & reasons[i].bit)
+			blobmsg_add_string(b, NULL, reasons[i].name);
+	blobmsg_close_array(b, a);
+	blobmsg_close_table(b, q);
+
+	if (source != MEAS_SOURCE_BEACON)
+		return;
+	e = usteer_calibration_compare(s, &mr->samples[MEAS_SOURCE_LINK], flags,
+		telemetry_quality(mr, MEAS_SOURCE_LINK, now));
+	c = blobmsg_open_table(b, "calibration_evidence");
+	blobmsg_add_string(b, "status", e.comparable ? "same_link_consistency_only" : "not_comparable");
+	blobmsg_add_u8(b, "calibrated", false);
+	blobmsg_add_u32(b, "receive_gap_limit_ms", USTEER_COMPARISON_WINDOW_MS);
+	if (e.comparable) {
+		blobmsg_add_u64(b, "receive_gap_ms", e.receive_gap_ms);
+		blobmsg_add_u32(b, "standard_minus_link_db_x2", e.standard_difference_x2);
+		blobmsg_add_u32(b, "alternative_minus_link_db_x2", e.alternative_difference_x2);
+	}
+	blobmsg_close_table(b, c);
 }
 
 static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_report *mr,
@@ -295,6 +389,7 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 		blobmsg_add_u8(b, "report_incapable", !!(mode & 2));
 		blobmsg_add_u8(b, "report_refused", !!(mode & 4));
 	}
+	telemetry_quality_dump(b, mr, source, now);
 	/* Never authorize steering from an uncalibrated report. */
 	blobmsg_add_u8(b, "steering_eligible", false);
 	blobmsg_close_table(b, t);

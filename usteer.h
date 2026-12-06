@@ -440,6 +440,7 @@ struct usteer_measurement_report *usteer_telemetry_add(struct sta *sta, struct u
 void usteer_telemetry_parse_metadata(enum usteer_measurement_source source,
 		struct blob_attr *msg, struct usteer_report_metadata *metadata);
 void usteer_telemetry_dump(struct blob_buf *b, uint64_t now);
+void usteer_telemetry_invalidate(struct sta *sta, const uint8_t receiver[6]);
 
 
 int usteer_ubus_trigger_link_measurement(struct sta_info *si);

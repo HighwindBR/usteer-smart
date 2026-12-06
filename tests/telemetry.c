@@ -27,6 +27,7 @@ int main(void)
 	config.local_sta_update = 1000;
 	config.measurement_report_timeout = 120000;
 	INIT_LIST_HEAD(&sta.measurements);
+	INIT_LIST_HEAD(&sta.nodes);
 	INIT_LIST_HEAD(&receiver.measurements);
 	INIT_LIST_HEAD(&target.measurements);
 	receiver.avl.key = "hostapd.lab24";
@@ -75,6 +76,13 @@ int main(void)
 	assert(bad.malformed && !bad.present);
 	blob_buf_free(&notification);
 	strcpy(target.ssid, "lab");
+	/* Both fake station entries exist at notification reception. */
+	si.sta = unknown.sta = &sta;
+	si.node = &target;
+	unknown.node = &receiver;
+	si.connected = unknown.connected = STA_CONNECTED;
+	list_add(&si.list, &sta.nodes);
+	list_add(&unknown.list, &sta.nodes);
 	id = usteer_request_begin(MEAS_SOURCE_BEACON, sta.addr, receiver.bssid, "lab",
 		1, 128, 0, 50, current_time - 120000);
 	usteer_request_finish(id, 0);
@@ -122,6 +130,32 @@ int main(void)
 	list_add(&unknown.node_list, &receiver.sta_info);
 	blob_buf_init(&b, 0);
 	usteer_telemetry_dump(&b, current_time + 1);
+	json = blobmsg_format_json(b.head, true);
+	assert(json);
+	puts(json);
+	free(json);
+	blob_buf_free(&b);
+	/* Same target AND receiver, new report, good metadata, compatible request.
+	 * These are synthetic timestamps, not a physical RF calibration. */
+	beacon_meta.value[REPORT_MODE] = 0;
+	beacon_meta.value[REPORT_START_TIME]++;
+	id = usteer_request_begin(MEAS_SOURCE_BEACON, sta.addr, target.bssid, "lab",
+		1, 128, 149, 50, current_time);
+	usteer_request_finish(id, 0);
+	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
+		138, 0, current_time + 2, &beacon_meta) == mr);
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump(&b, current_time + 3);
+	json = blobmsg_format_json(b.head, true);
+	assert(json);
+	puts(json);
+	free(json);
+	blob_buf_free(&b);
+
+	/* Even if the same MAC is connected again, invalidate the old pair. */
+	usteer_telemetry_invalidate(&sta, target.bssid);
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump(&b, current_time + 3);
 	json = blobmsg_format_json(b.head, true);
 	assert(json);
 	puts(json);
