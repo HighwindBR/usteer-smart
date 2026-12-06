@@ -388,7 +388,41 @@ static uint32_t telemetry_quality(struct usteer_measurement_report *mr,
 	return flags;
 }
 
-static void telemetry_quality_dump(struct blob_buf *b, struct usteer_measurement_report *mr,
+/* A failed nested-open must never be followed by a close. Check every
+ * serializer operation and discard the whole reply on error. */
+#define TELEMETRY_ADD(expr) do { if ((expr) < 0) return false; } while (0)
+
+/* Geometric growth, capped before allocation. Uses libubox's grow contract:
+ * minlen is extra capacity needed; libubox repairs its head after realloc. */
+static bool telemetry_buffer_grow(struct blob_buf *b, int minlen)
+{
+	unsigned int required, capacity;
+	void *p;
+	if (minlen < 0 || b->buflen < 0 ||
+	    (unsigned int)b->buflen > USTEER_TELEMETRY_MAX_BYTES ||
+	    (unsigned int)minlen > USTEER_TELEMETRY_MAX_BYTES - (unsigned int)b->buflen)
+		return false;
+	required = (unsigned int)b->buflen + (unsigned int)minlen;
+	capacity = b->buflen ? (unsigned int)b->buflen * 2U : 1024U;
+	if (capacity < required)
+		capacity = required;
+	if (capacity > USTEER_TELEMETRY_MAX_BYTES)
+		capacity = USTEER_TELEMETRY_MAX_BYTES;
+	p = realloc(b->buf, capacity);
+	if (!p)
+		return false;
+	b->buf = p;
+	b->buflen = capacity;
+	return true;
+}
+
+bool usteer_telemetry_buffer_init(struct blob_buf *b)
+{
+	b->grow = telemetry_buffer_grow;
+	return blob_buf_init(b, 0) == 0;
+}
+
+static bool telemetry_quality_dump(struct blob_buf *b, struct usteer_measurement_report *mr,
 	enum usteer_measurement_source source, uint64_t now)
 {
 	static const struct { uint32_t bit; const char *name; } reasons[] = {
@@ -417,38 +451,45 @@ static void telemetry_quality_dump(struct blob_buf *b, struct usteer_measurement
 	unsigned int i;
 
 	q = blobmsg_open_table(b, "quality");
-	blobmsg_add_string(b, "status", usteer_quality_status(flags));
-	blobmsg_add_string(b, "calibration", "uncalibrated");
-	blobmsg_add_string(b, "rf_sample_age", "unknown");
-	blobmsg_add_u8(b, "receiver_connected_at_receive", s->receiver_connected_at_receive);
-	blobmsg_add_u8(b, "receiver_connected_now",
-		telemetry_connected(si, si ? si->node->freq : 0));
-	blobmsg_add_u8(b, "association_context_matches", telemetry_association(s, si));
-	blobmsg_add_u8(b, "association_invalidated", s->association_invalidated);
+	if (!q)
+		return false;
+	TELEMETRY_ADD(blobmsg_add_string(b, "status", usteer_quality_status(flags)));
+	TELEMETRY_ADD(blobmsg_add_string(b, "calibration", "uncalibrated"));
+	TELEMETRY_ADD(blobmsg_add_string(b, "rf_sample_age", "unknown"));
+	TELEMETRY_ADD(blobmsg_add_u8(b, "receiver_connected_at_receive", s->receiver_connected_at_receive));
+	TELEMETRY_ADD(blobmsg_add_u8(b, "receiver_connected_now",
+		telemetry_connected(si, si ? si->node->freq : 0)));
+	TELEMETRY_ADD(blobmsg_add_u8(b, "association_context_matches", telemetry_association(s, si)));
+	TELEMETRY_ADD(blobmsg_add_u8(b, "association_invalidated", s->association_invalidated));
 	a = blobmsg_open_array(b, "limitations");
+	if (!a)
+		return false;
 	for (i = 0; i < ARRAY_SIZE(reasons); i++)
 		if (flags & reasons[i].bit)
-			blobmsg_add_string(b, NULL, reasons[i].name);
+			TELEMETRY_ADD(blobmsg_add_string(b, NULL, reasons[i].name));
 	blobmsg_close_array(b, a);
 	blobmsg_close_table(b, q);
 
 	if (source != MEAS_SOURCE_BEACON)
-		return;
+		return true;
 	e = usteer_calibration_compare(s, &mr->samples[MEAS_SOURCE_LINK], flags,
 		telemetry_quality(mr, MEAS_SOURCE_LINK, now));
 	c = blobmsg_open_table(b, "calibration_evidence");
-	blobmsg_add_string(b, "status", e.comparable ? "same_link_consistency_only" : "not_comparable");
-	blobmsg_add_u8(b, "calibrated", false);
-	blobmsg_add_u32(b, "receive_gap_limit_ms", USTEER_COMPARISON_WINDOW_MS);
+	if (!c)
+		return false;
+	TELEMETRY_ADD(blobmsg_add_string(b, "status", e.comparable ? "same_link_consistency_only" : "not_comparable"));
+	TELEMETRY_ADD(blobmsg_add_u8(b, "calibrated", false));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "receive_gap_limit_ms", USTEER_COMPARISON_WINDOW_MS));
 	if (e.comparable) {
-		blobmsg_add_u64(b, "receive_gap_ms", e.receive_gap_ms);
-		blobmsg_add_u32(b, "standard_minus_link_db_x2", e.standard_difference_x2);
-		blobmsg_add_u32(b, "alternative_minus_link_db_x2", e.alternative_difference_x2);
+		TELEMETRY_ADD(blobmsg_add_u64(b, "receive_gap_ms", e.receive_gap_ms));
+		TELEMETRY_ADD(blobmsg_add_u32(b, "standard_minus_link_db_x2", e.standard_difference_x2));
+		TELEMETRY_ADD(blobmsg_add_u32(b, "alternative_minus_link_db_x2", e.alternative_difference_x2));
 	}
 	blobmsg_close_table(b, c);
+	return true;
 }
 
-static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_report *mr,
+static bool telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_report *mr,
 				  enum usteer_measurement_source source, uint64_t now)
 {
 	const struct usteer_telemetry_sample *s = &mr->samples[source];
@@ -458,110 +499,116 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 	unsigned int i;
 
 	if (!s->present)
-		return;
+		return true;
 	t = blobmsg_open_table(b, NULL);
-	blobmsg_printf(b, "mac", MAC_ADDR_FMT, MAC_ADDR_DATA(mr->sta->addr));
-	blobmsg_add_string(b, "direction", "downlink");
-	blobmsg_add_string(b, "source", source == MEAS_SOURCE_BEACON ? "beacon_report" : "link_report");
-	blobmsg_add_string(b, "target_node", usteer_node_name(mr->node));
-	blobmsg_printf(b, "target_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(s->target_bssid));
-	blobmsg_printf(b, "receiver_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(s->receiver_bssid));
+	if (!t)
+		return false;
+	TELEMETRY_ADD(blobmsg_printf(b, "mac", MAC_ADDR_FMT, MAC_ADDR_DATA(mr->sta->addr)));
+	TELEMETRY_ADD(blobmsg_add_string(b, "direction", "downlink"));
+	TELEMETRY_ADD(blobmsg_add_string(b, "source", source == MEAS_SOURCE_BEACON ? "beacon_report" : "link_report"));
+	TELEMETRY_ADD(blobmsg_add_string(b, "target_node", usteer_node_name(mr->node)));
+	TELEMETRY_ADD(blobmsg_printf(b, "target_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(s->target_bssid)));
+	TELEMETRY_ADD(blobmsg_printf(b, "receiver_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(s->receiver_bssid)));
 	/* Legacy name retained: it is AP frequency at reception, NOT RF report. */
-	blobmsg_add_u32(b, "target_freq_mhz", s->freq);
-	blobmsg_add_u32(b, "target_freq_at_receive_mhz", s->freq);
-	blobmsg_add_u32(b, "target_freq_current_mhz", mr->node->freq);
-	blobmsg_add_u32(b, "receiver_freq_at_receive_mhz", s->receiver_freq);
-	blobmsg_add_u64(b, "target_context_at_receive", s->target_context);
-	blobmsg_add_u64(b, "target_context_current", mr->node->telemetry_context);
-	blobmsg_add_u64(b, "receiver_context_at_receive", s->receiver_context);
-	blobmsg_add_u64(b, "association_epoch_at_receive", s->association_epoch);
+	TELEMETRY_ADD(blobmsg_add_u32(b, "target_freq_mhz", s->freq));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "target_freq_at_receive_mhz", s->freq));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "target_freq_current_mhz", mr->node->freq));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "receiver_freq_at_receive_mhz", s->receiver_freq));
+	TELEMETRY_ADD(blobmsg_add_u64(b, "target_context_at_receive", s->target_context));
+	TELEMETRY_ADD(blobmsg_add_u64(b, "target_context_current", mr->node->telemetry_context));
+	TELEMETRY_ADD(blobmsg_add_u64(b, "receiver_context_at_receive", s->receiver_context));
+	TELEMETRY_ADD(blobmsg_add_u64(b, "association_epoch_at_receive", s->association_epoch));
 	{
 		struct sta_info *si = telemetry_receiver(mr->sta, s->receiver_bssid);
 		int rf = source == MEAS_SOURCE_BEACON ? usteer_report_primary_freq(&s->metadata) : 0;
 		if (si) {
-			blobmsg_add_u64(b, "receiver_context_current", si->node->telemetry_context);
-			blobmsg_add_u64(b, "association_epoch_current", si->association_epoch);
-			blobmsg_add_u32(b, "receiver_freq_current_mhz", si->node->freq);
+			TELEMETRY_ADD(blobmsg_add_u64(b, "receiver_context_current", si->node->telemetry_context));
+			TELEMETRY_ADD(blobmsg_add_u64(b, "association_epoch_current", si->association_epoch));
+			TELEMETRY_ADD(blobmsg_add_u32(b, "receiver_freq_current_mhz", si->node->freq));
 		}
 		if (rf)
-			blobmsg_add_u32(b, "report_primary_freq_mhz", rf);
-		blobmsg_add_string(b, "report_frequency_status",
+			TELEMETRY_ADD(blobmsg_add_u32(b, "report_primary_freq_mhz", rf));
+		TELEMETRY_ADD(blobmsg_add_string(b, "report_frequency_status",
 			source == MEAS_SOURCE_LINK ? "not_reported" :
-			!rf ? "unresolved" : rf == s->freq ? "matches_ap_at_receive" : "mismatch_at_receive");
+			!rf ? "unresolved" : rf == s->freq ? "matches_ap_at_receive" : "mismatch_at_receive"));
 	}
-	blobmsg_add_u64(b, "received_ms", s->received_ms);
-	blobmsg_add_u64(b, "last_received_ms", s->last_received_ms);
+	TELEMETRY_ADD(blobmsg_add_u64(b, "received_ms", s->received_ms));
+	TELEMETRY_ADD(blobmsg_add_u64(b, "last_received_ms", s->last_received_ms));
 	if (now >= s->last_received_ms)
-		blobmsg_add_u64(b, "last_receive_age_ms", now - s->last_received_ms);
-	blobmsg_add_u32(b, "possible_repeat_count", s->possible_repeat_count);
+		TELEMETRY_ADD(blobmsg_add_u64(b, "last_receive_age_ms", now - s->last_received_ms));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "possible_repeat_count", s->possible_repeat_count));
 	if (source == MEAS_SOURCE_BEACON) {
-		blobmsg_add_u32(b, "previous_beacon_capacity", USTEER_BEACON_PREVIOUS_CAPACITY);
-		blobmsg_add_u32(b, "displaced_possible_repeat_count", mr->displaced_repeat_count);
+		TELEMETRY_ADD(blobmsg_add_u32(b, "previous_beacon_capacity", USTEER_BEACON_PREVIOUS_CAPACITY));
+		TELEMETRY_ADD(blobmsg_add_u32(b, "displaced_possible_repeat_count", mr->displaced_repeat_count));
 		if (mr->displaced_repeat_count)
-			blobmsg_add_u64(b, "last_displaced_possible_repeat_ms", mr->last_displaced_repeat_ms);
+			TELEMETRY_ADD(blobmsg_add_u64(b, "last_displaced_possible_repeat_ms", mr->last_displaced_repeat_ms));
 	}
 	/* Reception timestamp is not the measurement timestamp (table cache, etc.). */
-	blobmsg_add_u8(b, "receive_time_valid", now >= s->received_ms);
+	TELEMETRY_ADD(blobmsg_add_u8(b, "receive_time_valid", now >= s->received_ms));
 	if (now >= s->received_ms)
-		blobmsg_add_u64(b, "receive_age_ms", now - s->received_ms);
-	blobmsg_add_u8(b, "fresh", fresh);
-	blobmsg_add_u32(b, "rcpi_raw", s->rcpi);
-	blobmsg_add_u32(b, "rsni_raw", s->rsni);
-	blobmsg_add_string(b, "rcpi_status", s->rcpi == 255 ? "unavailable" :
+		TELEMETRY_ADD(blobmsg_add_u64(b, "receive_age_ms", now - s->received_ms));
+	TELEMETRY_ADD(blobmsg_add_u8(b, "fresh", fresh));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "rcpi_raw", s->rcpi));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "rsni_raw", s->rsni));
+	TELEMETRY_ADD(blobmsg_add_string(b, "rcpi_status", s->rcpi == 255 ? "unavailable" :
 		!valid_rcpi ? "reserved" : s->rcpi == 0 ? "lower_bound" :
-		s->rcpi == 220 ? "upper_bound" : "in_range");
-	blobmsg_add_string(b, "rsni_status", s->rsni == 255 ? "unavailable" :
-		s->rsni == 0 ? "zero_ambiguous" : s->rsni == 254 ? "upper_bound" : "in_range");
+		s->rcpi == 220 ? "upper_bound" : "in_range"));
+	TELEMETRY_ADD(blobmsg_add_string(b, "rsni_status", s->rsni == 255 ? "unavailable" :
+		s->rsni == 0 ? "zero_ambiguous" : s->rsni == 254 ? "upper_bound" : "in_range"));
 	if (valid_rcpi)
-		blobmsg_add_u32(b, "standard_rcpi_dbm_x2", usteer_telemetry_rcpi_dbm_x2(s->rcpi));
+		TELEMETRY_ADD(blobmsg_add_u32(b, "standard_rcpi_dbm_x2", usteer_telemetry_rcpi_dbm_x2(s->rcpi)));
 	if (s->rsni != 255)
-		blobmsg_add_u32(b, "standard_rsni_db_x2", usteer_telemetry_rsni_db_x2(s->rsni));
+		TELEMETRY_ADD(blobmsg_add_u32(b, "standard_rsni_db_x2", usteer_telemetry_rsni_db_x2(s->rsni)));
 	if (s->rsni == 0 && valid_rcpi)
-		blobmsg_add_u32(b, "legacy_alternative_dbm", (int)s->rcpi - 255);
-	blobmsg_add_string(b, "interpretation", !valid_rcpi ? "invalid_rcpi" :
+		TELEMETRY_ADD(blobmsg_add_u32(b, "legacy_alternative_dbm", (int)s->rcpi - 255));
+	TELEMETRY_ADD(blobmsg_add_string(b, "interpretation", !valid_rcpi ? "invalid_rcpi" :
 		s->rsni == 0 ? "ambiguous" :
-		s->rcpi == 0 || s->rcpi == 220 ? "censored" : "standard_unverified");
+		s->rcpi == 0 || s->rcpi == 220 ? "censored" : "standard_unverified"));
 	/* The snapshot records the evidence available at report reception. */
-	blobmsg_add_string(b, "correlation", "unverified");
-	blobmsg_add_string(b, "correlation_status", usteer_correlation_name(s->correlation.status));
-	blobmsg_add_u8(b, "correlation_verified", false);
-	blobmsg_add_u32(b, "correlation_candidates", s->correlation.candidates);
+	TELEMETRY_ADD(blobmsg_add_string(b, "correlation", "unverified"));
+	TELEMETRY_ADD(blobmsg_add_string(b, "correlation_status", usteer_correlation_name(s->correlation.status)));
+	TELEMETRY_ADD(blobmsg_add_u8(b, "correlation_verified", false));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "correlation_candidates", s->correlation.candidates));
 	if (s->correlation.pending_request_id) {
-		blobmsg_add_u64(b, "pending_request_id_at_receive", s->correlation.pending_request_id);
-		blobmsg_add_string(b, "pending_request_outcome_current",
-			usteer_request_pending_outcome(s->correlation.pending_request_id));
+		TELEMETRY_ADD(blobmsg_add_u64(b, "pending_request_id_at_receive", s->correlation.pending_request_id));
+		TELEMETRY_ADD(blobmsg_add_string(b, "pending_request_outcome_current",
+			usteer_request_pending_outcome(s->correlation.pending_request_id)));
 	}
 	if (s->correlation.status == CORRELATION_COMPATIBLE) {
-		blobmsg_add_u64(b, "compatible_request_id", s->correlation.request_id);
-		blobmsg_add_u64(b, "compatible_request_sent_ms", s->correlation.request_sent_ms);
+		TELEMETRY_ADD(blobmsg_add_u64(b, "compatible_request_id", s->correlation.request_id));
+		TELEMETRY_ADD(blobmsg_add_u64(b, "compatible_request_sent_ms", s->correlation.request_sent_ms));
 		if (source == MEAS_SOURCE_BEACON)
-			blobmsg_add_u32(b, "compatible_requested_mode", s->correlation.requested_mode);
+			TELEMETRY_ADD(blobmsg_add_u32(b, "compatible_requested_mode", s->correlation.requested_mode));
 	}
 	if (source == MEAS_SOURCE_BEACON)
-		blobmsg_add_string(b, "request_mode", "unknown");
-	blobmsg_add_u8(b, "possible_repeat", s->possible_repeat);
-	blobmsg_add_string(b, "metadata_status", s->metadata.malformed ? "malformed" :
-		s->metadata.present ? "partial_or_present" : "absent");
+		TELEMETRY_ADD(blobmsg_add_string(b, "request_mode", "unknown"));
+	TELEMETRY_ADD(blobmsg_add_u8(b, "possible_repeat", s->possible_repeat));
+	TELEMETRY_ADD(blobmsg_add_string(b, "metadata_status", s->metadata.malformed ? "malformed" :
+		s->metadata.present ? "partial_or_present" : "absent"));
 	metadata = blobmsg_open_table(b, "report_metadata");
+	if (!metadata)
+		return false;
 	for (i = 0; i < REPORT_FIELD_COUNT; i++) {
 		if (!usteer_report_has(&s->metadata, i))
 			continue;
 		if (report_fields[i].type == BLOBMSG_TYPE_INT64)
-			blobmsg_add_u64(b, report_fields[i].name, s->metadata.value[i]);
+			TELEMETRY_ADD(blobmsg_add_u64(b, report_fields[i].name, s->metadata.value[i]));
 		else
-			blobmsg_add_u32(b, report_fields[i].name, s->metadata.value[i]);
+			TELEMETRY_ADD(blobmsg_add_u32(b, report_fields[i].name, s->metadata.value[i]));
 	}
 	blobmsg_close_table(b, metadata);
 	if (source == MEAS_SOURCE_BEACON && usteer_report_has(&s->metadata, REPORT_MODE)) {
 		uint64_t mode = s->metadata.value[REPORT_MODE];
-		blobmsg_add_u8(b, "report_late", !!(mode & 1));
-		blobmsg_add_u8(b, "report_incapable", !!(mode & 2));
-		blobmsg_add_u8(b, "report_refused", !!(mode & 4));
+		TELEMETRY_ADD(blobmsg_add_u8(b, "report_late", !!(mode & 1)));
+		TELEMETRY_ADD(blobmsg_add_u8(b, "report_incapable", !!(mode & 2)));
+		TELEMETRY_ADD(blobmsg_add_u8(b, "report_refused", !!(mode & 4)));
 	}
-	telemetry_quality_dump(b, mr, source, now);
+	if (!telemetry_quality_dump(b, mr, source, now))
+		return false;
 	/* Never authorize steering from an uncalibrated report. */
-	blobmsg_add_u8(b, "steering_eligible", false);
+	TELEMETRY_ADD(blobmsg_add_u8(b, "steering_eligible", false));
 	blobmsg_close_table(b, t);
+	return true;
 }
 
 struct telemetry_page {
@@ -589,16 +636,17 @@ static bool telemetry_page_take(struct telemetry_page *p)
 	return true;
 }
 
-static void telemetry_page_dump(struct blob_buf *b, const char *name,
+static bool telemetry_page_dump(struct blob_buf *b, const char *name,
 	const struct telemetry_page *p)
 {
 	void *t = blobmsg_open_table(b, name);
-	blobmsg_add_u32(b, "offset", p->offset);
-	blobmsg_add_u32(b, "returned", p->count);
-	blobmsg_add_u8(b, "has_more", p->more);
+	TELEMETRY_ADD(blobmsg_add_u32(b, "offset", p->offset));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "returned", p->count));
+	TELEMETRY_ADD(blobmsg_add_u8(b, "has_more", p->more));
 	if (p->more)
-		blobmsg_add_u64(b, "next_offset", (uint64_t)p->offset + p->count);
+		TELEMETRY_ADD(blobmsg_add_u64(b, "next_offset", (uint64_t)p->offset + p->count));
 	blobmsg_close_table(b, t);
+	return true;
 }
 
 static bool telemetry_query_match(const struct usteer_telemetry_query *q,
@@ -608,19 +656,23 @@ static bool telemetry_query_match(const struct usteer_telemetry_query *q,
 		(!q->filter_bssid || !memcmp(q->bssid, bssid, 6));
 }
 
-static void telemetry_request_dump(struct blob_buf *b, uint64_t now,
+static bool telemetry_request_dump(struct blob_buf *b, uint64_t now,
 	const struct usteer_telemetry_query *q, struct telemetry_page *page)
 {
 	const struct usteer_measurement_request *r;
 	void *table, *a, *t;
 	uint32_t i;
 	table = blobmsg_open_table(b, "request_history");
-	blobmsg_add_u32(b, "capacity", USTEER_REQUEST_CAPACITY);
-	blobmsg_add_u64(b, "overwritten", usteer_request_overwritten());
-	blobmsg_add_u64(b, "evicted_until_ms", usteer_request_evicted_until());
-	blobmsg_add_u32(b, "link_window_ms", USTEER_LINK_WINDOW_MS);
-	blobmsg_add_u32(b, "beacon_window_ms", USTEER_BEACON_WINDOW_MS);
+	if (!table)
+		return false;
+	TELEMETRY_ADD(blobmsg_add_u32(b, "capacity", USTEER_REQUEST_CAPACITY));
+	TELEMETRY_ADD(blobmsg_add_u64(b, "overwritten", usteer_request_overwritten()));
+	TELEMETRY_ADD(blobmsg_add_u64(b, "evicted_until_ms", usteer_request_evicted_until()));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "link_window_ms", USTEER_LINK_WINDOW_MS));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "beacon_window_ms", USTEER_BEACON_WINDOW_MS));
 	a = blobmsg_open_array(b, "requests");
+	if (!a)
+		return false;
 	for (i = 0; i < usteer_request_count(); i++) {
 		r = usteer_request_at(i);
 		if (!telemetry_query_match(q, r->mac, r->receiver))
@@ -631,29 +683,31 @@ static void telemetry_request_dump(struct blob_buf *b, uint64_t now,
 			continue;
 		}
 		t = blobmsg_open_table(b, NULL);
-		blobmsg_add_u64(b, "id", r->id);
-		blobmsg_add_u64(b, "sent_ms", r->sent_ms);
-		blobmsg_printf(b, "mac", MAC_ADDR_FMT, MAC_ADDR_DATA(r->mac));
-		blobmsg_printf(b, "receiver_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(r->receiver));
-		blobmsg_add_string(b, "source", r->source == MEAS_SOURCE_BEACON ? "beacon_request" : "link_request");
-		blobmsg_add_u8(b, "rpc_complete", r->rpc_complete);
-		blobmsg_add_u32(b, "pending_reports", r->pending_reports);
+		if (!t)
+			return false;
+		TELEMETRY_ADD(blobmsg_add_u64(b, "id", r->id));
+		TELEMETRY_ADD(blobmsg_add_u64(b, "sent_ms", r->sent_ms));
+		TELEMETRY_ADD(blobmsg_printf(b, "mac", MAC_ADDR_FMT, MAC_ADDR_DATA(r->mac)));
+		TELEMETRY_ADD(blobmsg_printf(b, "receiver_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(r->receiver)));
+		TELEMETRY_ADD(blobmsg_add_string(b, "source", r->source == MEAS_SOURCE_BEACON ? "beacon_request" : "link_request"));
+		TELEMETRY_ADD(blobmsg_add_u8(b, "rpc_complete", r->rpc_complete));
+		TELEMETRY_ADD(blobmsg_add_u32(b, "pending_reports", r->pending_reports));
 		if (r->rpc_complete)
-			blobmsg_add_u32(b, "rpc_status", r->rpc_status);
-		blobmsg_add_u8(b, "association_invalidated", r->invalidated);
-		blobmsg_add_u8(b, "ap_context_invalidated", r->ap_context_invalidated);
+			TELEMETRY_ADD(blobmsg_add_u32(b, "rpc_status", r->rpc_status));
+		TELEMETRY_ADD(blobmsg_add_u8(b, "association_invalidated", r->invalidated));
+		TELEMETRY_ADD(blobmsg_add_u8(b, "ap_context_invalidated", r->ap_context_invalidated));
 		if (r->source == MEAS_SOURCE_BEACON) {
-			blobmsg_add_string(b, "ssid", r->ssid);
-			blobmsg_add_u32(b, "requested_mode", r->mode);
-			blobmsg_add_u32(b, "requested_op_class", r->op_class);
-			blobmsg_add_u32(b, "requested_channel", r->channel);
-			blobmsg_add_u32(b, "requested_duration_tu", r->duration);
-			blobmsg_add_string(b, "requested_bssid_scope", r->directed ? "specific" : "wildcard");
+			TELEMETRY_ADD(blobmsg_add_string(b, "ssid", r->ssid));
+			TELEMETRY_ADD(blobmsg_add_u32(b, "requested_mode", r->mode));
+			TELEMETRY_ADD(blobmsg_add_u32(b, "requested_op_class", r->op_class));
+			TELEMETRY_ADD(blobmsg_add_u32(b, "requested_channel", r->channel));
+			TELEMETRY_ADD(blobmsg_add_u32(b, "requested_duration_tu", r->duration));
+			TELEMETRY_ADD(blobmsg_add_string(b, "requested_bssid_scope", r->directed ? "specific" : "wildcard"));
 			if (r->directed) {
-				blobmsg_printf(b, "requested_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(r->target_bssid));
-				blobmsg_add_u32(b, "compatible_reports", r->compatible_reports);
-				blobmsg_add_u32(b, "flagged_reports", r->flagged_reports);
-				blobmsg_add_string(b, "observation_status",
+				TELEMETRY_ADD(blobmsg_printf(b, "requested_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(r->target_bssid)));
+				TELEMETRY_ADD(blobmsg_add_u32(b, "compatible_reports", r->compatible_reports));
+				TELEMETRY_ADD(blobmsg_add_u32(b, "flagged_reports", r->flagged_reports));
+				TELEMETRY_ADD(blobmsg_add_string(b, "observation_status",
 					r->invalidated ? "association_invalidated" :
 					r->ap_context_invalidated ? "ap_context_invalidated" :
 					!r->rpc_complete || r->rpc_status ? "rpc_unconfirmed" :
@@ -661,16 +715,17 @@ static void telemetry_request_dump(struct blob_buf *b, uint64_t now,
 					r->pending_reports ? "pending_report_observed_unverified" :
 					now < r->sent_ms ? "clock_invalid" :
 					now - r->sent_ms >= USTEER_BEACON_WINDOW_MS ?
-					"no_compatible_report_observed" : "awaiting_compatible_report");
+					"no_compatible_report_observed" : "awaiting_compatible_report"));
 			}
 		}
 		blobmsg_close_table(b, t);
 	}
 	blobmsg_close_array(b, a);
 	blobmsg_close_table(b, table);
+	return true;
 }
 
-void usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
+bool usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
 	const struct usteer_telemetry_query *query)
 {
 	struct usteer_measurement_report *mr;
@@ -686,17 +741,20 @@ void usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
 	down = telemetry_page_init(q.downlink_offset, q.limit);
 	requests = telemetry_page_init(q.request_offset, q.limit);
 
-	blobmsg_add_u32(b, "schema_version", 1);
-	blobmsg_add_u64(b, "monotonic_ms", now);
-	blobmsg_add_u32(b, "report_ttl_ms", config.measurement_report_timeout);
+	TELEMETRY_ADD(blobmsg_add_u32(b, "schema_version", 1));
+	TELEMETRY_ADD(blobmsg_add_u64(b, "monotonic_ms", now));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "report_ttl_ms", config.measurement_report_timeout));
 	/* Observation freshness uses three station polling intervals, no policy threshold. */
-	blobmsg_add_u64(b, "uplink_collection_ttl_ms", (uint64_t)config.local_sta_update * 3);
-	blobmsg_add_string(b, "mode", "observation_only");
-	blobmsg_add_u8(b, "target_measurement_enabled", config.target_measurement_enabled);
-	blobmsg_add_u32(b, "target_measurement_global_interval_ms", USTEER_TARGET_INTERVAL_MS);
-	blobmsg_add_string(b, "target_measurement_trigger", "manual_only");
-	telemetry_request_dump(b, now, &q, &requests);
+	TELEMETRY_ADD(blobmsg_add_u64(b, "uplink_collection_ttl_ms", (uint64_t)config.local_sta_update * 3));
+	TELEMETRY_ADD(blobmsg_add_string(b, "mode", "observation_only"));
+	TELEMETRY_ADD(blobmsg_add_u8(b, "target_measurement_enabled", config.target_measurement_enabled));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "target_measurement_global_interval_ms", USTEER_TARGET_INTERVAL_MS));
+	TELEMETRY_ADD(blobmsg_add_string(b, "target_measurement_trigger", "manual_only"));
+	if (!telemetry_request_dump(b, now, &q, &requests))
+		return false;
 	a = blobmsg_open_array(b, "uplink");
+	if (!a)
+		return false;
 	for_each_local_node(node) {
 		list_for_each_entry(si, &node->sta_info, node_list) {
 			if (si->connected != STA_CONNECTED ||
@@ -708,34 +766,36 @@ void usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
 				continue;
 			}
 			t = blobmsg_open_table(b, NULL);
-			blobmsg_printf(b, "mac", MAC_ADDR_FMT, MAC_ADDR_DATA(si->sta->addr));
-			blobmsg_add_string(b, "direction", "uplink");
-			blobmsg_add_string(b, "source", "ap_station_signal");
-			blobmsg_add_string(b, "node", usteer_node_name(node));
-			blobmsg_printf(b, "bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(node->bssid));
-			blobmsg_add_u32(b, "freq_mhz", node->freq);
-			blobmsg_add_u64(b, "ap_context", node->telemetry_context);
-			blobmsg_add_u64(b, "association_epoch", si->association_epoch);
+			if (!t)
+				return false;
+			TELEMETRY_ADD(blobmsg_printf(b, "mac", MAC_ADDR_FMT, MAC_ADDR_DATA(si->sta->addr)));
+			TELEMETRY_ADD(blobmsg_add_string(b, "direction", "uplink"));
+			TELEMETRY_ADD(blobmsg_add_string(b, "source", "ap_station_signal"));
+			TELEMETRY_ADD(blobmsg_add_string(b, "node", usteer_node_name(node)));
+			TELEMETRY_ADD(blobmsg_printf(b, "bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(node->bssid)));
+			TELEMETRY_ADD(blobmsg_add_u32(b, "freq_mhz", node->freq));
+			TELEMETRY_ADD(blobmsg_add_u64(b, "ap_context", node->telemetry_context));
+			TELEMETRY_ADD(blobmsg_add_u64(b, "association_epoch", si->association_epoch));
 			/* Preserve the legacy projection, but never mistake a retained
 			 * pre-disconnect signal for a newly collected sample. */
-			blobmsg_add_u8(b, "signal_valid", si->signal != NO_SIGNAL);
+			TELEMETRY_ADD(blobmsg_add_u8(b, "signal_valid", si->signal != NO_SIGNAL));
 			if (si->signal != NO_SIGNAL)
-				blobmsg_add_u32(b, "signal_dbm", si->signal);
-			blobmsg_add_string(b, "sample_age", "unknown");
-			blobmsg_add_string(b, "collection_source",
+				TELEMETRY_ADD(blobmsg_add_u32(b, "signal_dbm", si->signal));
+			TELEMETRY_ADD(blobmsg_add_string(b, "sample_age", "unknown"));
+			TELEMETRY_ADD(blobmsg_add_string(b, "collection_source",
 				si->uplink.source == UPLINK_SOURCE_NL80211_AVG ? "nl80211_signal_avg" :
-				si->uplink.source == UPLINK_SOURCE_AP_EVENT ? "ap_event_signal" : "unknown");
-			blobmsg_add_u8(b, "collection_present", si->uplink.source != UPLINK_SOURCE_NONE);
+				si->uplink.source == UPLINK_SOURCE_AP_EVENT ? "ap_event_signal" : "unknown"));
+			TELEMETRY_ADD(blobmsg_add_u8(b, "collection_present", si->uplink.source != UPLINK_SOURCE_NONE));
 			if (si->uplink.source != UPLINK_SOURCE_NONE) {
-				blobmsg_add_u32(b, "collected_signal_dbm", si->uplink.signal_dbm);
-				blobmsg_add_u64(b, "collected_ms", si->uplink.collected_ms);
-				blobmsg_add_u8(b, "collection_time_valid", now >= si->uplink.collected_ms);
+				TELEMETRY_ADD(blobmsg_add_u32(b, "collected_signal_dbm", si->uplink.signal_dbm));
+				TELEMETRY_ADD(blobmsg_add_u64(b, "collected_ms", si->uplink.collected_ms));
+				TELEMETRY_ADD(blobmsg_add_u8(b, "collection_time_valid", now >= si->uplink.collected_ms));
 				if (now >= si->uplink.collected_ms)
-					blobmsg_add_u64(b, "collection_age_ms", now - si->uplink.collected_ms);
+					TELEMETRY_ADD(blobmsg_add_u64(b, "collection_age_ms", now - si->uplink.collected_ms));
 			}
-			blobmsg_add_u8(b, "collection_fresh",
-				usteer_uplink_fresh(&si->uplink, now, (uint64_t)config.local_sta_update * 3));
-			blobmsg_add_u8(b, "steering_eligible", false);
+			TELEMETRY_ADD(blobmsg_add_u8(b, "collection_fresh",
+				usteer_uplink_fresh(&si->uplink, now, (uint64_t)config.local_sta_update * 3)));
+			TELEMETRY_ADD(blobmsg_add_u8(b, "steering_eligible", false));
 			blobmsg_close_table(b, t);
 		}
 		if (up.more)
@@ -743,6 +803,8 @@ void usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
 	}
 	blobmsg_close_array(b, a);
 	a = blobmsg_open_array(b, "downlink");
+	if (!a)
+		return false;
 	list_for_each_entry(mr, &measurements, list) {
 		for (source = 0; source < MEAS_SOURCE_COUNT; source++) {
 			const struct usteer_telemetry_sample *s = &mr->samples[source];
@@ -753,28 +815,38 @@ void usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
 					break;
 				continue;
 			}
-			telemetry_sample_dump(b, mr, source, now);
+			if (!telemetry_sample_dump(b, mr, source, now))
+				return false;
 		}
 		if (down.more)
 			break;
 	}
 	blobmsg_close_array(b, a);
 	t = blobmsg_open_table(b, "pagination");
-	blobmsg_add_u32(b, "limit_per_array", q.limit);
-	blobmsg_add_u32(b, "max_limit_per_array", USTEER_TELEMETRY_MAX_LIMIT);
-	blobmsg_add_string(b, "consistency", "live_best_effort");
-	blobmsg_add_string(b, "bssid_filter_scope", "uplink_ap_downlink_target_request_receiver");
-	telemetry_page_dump(b, "uplink", &up);
-	telemetry_page_dump(b, "downlink", &down);
-	telemetry_page_dump(b, "requests", &requests);
+	if (!t)
+		return false;
+	TELEMETRY_ADD(blobmsg_add_u32(b, "limit_per_array", q.limit));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "max_limit_per_array", USTEER_TELEMETRY_MAX_LIMIT));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "max_blob_bytes", USTEER_TELEMETRY_MAX_BYTES));
+	TELEMETRY_ADD(blobmsg_add_string(b, "consistency", "live_best_effort"));
+	TELEMETRY_ADD(blobmsg_add_string(b, "bssid_filter_scope", "uplink_ap_downlink_target_request_receiver"));
+	if (!telemetry_page_dump(b, "uplink", &up))
+		return false;
+	if (!telemetry_page_dump(b, "downlink", &down))
+		return false;
+	if (!telemetry_page_dump(b, "requests", &requests))
+		return false;
 	blobmsg_close_table(b, t);
+	return true;
 }
 
-void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
+bool usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
 {
 	const struct usteer_telemetry_query q = { .limit = USTEER_TELEMETRY_DEFAULT_LIMIT };
-	usteer_telemetry_dump_query(b, now, &q);
+	return usteer_telemetry_dump_query(b, now, &q);
 }
+
+#undef TELEMETRY_ADD
 
 void
 usteer_measurement_report_del(struct usteer_measurement_report *mr)

@@ -458,8 +458,9 @@ struct usteer_measurement_report *usteer_telemetry_add(struct sta *sta, struct u
 		uint16_t rcpi, uint16_t rsni, uint64_t timestamp, const struct usteer_report_metadata *metadata);
 void usteer_telemetry_parse_metadata(enum usteer_measurement_source source,
 		struct blob_attr *msg, struct usteer_report_metadata *metadata);
-void usteer_telemetry_dump(struct blob_buf *b, uint64_t now);
-void usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
+bool usteer_telemetry_buffer_init(struct blob_buf *b);
+bool usteer_telemetry_dump(struct blob_buf *b, uint64_t now);
+bool usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
 	const struct usteer_telemetry_query *query);
 void usteer_telemetry_invalidate(struct sta *sta, const uint8_t receiver[6]);
 void usteer_telemetry_context_changed(struct usteer_node *node);

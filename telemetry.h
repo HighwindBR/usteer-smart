@@ -30,6 +30,8 @@ static inline bool usteer_report_has(const struct usteer_report_metadata *m,
 /* Per-array serialization limits; pagination is a best-effort live view. */
 #define USTEER_TELEMETRY_DEFAULT_LIMIT 16U
 #define USTEER_TELEMETRY_MAX_LIMIT 32U
+/* Application budget for the binary blob, excluding ubus envelope/JSON. */
+#define USTEER_TELEMETRY_MAX_BYTES (60U * 1024U)
 struct usteer_telemetry_query {
 	uint32_t limit, uplink_offset, downlink_offset, request_offset;
 	bool filter_mac, filter_bssid;

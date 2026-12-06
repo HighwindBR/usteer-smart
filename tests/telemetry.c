@@ -5,11 +5,126 @@
 #include <libubox/avl-cmp.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <libubox/blobmsg_json.h>
 
 struct usteer_config config;
 struct avl_tree local_nodes;
 uint64_t current_time = 1000000;
+
+static bool (*saved_grow)(struct blob_buf *, int);
+static unsigned int grow_calls, fail_at;
+static bool fault_grow(struct blob_buf *b, int extra)
+{
+	if (++grow_calls == fail_at)
+		return false;
+	return saved_grow(b, extra);
+}
+
+static void test_serialization_faults(void)
+{
+	const struct usteer_telemetry_query q = { .limit = 16 };
+	unsigned int failures = 0, n;
+	for (n = 1; n <= 32; n++) {
+		struct blob_buf b = {};
+		assert(usteer_telemetry_buffer_init(&b));
+		saved_grow = b.grow;
+		b.grow = fault_grow;
+		grow_calls = 0;
+		fail_at = n;
+		bool ok = usteer_telemetry_dump_query(&b, current_time + 30203, &q);
+		if (ok) {
+			assert(grow_calls < n);
+			assert(blob_raw_len(b.head) <= USTEER_TELEMETRY_MAX_BYTES);
+			blob_buf_free(&b);
+			break;
+		}
+		assert(grow_calls == n);
+		failures++;
+		blob_buf_free(&b); /* head may be nested; never send a partial reply */
+	}
+	assert(failures && n <= 32);
+	printf("PASS: serializer grow failures safely rejected (%u fault points)\n", failures);
+}
+
+static void benchmark_serialization(void)
+{
+	enum { N = 128, ITER = 200 };
+	struct sta *stations = calloc(N, sizeof(*stations));
+	struct sta_info *entries = calloc(N, sizeof(*entries));
+	struct usteer_node node = {};
+	struct usteer_report_metadata beacon = {}, link = {};
+	struct usteer_telemetry_query q = { .limit = 16 };
+	struct blob_buf b = {};
+	unsigned int i, max_bytes = 0;
+	clock_t begin;
+	assert(stations && entries);
+	avl_init(&local_nodes, avl_strcmp, false, NULL);
+	node.avl.key = "hostapd.benchmark";
+	node.bssid[5] = 0xdd; node.freq = 5745;
+	strcpy(node.ssid, "lab");
+	INIT_LIST_HEAD(&node.measurements);
+	INIT_LIST_HEAD(&node.sta_info);
+	avl_insert(&local_nodes, &node.avl);
+	beacon.present = (1U << REPORT_OP_CLASS) | (1U << REPORT_CHANNEL) |
+		(1U << REPORT_START_TIME) | (1U << REPORT_DURATION) | (1U << REPORT_MODE);
+	beacon.value[REPORT_OP_CLASS] = 124; beacon.value[REPORT_CHANNEL] = 149;
+	beacon.value[REPORT_DURATION] = 50;
+	link.present = 1U << REPORT_DIALOG_TOKEN;
+	link.value[REPORT_DIALOG_TOKEN] = 1;
+	for (i = 0; i < N; i++) {
+		struct sta *s = &stations[i];
+		struct sta_info *si = &entries[i];
+		s->addr[0] = 2; s->addr[5] = i;
+		INIT_LIST_HEAD(&s->measurements); INIT_LIST_HEAD(&s->nodes);
+		si->sta = s; si->node = &node; si->connected = STA_CONNECTED;
+		si->signal = -55; si->association_epoch = 1;
+		list_add(&si->list, &s->nodes); list_add(&si->node_list, &node.sta_info);
+		beacon.value[REPORT_START_TIME] = i + 1;
+		assert(usteer_telemetry_add(s, &node, &node, MEAS_SOURCE_BEACON, 138, 0, current_time, &beacon));
+		assert(usteer_telemetry_add(s, &node, &node, MEAS_SOURCE_LINK, 148, 60, current_time, &link));
+		usteer_request_finish(usteer_request_begin(MEAS_SOURCE_BEACON, s->addr, node.bssid,
+			"lab", 1, 124, 149, 50, current_time), 0);
+	}
+	begin = clock();
+	for (i = 0; i < ITER; i++) {
+		b = (struct blob_buf){};
+		assert(usteer_telemetry_buffer_init(&b));
+		q.uplink_offset = (i % 8) * 16;
+		q.downlink_offset = (i % 16) * 16;
+		q.request_offset = (i % 8) * 16;
+		assert(usteer_telemetry_dump_query(&b, current_time, &q));
+		unsigned int bytes = blob_raw_len(b.head);
+		assert(bytes <= USTEER_TELEMETRY_MAX_BYTES);
+		if (bytes > max_bytes) max_bytes = bytes;
+		blob_buf_free(&b);
+	}
+	printf("BENCH telemetry native CPU: stations=%u reports=%u queries=%u max_blob_bytes=%u mean_cpu_us=%.2f\n",
+		N, 2*N, ITER, max_bytes, (double)(clock()-begin)*1000000.0/CLOCKS_PER_SEC/ITER);
+	printf("BENCH struct bytes: measurement_parent=%zu sample=%zu previous_signature=%zu sta_info=%zu request=%zu\n",
+		sizeof(struct usteer_measurement_report), sizeof(struct usteer_telemetry_sample),
+		sizeof(struct usteer_beacon_signature), sizeof(struct sta_info), sizeof(struct usteer_measurement_request));
+	/* Filtered query must succeed even at maximum limit. */
+	b = (struct blob_buf){};
+	q = (struct usteer_telemetry_query){ .limit = 32, .filter_mac = true };
+	memcpy(q.mac, stations[0].addr, 6);
+	assert(usteer_telemetry_buffer_init(&b));
+	assert(usteer_telemetry_dump_query(&b, current_time, &q));
+	assert(blob_raw_len(b.head) <= USTEER_TELEMETRY_MAX_BYTES);
+	blob_buf_free(&b);
+	/* Directly exercise the cap without constructing malformed blob nesting. */
+	b = (struct blob_buf){};
+	assert(usteer_telemetry_buffer_init(&b));
+	assert(!blob_buf_grow(&b, USTEER_TELEMETRY_MAX_BYTES));
+	assert((unsigned int)b.buflen <= USTEER_TELEMETRY_MAX_BYTES);
+	blob_buf_free(&b);
+	usteer_measurement_report_node_cleanup(&node);
+	assert(list_empty(&node.measurements));
+	for (i = 0; i < N; i++) assert(list_empty(&stations[i].measurements));
+	avl_delete(&local_nodes, &node.avl);
+	free(entries); free(stations);
+	puts("PASS: bounded telemetry stress, memory budget and cleanup");
+}
 
 int main(void)
 {
@@ -132,7 +247,7 @@ int main(void)
 	list_add(&stale.node_list, &target.sta_info);
 	list_add(&unknown.node_list, &receiver.sta_info);
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump(&b, current_time + 1);
+	assert(usteer_telemetry_dump(&b, current_time + 1));
 	json = blobmsg_format_json(b.head, true);
 	assert(json);
 	puts(json);
@@ -148,7 +263,7 @@ int main(void)
 	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
 		138, 0, current_time + 2, &beacon_meta) == mr);
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump(&b, current_time + 3);
+	assert(usteer_telemetry_dump(&b, current_time + 3));
 	json = blobmsg_format_json(b.head, true);
 	assert(json);
 	puts(json);
@@ -158,7 +273,7 @@ int main(void)
 	/* Even if the same MAC is connected again, invalidate the old pair. */
 	usteer_telemetry_invalidate(&sta, target.bssid);
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump(&b, current_time + 3);
+	assert(usteer_telemetry_dump(&b, current_time + 3));
 	json = blobmsg_format_json(b.head, true);
 	assert(json);
 	puts(json);
@@ -175,7 +290,7 @@ int main(void)
 	assert(usteer_request_at(2)->ap_context_invalidated);
 	assert(!usteer_uplink_fresh(&si.uplink, current_time, 3000));
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump(&b, current_time + 4);
+	assert(usteer_telemetry_dump(&b, current_time + 4));
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
 	/* Reported frequency is independently interpreted. */
@@ -184,7 +299,7 @@ int main(void)
 	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
 		138, 0, current_time + 5, &beacon_meta) == mr);
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump(&b, current_time + 5);
+	assert(usteer_telemetry_dump(&b, current_time + 5));
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
 	/* Exact repeat after AP context change cannot resurrect old evidence. */
@@ -211,29 +326,29 @@ int main(void)
 	assert(usteer_request_at(3)->pending_reports == 1);
 	assert(usteer_request_at(3)->compatible_reports == 0);
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump(&b, current_time + 20003);
+	assert(usteer_telemetry_dump(&b, current_time + 20003));
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
 	/* Pages count matching present rows, independent offsets, no mutation. */
 	struct usteer_telemetry_query q = { .limit = 1 };
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump_query(&b, current_time + 20003, &q);
+	assert(usteer_telemetry_dump_query(&b, current_time + 20003, &q));
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
 	q.uplink_offset = 1; q.downlink_offset = 1; q.request_offset = 3;
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump_query(&b, current_time + 20003, &q);
+	assert(usteer_telemetry_dump_query(&b, current_time + 20003, &q));
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
 	q = (struct usteer_telemetry_query){ .limit = 32, .filter_mac = true, .filter_bssid = true };
 	memcpy(q.mac, sta.addr, 6); memcpy(q.bssid, receiver.bssid, 6);
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump_query(&b, current_time + 20003, &q);
+	assert(usteer_telemetry_dump_query(&b, current_time + 20003, &q));
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
 	q.mac[0] ^= 1;
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump_query(&b, current_time + 20003, &q);
+	assert(usteer_telemetry_dump_query(&b, current_time + 20003, &q));
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
 	/* A full ring is bounded even with the default no-argument query. */
@@ -241,13 +356,13 @@ int main(void)
 		usteer_request_finish(usteer_request_begin(MEAS_SOURCE_LINK, sta.addr,
 			target.bssid, NULL, 0, 0, 0, 0, current_time + 30000 + i), 0);
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump(&b, current_time + 30200);
+	assert(usteer_telemetry_dump(&b, current_time + 30200));
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
 	q = (struct usteer_telemetry_query){ .limit = 32, .request_offset = 96,
 		.uplink_offset = 100, .downlink_offset = 100 };
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump_query(&b, current_time + 30200, &q);
+	assert(usteer_telemetry_dump_query(&b, current_time + 30200, &q));
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
 	/* A->B->A must not replace B, refresh its age or count a new request
@@ -265,7 +380,7 @@ int main(void)
 	assert(mr->displaced_repeat_count == 1 && mr->last_displaced_repeat_ms == current_time + 30202);
 	assert(mr->rcpi == 138); /* Legacy projection still accepts the notification. */
 	blob_buf_init(&b, 0);
-	usteer_telemetry_dump(&b, current_time + 30203);
+	assert(usteer_telemetry_dump(&b, current_time + 30203));
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
 	/* A signature older than the two displaced slots is not detectable. */
@@ -279,8 +394,10 @@ int main(void)
 		138, 0, current_time + 30206, &a_meta) == mr);
 	assert(mr->samples[MEAS_SOURCE_BEACON].rcpi == 138);
 	assert(mr->displaced_repeat_count == 1);
+	test_serialization_faults();
 	usteer_measurement_report_node_cleanup(&target);
 	assert(list_empty(&sta.measurements) && list_empty(&target.measurements));
+	benchmark_serialization();
 	uloop_done();
 	puts("PASS: actual measurement cache, source separation, octet bounds and freshness");
 	return 0;
