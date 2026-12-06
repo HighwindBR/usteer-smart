@@ -53,4 +53,16 @@ sh -n "$repo/ci/w6x-deployment/shell-fixture.sh"
 python3 "$repo/ci/w6x-deployment/shell_lab.py" "$work" "$out" "$secret/keys/test.pem"
 for f in reliability-controller.sh reliability-installer.sh usteer-reliability-recovery.init; do sh -n "$repo/tools/w6x/$f"; done
 python3 "$repo/ci/w6x-deployment/controller_lab.py" "$work" "$out"
+bash "$repo/ci/w6x-deployment/prepare-bundle.sh" "$apk" "$secret/private.pem" "$secret/keys/test.pem" "$work/baseline.zip" "$work/candidate.zip" "$work/bundle-test"
+for v in baseline candidate; do
+    cmp "$work/bundle-test/$v.elf" <(sha256sum "$work/$v-extracted/sbin/usteerd" | awk '{print $1}')
+done
+test "$(find "$work/bundle-test" -type f | wc -l)" -eq 6
+(cd "$work/bundle-test" && sha256sum -c SHA256SUMS)
+# Explicit root-relative keys-dir regression using a disposable APK database.
+root="$work/root-shell-confirmed"
+"$apk" --root "$root" --keys-dir /etc/apk/keys --no-network --no-cache --arch aarch64_cortex-a53 --force-non-repository add --simulate --no-scripts --no-commit-hooks "$work/bundle-test/candidate.apk" | tee "$out/root-keys-plan.txt"
+grep -Fx '(1/1) Upgrading usteer-ng (0.0.1-r1 -> 0.1.0-r4)' "$out/root-keys-plan.txt"
+echo 'PASS: signed local bundle and root-relative key directory'
+
 echo 'PASS: deployment laboratory (no real router or production keys used)'

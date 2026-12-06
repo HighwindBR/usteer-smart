@@ -130,8 +130,10 @@ isolated() {
         cp -p /sbin/usteerd "$root/sbin/usteerd" || exit 1
         for n in baseline.apk candidate.apk key.pem baseline.elf candidate.elf SHA256SUMS manifest.digest enabled; do cp "$T/$n" "$journal/$n" || exit 1; done
         mkdir "$journal/keys" && cp "$T/keys/usteer-smart.pem" "$journal/keys/" || exit 1
+        mkdir -p "$root/etc/apk/keys" && cp "$journal/keys/usteer-smart.pem" "$root/etc/apk/keys/" || exit 1
         R="$root"; T="$journal"
-        apk_read() { apk --root "$R" --no-network --no-cache --repositories-file /dev/null --keys-dir "$T/keys" "$@"; }
+        # apk interprets --keys-dir relative to --root. Verify-package still uses the external journal without --root.
+        apk_read() { apk --root "$R" --no-network --no-cache --repositories-file /dev/null --keys-dir /etc/apk/keys "$@"; }
         service_stop() { :; }; service_start() { :; }; service_restore_enabled() { :; }; service_health() { :; }
         tx_prepare && tx_install && tx_confirm && tx_recover manual &&
         [ "$(tx_phase)" = ROLLED_BACK ] || exit 1
