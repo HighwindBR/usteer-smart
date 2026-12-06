@@ -9,6 +9,8 @@
 static struct usteer_measurement_request history[USTEER_REQUEST_CAPACITY];
 static uint32_t count, next;
 static uint64_t sequence, overwritten, evicted_until;
+static uint64_t last_target_ms;
+static bool target_attempted;
 
 static uint32_t window(enum usteer_measurement_source source)
 {
@@ -64,6 +66,60 @@ uint64_t usteer_request_begin(enum usteer_measurement_source source,
 	return r->id;
 }
 
+bool usteer_target_rate_ready(uint64_t now)
+{
+	return !target_attempted || (now >= last_target_ms && now - last_target_ms >= USTEER_TARGET_INTERVAL_MS);
+}
+
+bool usteer_target_recent_beacon(const uint8_t mac[6], const uint8_t receiver[6], uint64_t now)
+{
+	uint32_t i;
+	const struct usteer_measurement_request *r;
+	if (overwritten && now < evicted_until)
+		return true;
+	for (i = 0; i < count; i++) {
+		r = usteer_request_at(i);
+		if (r->source == MEAS_SOURCE_BEACON && same_key(r, mac, receiver) &&
+		    (now < r->sent_ms || now - r->sent_ms < USTEER_BEACON_WINDOW_MS))
+			return true;
+	}
+	return false;
+}
+
+uint64_t usteer_request_begin_target(const uint8_t mac[6], const uint8_t receiver[6],
+	const uint8_t target[6], const char *ssid, uint32_t mode, uint32_t op_class,
+	uint32_t channel, uint32_t duration, uint64_t now)
+{
+	struct usteer_measurement_request *r;
+	uint64_t id;
+	if (!usteer_target_rate_ready(now) || usteer_target_recent_beacon(mac, receiver, now))
+		return 0;
+	id = usteer_request_begin(MEAS_SOURCE_BEACON, mac, receiver, ssid, mode, op_class, channel, duration, now);
+	if (!id)
+		return 0;
+	r = &history[(next + USTEER_REQUEST_CAPACITY - 1) % USTEER_REQUEST_CAPACITY];
+	r->directed = true;
+	memcpy(r->target_bssid, target, 6);
+	last_target_ms = now;
+	target_attempted = true;
+	return id;
+}
+
+void usteer_request_observe(uint64_t id, bool flagged)
+{
+	uint32_t i;
+	for (i = 0; i < count; i++) {
+		struct usteer_measurement_request *r = &history[(next + USTEER_REQUEST_CAPACITY - count + i) % USTEER_REQUEST_CAPACITY];
+		if (r->id != id || !r->directed || r->invalidated)
+			continue;
+		if (r->compatible_reports != UINT32_MAX)
+			r->compatible_reports++;
+		if (flagged && r->flagged_reports != UINT32_MAX)
+			r->flagged_reports++;
+		return;
+	}
+}
+
 void usteer_request_finish(uint64_t id, int rpc_status)
 {
 	uint32_t i;
@@ -104,6 +160,8 @@ static int scope_match(const struct usteer_measurement_request *r,
 			return -1;
 		return m->value[REPORT_DIALOG_TOKEN] == 1;
 	}
+	if (r->directed && memcmp(r->target_bssid, target, 6))
+		return 0;
 	if (!target_ssid || strcmp(r->ssid, target_ssid))
 		return 0;
 	if (r->op_class > 255 || r->channel > 255 || r->duration > 65535 || r->mode > 2)

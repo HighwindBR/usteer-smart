@@ -28,6 +28,7 @@ static inline bool usteer_report_has(const struct usteer_report_metadata *m,
 }
 
 #define USTEER_REQUEST_CAPACITY 128
+#define USTEER_TARGET_INTERVAL_MS 60000U
 #define USTEER_LINK_WINDOW_MS 5000U
 #define USTEER_BEACON_WINDOW_MS 15000U
 
@@ -45,7 +46,9 @@ struct usteer_measurement_request {
 	enum usteer_measurement_source source;
 	uint32_t mode, op_class, channel, duration;
 	int rpc_status;
-	bool rpc_complete, invalidated;
+	bool rpc_complete, invalidated, directed;
+	uint8_t target_bssid[6];
+	uint32_t compatible_reports, flagged_reports;
 };
 struct usteer_correlation {
 	enum usteer_correlation_status status;
@@ -56,6 +59,12 @@ struct usteer_correlation {
 uint64_t usteer_request_begin(enum usteer_measurement_source source,
 	const uint8_t mac[6], const uint8_t receiver[6], const char *ssid,
 	uint32_t mode, uint32_t op_class, uint32_t channel, uint32_t duration, uint64_t now);
+uint64_t usteer_request_begin_target(const uint8_t mac[6], const uint8_t receiver[6],
+	const uint8_t target[6], const char *ssid, uint32_t mode, uint32_t op_class,
+	uint32_t channel, uint32_t duration, uint64_t now);
+bool usteer_target_rate_ready(uint64_t now);
+bool usteer_target_recent_beacon(const uint8_t mac[6], const uint8_t receiver[6], uint64_t now);
+void usteer_request_observe(uint64_t id, bool flagged);
 void usteer_request_finish(uint64_t id, int rpc_status);
 void usteer_request_invalidate(const uint8_t mac[6], const uint8_t receiver[6]);
 struct usteer_correlation usteer_request_correlate(enum usteer_measurement_source source,

@@ -238,6 +238,9 @@ usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 		memset(&s->metadata, 0, sizeof(s->metadata));
 	s->correlation = usteer_request_correlate(source, sta->addr, receiver->bssid,
 		target->bssid, target->ssid, metadata, timestamp);
+	if (s->correlation.status == CORRELATION_COMPATIBLE)
+		usteer_request_observe(s->correlation.request_id,
+			metadata && usteer_report_has(metadata, REPORT_MODE) && metadata->value[REPORT_MODE]);
 	s->present = true;
 	s->received_ms = timestamp;
 	s->rcpi = rcpi;
@@ -395,7 +398,7 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 	blobmsg_close_table(b, t);
 }
 
-static void telemetry_request_dump(struct blob_buf *b)
+static void telemetry_request_dump(struct blob_buf *b, uint64_t now)
 {
 	const struct usteer_measurement_request *r;
 	void *table, *a, *t;
@@ -425,7 +428,19 @@ static void telemetry_request_dump(struct blob_buf *b)
 			blobmsg_add_u32(b, "requested_op_class", r->op_class);
 			blobmsg_add_u32(b, "requested_channel", r->channel);
 			blobmsg_add_u32(b, "requested_duration_tu", r->duration);
-			blobmsg_add_string(b, "requested_bssid_scope", "wildcard");
+			blobmsg_add_string(b, "requested_bssid_scope", r->directed ? "specific" : "wildcard");
+			if (r->directed) {
+				blobmsg_printf(b, "requested_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(r->target_bssid));
+				blobmsg_add_u32(b, "compatible_reports", r->compatible_reports);
+				blobmsg_add_u32(b, "flagged_reports", r->flagged_reports);
+				blobmsg_add_string(b, "observation_status",
+					r->invalidated ? "association_invalidated" :
+					!r->rpc_complete || r->rpc_status ? "rpc_unconfirmed" :
+					r->compatible_reports ? "compatible_report_observed" :
+					now < r->sent_ms ? "clock_invalid" :
+					now - r->sent_ms >= USTEER_BEACON_WINDOW_MS ?
+					"no_compatible_report_observed" : "awaiting_compatible_report");
+			}
 		}
 		blobmsg_close_table(b, t);
 	}
@@ -446,7 +461,10 @@ void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
 	/* Observation freshness uses three station polling intervals, no policy threshold. */
 	blobmsg_add_u64(b, "uplink_collection_ttl_ms", (uint64_t)config.local_sta_update * 3);
 	blobmsg_add_string(b, "mode", "observation_only");
-	telemetry_request_dump(b);
+	blobmsg_add_u8(b, "target_measurement_enabled", config.target_measurement_enabled);
+	blobmsg_add_u32(b, "target_measurement_global_interval_ms", USTEER_TARGET_INTERVAL_MS);
+	blobmsg_add_string(b, "target_measurement_trigger", "manual_only");
+	telemetry_request_dump(b, now);
 	a = blobmsg_open_array(b, "uplink");
 	for_each_local_node(node) {
 		list_for_each_entry(si, &node->sta_info, node_list) {

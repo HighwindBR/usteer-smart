@@ -10,6 +10,7 @@ struct ubus_context *ubus_ctx;
 uint64_t current_time = 1000000;
 static int calls, rpc_status;
 static bool supported = true;
+static unsigned int modes = 2;
 static struct sta station;
 static struct usteer_local_node ln;
 void debug_msg(int level, const char *func, int line, const char *format, ...)
@@ -24,14 +25,13 @@ bool usteer_sta_supports_link_measurement(struct sta_info *si)
 bool usteer_sta_supports_beacon_measurement_mode(struct sta_info *si, enum usteer_beacon_measurement_mode mode)
 {
 	(void)si;
-	assert(mode == BEACON_MEASUREMENT_ACTIVE);
-	return supported;
+	return supported && (modes & (1U << mode));
 }
 int ubus_invoke_fd(struct ubus_context *ctx, uint32_t obj, const char *method,
 	struct blob_attr *msg, ubus_data_handler_t cb, void *priv, int timeout, int fd)
 {
 	const struct usteer_measurement_request *r;
-	enum { ADDR, MODE, CLASS, CH, DUR, POWER, MAX_POWER, SSID, MAX };
+	enum { ADDR, MODE, CLASS, CH, DUR, POWER, MAX_POWER, SSID, BSSID, MAX };
 	static const struct blobmsg_policy p[MAX] = {
 		[ADDR] = { "addr", BLOBMSG_TYPE_STRING },
 		[MODE] = { "mode", BLOBMSG_TYPE_INT32 },
@@ -41,6 +41,7 @@ int ubus_invoke_fd(struct ubus_context *ctx, uint32_t obj, const char *method,
 		[POWER] = { "tx-power-used", BLOBMSG_TYPE_INT32 },
 		[MAX_POWER] = { "tx-power-max", BLOBMSG_TYPE_INT32 },
 		[SSID] = { "ssid", BLOBMSG_TYPE_STRING },
+		[BSSID] = { "bssid", BLOBMSG_TYPE_STRING },
 	};
 	struct blob_attr *tb[MAX];
 	(void)ctx; (void)obj; (void)cb; (void)priv; (void)fd;
@@ -67,12 +68,22 @@ int ubus_invoke_fd(struct ubus_context *ctx, uint32_t obj, const char *method,
 		assert(r->channel == blobmsg_get_u32(tb[CH]));
 		assert(r->duration == blobmsg_get_u32(tb[DUR]));
 		assert(!strcmp(r->ssid, blobmsg_get_string(tb[SSID])));
+		if (r->directed) {
+			assert(tb[BSSID] && !strcmp(blobmsg_get_string(tb[BSSID]), "04:00:00:00:00:00"));
+			assert(r->target_bssid[0] == 4);
+		} else {
+			assert(!tb[BSSID]);
+		}
 	}
 	return rpc_status;
 }
 int main(void)
 {
 	struct sta_info si = {};
+	struct usteer_node target = {};
+	uint64_t id;
+	struct usteer_report_metadata bm = { .present = (1U << REPORT_OP_CLASS) | (1U << REPORT_CHANNEL),
+		.value = { [REPORT_OP_CLASS] = 124, [REPORT_CHANNEL] = 149 } };
 	station.addr[0] = 1;
 	ln.node.bssid[0] = 2;
 	strcpy(ln.node.ssid, "lab");
@@ -94,6 +105,45 @@ int main(void)
 	assert(!usteer_ubus_trigger_client_scan(&si));
 	assert(usteer_request_at(2)->op_class == 12 && usteer_request_at(2)->rpc_status == 0);
 	assert(calls == 3);
+	ln.obj_id = 123;
+	ln.node.freq = 2462; ln.node.channel = 11;
+	target.bssid[0] = 4; target.freq = 5745; target.channel = 149;
+	strcpy(target.ssid, "lab");
+	config.local_mode = true;
+	assert(usteer_ubus_target_measurement(&si, &target, &id) == UBUS_STATUS_PERMISSION_DENIED);
+	assert(!id && calls == 3);
+	config.target_measurement_enabled = true;
+	assert(usteer_ubus_target_measurement(&si, &target, &id) == UBUS_STATUS_PERMISSION_DENIED); /* recent wildcard */
+	current_time += USTEER_BEACON_WINDOW_MS;
+	target.freq = 5500; target.channel = 100;
+	assert(usteer_ubus_target_measurement(&si, &target, &id) == UBUS_STATUS_NOT_SUPPORTED);
+	target.freq = 5745; target.channel = 149;
+	config.roam_scan_snr = -65;
+	assert(usteer_ubus_target_measurement(&si, &target, &id) == UBUS_STATUS_PERMISSION_DENIED);
+	config.roam_scan_snr = 0;
+	assert(!usteer_ubus_target_measurement(&si, &target, &id) && id == 4 && calls == 4);
+	assert(usteer_request_at(3)->directed && usteer_request_at(3)->mode == 1 &&
+		usteer_request_at(3)->duration == 30 && usteer_request_at(3)->op_class == 124);
+	assert(usteer_request_correlate(MEAS_SOURCE_BEACON, station.addr, ln.node.bssid,
+		target.bssid, "lab", &bm, current_time).status == CORRELATION_COMPATIBLE);
+	assert(usteer_request_correlate(MEAS_SOURCE_BEACON, station.addr, ln.node.bssid,
+		ln.node.bssid, "lab", &bm, current_time).status == CORRELATION_SCOPE_MISMATCH);
+	usteer_request_observe(id, false);
+	usteer_request_observe(id, true);
+	assert(usteer_request_at(3)->compatible_reports == 2 && usteer_request_at(3)->flagged_reports == 1);
+	current_time += USTEER_TARGET_INTERVAL_MS - 1;
+	assert(usteer_ubus_target_measurement(&si, &target, &id) == UBUS_STATUS_PERMISSION_DENIED);
+	current_time++;
+	modes = 1;
+	rpc_status = 7;
+	assert(usteer_ubus_target_measurement(&si, &target, &id) == 7 && id == 5 && calls == 5);
+	assert(usteer_request_at(4)->mode == 0 && usteer_request_at(4)->duration == 110);
+	assert(usteer_ubus_target_measurement(&si, &target, &id) == UBUS_STATUS_PERMISSION_DENIED);
+	current_time += USTEER_TARGET_INTERVAL_MS;
+	modes = 4; rpc_status = 0;
+	assert(!usteer_ubus_target_measurement(&si, &target, &id) && id == 6 && calls == 6);
+	assert(usteer_request_at(5)->mode == 2 && usteer_request_at(5)->duration == 0);
+	puts("PASS: targeted BSSID, primary channel, mode fallback, default off, overlap guard, global cooldown including failed RPC");
 	puts("PASS: actual measurement RPC construction, unchanged call count/payload, pending observation and result tracking");
 	return 0;
 }

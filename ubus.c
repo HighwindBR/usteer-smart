@@ -189,6 +189,7 @@ struct cfg_item {
 	_cfg(I32, band_steering_min_snr), \
 	_cfg(U32, band_steering_signal_threshold), \
 	_cfg(U32, link_measurement_interval), \
+	_cfg(BOOL, target_measurement_enabled), \
 	_cfg(ARRAY_CB, interfaces), \
 	_cfg(STRING_CB, node_up_script), \
 	_cfg(ARRAY_CB, event_log_types), \
@@ -654,7 +655,83 @@ usteer_ubus_get_telemetry(struct ubus_context *ctx, struct ubus_object *obj,
 	return 0;
 }
 
+/* Strict MAC format for the new manual RPC. */
+static bool target_parse_mac(const char *s, uint8_t mac[6])
+{
+	unsigned int i;
+	if (!s || strlen(s) != 17)
+		return false;
+	for (i = 0; i < 6; i++) {
+		int hi = usteer_hex_digit(s[3*i]), lo = usteer_hex_digit(s[3*i+1]);
+		if (hi < 0 || lo < 0 || (i < 5 && s[3*i+2] != ':'))
+			return false;
+		mac[i] = (hi << 4) | lo;
+	}
+	return true;
+}
+static const struct blobmsg_policy target_policy[] = {
+	{ "address", BLOBMSG_TYPE_STRING },
+	{ "target_bssid", BLOBMSG_TYPE_STRING },
+};
+
+static int usteer_ubus_measure_target(struct ubus_context *ctx, struct ubus_object *obj,
+	struct ubus_request_data *req, const char *method, struct blob_attr *msg)
+{
+	struct blob_attr *tb[2], *cur;
+	struct sta *sta;
+	struct sta_info *si, *source = NULL;
+	struct usteer_node *node, *target = NULL;
+	uint8_t mac[6], dest[6];
+	uint64_t id = 0;
+	unsigned int rem, n = 0;
+	int ret;
+	struct blob_buf reply = {};
+	if (!msg || blobmsg_parse(target_policy, 2, tb, blob_data(msg), blob_len(msg)) ||
+	    !tb[0] || !tb[1])
+		return UBUS_STATUS_INVALID_ARGUMENT;
+	blob_for_each_attr(cur, msg, rem) {
+		if (!blobmsg_check_attr_len(cur, true, rem) || (cur != tb[0] && cur != tb[1]))
+			return UBUS_STATUS_INVALID_ARGUMENT;
+		n++;
+	}
+	if (rem || n != 2 || !target_parse_mac(blobmsg_get_string(tb[0]), mac) ||
+	    !target_parse_mac(blobmsg_get_string(tb[1]), dest))
+		return UBUS_STATUS_INVALID_ARGUMENT;
+	if (!config.target_measurement_enabled)
+		return UBUS_STATUS_PERMISSION_DENIED;
+	sta = usteer_sta_get(mac, false);
+	if (!sta)
+		return UBUS_STATUS_NOT_FOUND;
+	list_for_each_entry(si, &sta->nodes, list) {
+		if (si->node->type != NODE_TYPE_LOCAL || si->connected != STA_CONNECTED)
+			continue;
+		if (source)
+			return UBUS_STATUS_INVALID_ARGUMENT;
+		source = si;
+	}
+	for_each_local_node(node) {
+		if (memcmp(node->bssid, dest, 6))
+			continue;
+		if (target)
+			return UBUS_STATUS_INVALID_ARGUMENT;
+		target = node;
+	}
+	if (!source || !target)
+		return UBUS_STATUS_NOT_FOUND;
+	usteer_update_time();
+	ret = usteer_ubus_target_measurement(source, target, &id);
+	if (ret)
+		return ret;
+	blob_buf_init(&reply, 0);
+	blobmsg_add_u64(&reply, "request_id", id);
+	blobmsg_add_string(&reply, "status", "rpc_accepted_not_delivery");
+	ubus_send_reply(ctx, req, reply.head);
+	blob_buf_free(&reply);
+	return 0;
+}
+
 static const struct ubus_method usteer_methods[] = {
+	UBUS_METHOD("measure_target", usteer_ubus_measure_target, target_policy),
 	UBUS_METHOD_NOARG("get_telemetry", usteer_ubus_get_telemetry),
 	UBUS_METHOD_NOARG("get_diagnostics", usteer_ubus_get_diagnostics),
 	UBUS_METHOD_NOARG("local_info", usteer_ubus_local_info),
@@ -887,6 +964,77 @@ int usteer_ubus_trigger_client_scan(struct sta_info *si)
 		0, config.roam_scan_interval / 100, current_time);
 	ret = ubus_invoke(ubus_ctx, ln->obj_id, "rrm_beacon_req", b.head, NULL, 0, 100);
 	usteer_request_finish(request_id, ret);
+	return ret;
+}
+
+/* Use global operating classes for the primary 20 MHz channel; do not
+ * use the AP's wider-band center-channel class as a primary channel class.
+ * Deliberately limited to 2.4 GHz ch1-13 and common non-DFS 5 GHz channels. */
+static int target_primary_class(const struct usteer_node *node)
+{
+	int ch = node->channel;
+	if (ch >= 1 && ch <= 13 && node->freq == 2407 + 5 * ch)
+		return 81;
+	if (ch >= 36 && ch <= 48 && ch % 4 == 0 && node->freq == 5000 + 5 * ch)
+		return 115;
+	if (ch >= 149 && ch <= 161 && (ch - 149) % 4 == 0 && node->freq == 5000 + 5 * ch)
+		return 124;
+	if (ch == 165 && node->freq == 5825)
+		return 125;
+	return 0;
+}
+
+int usteer_ubus_target_measurement(struct sta_info *si, struct usteer_node *target, uint64_t *id)
+{
+	struct usteer_local_node *ln;
+	struct blob_buf request = {};
+	static const uint8_t zero[6] = {0};
+	uint32_t mode, duration;
+	int op_class, source_class, ret;
+	*id = 0;
+	if (!config.target_measurement_enabled || !config.local_mode ||
+	    config.roam_scan_snr || config.roam_trigger_snr)
+		return UBUS_STATUS_PERMISSION_DENIED;
+	if (!si || !target || si->connected != STA_CONNECTED || si->roam_state != ROAM_TRIGGER_IDLE ||
+	    si->node->type != NODE_TYPE_LOCAL || target->type != NODE_TYPE_LOCAL ||
+	    si->node->disabled || target->disabled || si->node == target ||
+	    !si->node->ssid[0] || strcmp(si->node->ssid, target->ssid) ||
+	    !memcmp(si->node->bssid, target->bssid, 6) ||
+	    !memcmp(si->node->bssid, zero, 6) || !memcmp(target->bssid, zero, 6) ||
+	    (si->node->bssid[0] & 1) || (target->bssid[0] & 1))
+		return UBUS_STATUS_INVALID_ARGUMENT;
+	source_class = target_primary_class(si->node);
+	op_class = target_primary_class(target);
+	if (!source_class || !op_class || (source_class == 81) == (op_class == 81))
+		return UBUS_STATUS_NOT_SUPPORTED;
+	ln = container_of(si->node, struct usteer_local_node, node);
+	if (!ln->obj_id)
+		return UBUS_STATUS_NOT_FOUND;
+	if (usteer_sta_supports_beacon_measurement_mode(si, BEACON_MEASUREMENT_ACTIVE)) {
+		mode = BEACON_MEASUREMENT_ACTIVE; duration = 30;
+	} else if (usteer_sta_supports_beacon_measurement_mode(si, BEACON_MEASUREMENT_PASSIVE)) {
+		mode = BEACON_MEASUREMENT_PASSIVE; duration = 110;
+	} else if (usteer_sta_supports_beacon_measurement_mode(si, BEACON_MEASUREMENT_TABLE)) {
+		mode = BEACON_MEASUREMENT_TABLE; duration = 0;
+	} else {
+		return UBUS_STATUS_NOT_SUPPORTED;
+	}
+	/* current_time is the daemon's monotonic clock; the RPC handler refreshes it below. */
+	*id = usteer_request_begin_target(si->sta->addr, si->node->bssid, target->bssid,
+		target->ssid, mode, op_class, target->channel, duration, current_time);
+	if (!*id)
+		return UBUS_STATUS_PERMISSION_DENIED;
+	blob_buf_init(&request, 0);
+	blobmsg_printf(&request, "addr", MAC_ADDR_FMT, MAC_ADDR_DATA(si->sta->addr));
+	blobmsg_printf(&request, "bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(target->bssid));
+	blobmsg_add_string(&request, "ssid", target->ssid);
+	blobmsg_add_u32(&request, "mode", mode);
+	blobmsg_add_u32(&request, "op_class", op_class);
+	blobmsg_add_u32(&request, "channel", target->channel);
+	blobmsg_add_u32(&request, "duration", duration);
+	ret = ubus_invoke(ubus_ctx, ln->obj_id, "rrm_beacon_req", request.head, NULL, 0, 100);
+	blob_buf_free(&request);
+	usteer_request_finish(*id, ret);
 	return ret;
 }
 
