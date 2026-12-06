@@ -39,3 +39,18 @@ assert b["report_metadata"]["parent-tsf"] == 65535
 assert b["report_late"] and not b["report_incapable"] and not b["report_refused"]
 assert l["report_metadata"] == {"dialog-token": 1, "rx-antenna-id": 2, "tx-antenna-id": 3}
 print("PASS: native report metadata, unverified correlation, repeat hint and report flags")
+
+assert b["correlation_status"] == l["correlation_status"] == "compatible"
+assert not b["correlation_verified"] and not l["correlation_verified"]
+assert b["compatible_request_id"] == 1 and l["compatible_request_id"] == 2
+assert b["compatible_requested_mode"] == 1 and b["request_mode"] == "unknown"
+assert b["compatible_request_sent_ms"] == 880000
+assert l["compatible_request_sent_ms"] == 999990
+h = d["request_history"]
+assert h["capacity"] == 128 and h["overwritten"] == 0
+assert h["link_window_ms"] == 5000 and h["beacon_window_ms"] == 15000
+assert [r["id"] for r in h["requests"]] == [1, 2]
+assert h["requests"][0]["requested_op_class"] == 128
+assert h["requests"][0]["requested_bssid_scope"] == "wildcard"
+assert all(r["rpc_complete"] and r["rpc_status"] == 0 for r in h["requests"])
+print("PASS: correlation evidence snapshot and bounded request history JSON")

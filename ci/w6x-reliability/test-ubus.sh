@@ -68,10 +68,19 @@ cc -std=gnu99 -Os -Wall -ffunction-sections -fdata-sections \
 "$work/steering-policy" | tee "$out/steering-policy.log"
 python3 "$repo/tests/check_diagnostics.py" "$out/steering-policy.log" | tee "$out/diagnostics-test.log"
 cc -std=gnu99 -Os -Wall -Werror -fsanitize=undefined -fno-sanitize-recover=all \
-    -I"$prefix/include" "$repo/tests/telemetry.c" "$repo/measurement.c" "$repo/timeout.c" \
+    -I"$prefix/include" "$repo/tests/telemetry.c" "$repo/measurement.c" "$repo/timeout.c" "$repo/correlation.c" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubox -lblobmsg_json -o "$work/telemetry"
 "$work/telemetry" | tee "$out/telemetry.log"
 python3 "$repo/tests/check_telemetry.py" "$out/telemetry.log" | tee "$out/telemetry-test.log"
+cc -std=c99 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all \
+    "$repo/tests/correlation.c" "$repo/correlation.c" -o "$work/correlation"
+"$work/correlation" | tee "$out/correlation-test.log"
+cc -std=gnu99 -Os -Wall -ffunction-sections -fdata-sections \
+    -fsanitize=undefined -fno-sanitize-recover=all -I"$prefix/include" \
+    "$repo/tests/request_rpc.c" "$repo/ubus.c" "$repo/correlation.c" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--gc-sections \
+    -lubus -lubox -lblobmsg_json -o "$work/request-rpc"
+"$work/request-rpc" | tee "$out/request-rpc-test.log"
 
 # ubusd ACL authorization expects uid 0 for unrestricted configuration calls.
 # Private socket, empty ACL directory, no hostapd, no connection to a live OpenWrt.

@@ -1,0 +1,192 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#include "telemetry.h"
+#include <stddef.h>
+#include <string.h>
+
+/* Fixed global ring of observations, no station/node pointers or timers.
+ * RPC can dispatch nested notifications; an ID rather than a pointer is
+ * retained across ubus_invoke. Pending requests are never treated as success. */
+static struct usteer_measurement_request history[USTEER_REQUEST_CAPACITY];
+static uint32_t count, next;
+static uint64_t sequence, overwritten, evicted_until;
+
+static uint32_t window(enum usteer_measurement_source source)
+{
+	return source == MEAS_SOURCE_LINK ? USTEER_LINK_WINDOW_MS : USTEER_BEACON_WINDOW_MS;
+}
+static bool same_key(const struct usteer_measurement_request *r,
+		    const uint8_t mac[6], const uint8_t receiver[6])
+{
+	return !memcmp(r->mac, mac, 6) && !memcmp(r->receiver, receiver, 6);
+}
+
+uint32_t usteer_request_count(void) { return count; }
+uint64_t usteer_request_overwritten(void) { return overwritten; }
+uint64_t usteer_request_evicted_until(void) { return evicted_until; }
+
+const struct usteer_measurement_request *usteer_request_at(uint32_t index)
+{
+	if (index >= count)
+		return NULL;
+	return &history[(next + USTEER_REQUEST_CAPACITY - count + index) % USTEER_REQUEST_CAPACITY];
+}
+
+uint64_t usteer_request_begin(enum usteer_measurement_source source,
+	const uint8_t mac[6], const uint8_t receiver[6], const char *ssid,
+	uint32_t mode, uint32_t op_class, uint32_t channel, uint32_t duration, uint64_t now)
+{
+	struct usteer_measurement_request *r = &history[next];
+	uint64_t end;
+	if ((unsigned int)source >= MEAS_SOURCE_COUNT || sequence == UINT64_MAX)
+		return 0;
+	if (count == USTEER_REQUEST_CAPACITY) {
+		end = r->sent_ms > UINT64_MAX - window(r->source) ?
+			UINT64_MAX : r->sent_ms + window(r->source);
+		if (end > evicted_until)
+			evicted_until = end;
+		overwritten++;
+	} else {
+		count++;
+	}
+	memset(r, 0, sizeof(*r));
+	r->id = ++sequence;
+	r->sent_ms = now;
+	r->source = source;
+	memcpy(r->mac, mac, 6);
+	memcpy(r->receiver, receiver, 6);
+	if (ssid)
+		strncpy(r->ssid, ssid, sizeof(r->ssid) - 1);
+	r->mode = mode;
+	r->op_class = op_class;
+	r->channel = channel;
+	r->duration = duration;
+	next = (next + 1) % USTEER_REQUEST_CAPACITY;
+	return r->id;
+}
+
+void usteer_request_finish(uint64_t id, int rpc_status)
+{
+	uint32_t i;
+	if (!id)
+		return;
+	for (i = 0; i < count; i++) {
+		struct usteer_measurement_request *r = &history[(next + USTEER_REQUEST_CAPACITY - count + i) % USTEER_REQUEST_CAPACITY];
+		if (r->id == id) {
+			r->rpc_status = rpc_status;
+			r->rpc_complete = true;
+			return;
+		}
+	}
+}
+
+void usteer_request_invalidate(const uint8_t mac[6], const uint8_t receiver[6])
+{
+	uint32_t i;
+	for (i = 0; i < count; i++) {
+		struct usteer_measurement_request *r = &history[(next + USTEER_REQUEST_CAPACITY - count + i) % USTEER_REQUEST_CAPACITY];
+		if (same_key(r, mac, receiver))
+			r->invalidated = true;
+	}
+}
+
+/* Strict comparison of the fields actually available. Different op-class
+ * numbering may describe the same channel; deliberately do not normalize it.
+ * Link token=1 is consistent with the inspected hostapd, never unique. */
+static int scope_match(const struct usteer_measurement_request *r,
+	const uint8_t target[6], const char *target_ssid, const struct usteer_report_metadata *m)
+{
+	if (!m || m->malformed)
+		return -1;
+	if (r->source == MEAS_SOURCE_LINK) {
+		if (memcmp(r->receiver, target, 6))
+			return 0;
+		if (!usteer_report_has(m, REPORT_DIALOG_TOKEN))
+			return -1;
+		return m->value[REPORT_DIALOG_TOKEN] == 1;
+	}
+	if (!target_ssid || strcmp(r->ssid, target_ssid))
+		return 0;
+	if (r->op_class > 255 || r->channel > 255 || r->duration > 65535 || r->mode > 2)
+		return -1;
+	if ((r->op_class && !usteer_report_has(m, REPORT_OP_CLASS)) ||
+	    (r->channel && !usteer_report_has(m, REPORT_CHANNEL)))
+		return -1;
+	if ((r->op_class && m->value[REPORT_OP_CLASS] != r->op_class) ||
+	    (r->channel && m->value[REPORT_CHANNEL] != r->channel))
+		return 0;
+	return 1;
+}
+
+struct usteer_correlation usteer_request_correlate(enum usteer_measurement_source source,
+	const uint8_t mac[6], const uint8_t receiver[6], const uint8_t target[6],
+	const char *target_ssid, const struct usteer_report_metadata *metadata, uint64_t now)
+{
+	struct usteer_correlation result = { .status = CORRELATION_NO_HISTORY };
+	const struct usteer_measurement_request *r, *match = NULL;
+	bool key_seen = false, outside = false, uncertain = false, mismatch = false;
+	uint32_t i;
+	int scope;
+
+	for (i = 0; i < count; i++) {
+		r = usteer_request_at(i);
+		if (r->source != source || !same_key(r, mac, receiver))
+			continue;
+		key_seen = true;
+		if (now < r->sent_ms || now - r->sent_ms >= window(source)) {
+			outside = true;
+			continue;
+		}
+		scope = scope_match(r, target, target_ssid, metadata);
+		if (scope < 0) {
+			uncertain = true;
+			continue;
+		}
+		if (!scope) {
+			mismatch = true;
+			continue;
+		}
+		result.candidates++;
+		match = r;
+	}
+	/* Eviction may hide a matching request still inside its window. */
+	if (overwritten && now < evicted_until)
+		result.status = CORRELATION_HISTORY_INCOMPLETE;
+	else if (result.candidates > 1)
+		result.status = CORRELATION_AMBIGUOUS;
+	else if (uncertain)
+		result.status = CORRELATION_INSUFFICIENT_METADATA;
+	else if (match) {
+		if (match->invalidated)
+			result.status = CORRELATION_ASSOCIATION_INVALIDATED;
+		else if (!match->rpc_complete || match->rpc_status)
+			result.status = CORRELATION_RPC_UNCONFIRMED;
+		else {
+			result.status = CORRELATION_COMPATIBLE;
+			result.request_id = match->id;
+			result.request_sent_ms = match->sent_ms;
+			result.requested_mode = match->mode;
+		}
+	} else if (mismatch)
+		result.status = CORRELATION_SCOPE_MISMATCH;
+	else if (outside)
+		result.status = CORRELATION_OUTSIDE_WINDOW;
+	else if (key_seen)
+		result.status = CORRELATION_INSUFFICIENT_METADATA;
+	return result;
+}
+
+const char *usteer_correlation_name(enum usteer_correlation_status status)
+{
+	static const char *const names[CORRELATION_STATUS_COUNT] = {
+		[CORRELATION_NO_HISTORY] = "no_local_request",
+		[CORRELATION_COMPATIBLE] = "compatible",
+		[CORRELATION_AMBIGUOUS] = "ambiguous",
+		[CORRELATION_OUTSIDE_WINDOW] = "outside_window",
+		[CORRELATION_SCOPE_MISMATCH] = "scope_mismatch",
+		[CORRELATION_INSUFFICIENT_METADATA] = "insufficient_metadata",
+		[CORRELATION_RPC_UNCONFIRMED] = "rpc_unconfirmed",
+		[CORRELATION_ASSOCIATION_INVALIDATED] = "association_invalidated",
+		[CORRELATION_HISTORY_INCOMPLETE] = "history_incomplete",
+	};
+	return (unsigned int)status < CORRELATION_STATUS_COUNT ? names[status] : "unknown";
+}

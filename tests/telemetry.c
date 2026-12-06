@@ -20,6 +20,7 @@ int main(void)
 	struct blob_buf b = {}, notification = {};
 	struct usteer_report_metadata beacon_meta, link_meta, bad;
 	char *json;
+	uint64_t id;
 
 	uloop_init();
 	avl_init(&local_nodes, avl_strcmp, false, NULL);
@@ -73,6 +74,10 @@ int main(void)
 	usteer_telemetry_parse_metadata(MEAS_SOURCE_LINK, notification.head, &bad);
 	assert(bad.malformed && !bad.present);
 	blob_buf_free(&notification);
+	strcpy(target.ssid, "lab");
+	id = usteer_request_begin(MEAS_SOURCE_BEACON, sta.addr, receiver.bssid, "lab",
+		1, 128, 0, 50, current_time - 120000);
+	usteer_request_finish(id, 0);
 	mr = usteer_telemetry_add(&sta, &target, &receiver, MEAS_SOURCE_BEACON, 138, 0, current_time - 119999, &beacon_meta);
 	assert(mr && !mr->samples[MEAS_SOURCE_BEACON].possible_repeat);
 	assert(usteer_telemetry_add(&sta, &target, &receiver, MEAS_SOURCE_BEACON, 138, 0,
@@ -80,6 +85,9 @@ int main(void)
 	assert(mr->samples[MEAS_SOURCE_BEACON].possible_repeat);
 	assert(mr && mr->samples[MEAS_SOURCE_BEACON].present);
 	assert(usteer_measurement_get_rssi(mr) == -117); /* legacy unchanged */
+	id = usteer_request_begin(MEAS_SOURCE_LINK, sta.addr, target.bssid, NULL,
+		0, 0, 0, 0, current_time - 10);
+	usteer_request_finish(id, 0);
 	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_LINK, 148, 60, current_time, &link_meta) == mr);
 	assert(usteer_measurement_get_rssi(mr) == -36);
 	assert(mr->samples[MEAS_SOURCE_BEACON].rcpi == 138);

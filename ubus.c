@@ -845,6 +845,8 @@ int usteer_ubus_band_steering_request(struct sta_info *si,
 int usteer_ubus_trigger_link_measurement(struct sta_info *si)
 {
 	struct usteer_local_node *ln = container_of(si->node, struct usteer_local_node, node);
+	uint64_t request_id;
+	int ret;
 
 	if (!usteer_sta_supports_link_measurement(si))
 		return 0;
@@ -853,12 +855,18 @@ int usteer_ubus_trigger_link_measurement(struct sta_info *si)
 	blobmsg_printf(&b, "addr", MAC_ADDR_FMT, MAC_ADDR_DATA(si->sta->addr));
 	blobmsg_add_u32(&b, "tx-power-used", 5);
 	blobmsg_add_u32(&b, "tx-power-max", 10);
-	return ubus_invoke(ubus_ctx, ln->obj_id, "link_measurement_req", b.head, NULL, 0, 100);
+	request_id = usteer_request_begin(MEAS_SOURCE_LINK, si->sta->addr, si->node->bssid,
+		NULL, 0, 0, 0, 0, current_time);
+	ret = ubus_invoke(ubus_ctx, ln->obj_id, "link_measurement_req", b.head, NULL, 0, 100);
+	usteer_request_finish(request_id, ret);
+	return ret;
 }
 
 int usteer_ubus_trigger_client_scan(struct sta_info *si)
 {
 	struct usteer_local_node *ln = container_of(si->node, struct usteer_local_node, node);
+	uint64_t request_id;
+	int ret;
 
 	if (!usteer_sta_supports_beacon_measurement_mode(si, BEACON_MEASUREMENT_ACTIVE)) {
 		MSG(DEBUG, "STA does not support beacon measurement sta=" MAC_ADDR_FMT "\n", MAC_ADDR_DATA(si->sta->addr));
@@ -874,7 +882,12 @@ int usteer_ubus_trigger_client_scan(struct sta_info *si)
 	blobmsg_add_u32(&b, "duration", config.roam_scan_interval / 100);
 	blobmsg_add_u32(&b, "channel", 0);
 	blobmsg_add_u32(&b, "op_class", si->scan_band ? 1 : 12);
-	return ubus_invoke(ubus_ctx, ln->obj_id, "rrm_beacon_req", b.head, NULL, 0, 100);
+	request_id = usteer_request_begin(MEAS_SOURCE_BEACON, si->sta->addr, si->node->bssid,
+		si->node->ssid, BEACON_MEASUREMENT_ACTIVE, si->scan_band ? 1 : 12,
+		0, config.roam_scan_interval / 100, current_time);
+	ret = ubus_invoke(ubus_ctx, ln->obj_id, "rrm_beacon_req", b.head, NULL, 0, 100);
+	usteer_request_finish(request_id, ret);
+	return ret;
 }
 
 void usteer_ubus_kick_client(struct sta_info *si, uint32_t kick_reason_code)

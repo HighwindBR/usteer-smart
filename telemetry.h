@@ -27,6 +27,46 @@ static inline bool usteer_report_has(const struct usteer_report_metadata *m,
 	return !!(m->present & (1U << field));
 }
 
+#define USTEER_REQUEST_CAPACITY 128
+#define USTEER_LINK_WINDOW_MS 5000U
+#define USTEER_BEACON_WINDOW_MS 15000U
+
+enum usteer_correlation_status {
+	CORRELATION_NO_HISTORY, CORRELATION_COMPATIBLE, CORRELATION_AMBIGUOUS,
+	CORRELATION_OUTSIDE_WINDOW, CORRELATION_SCOPE_MISMATCH,
+	CORRELATION_INSUFFICIENT_METADATA, CORRELATION_RPC_UNCONFIRMED,
+	CORRELATION_ASSOCIATION_INVALIDATED, CORRELATION_HISTORY_INCOMPLETE,
+	CORRELATION_STATUS_COUNT
+};
+struct usteer_measurement_request {
+	uint64_t id, sent_ms;
+	uint8_t mac[6], receiver[6];
+	char ssid[33];
+	enum usteer_measurement_source source;
+	uint32_t mode, op_class, channel, duration;
+	int rpc_status;
+	bool rpc_complete, invalidated;
+};
+struct usteer_correlation {
+	enum usteer_correlation_status status;
+	uint32_t candidates;
+	uint64_t request_id, request_sent_ms;
+	uint32_t requested_mode;
+};
+uint64_t usteer_request_begin(enum usteer_measurement_source source,
+	const uint8_t mac[6], const uint8_t receiver[6], const char *ssid,
+	uint32_t mode, uint32_t op_class, uint32_t channel, uint32_t duration, uint64_t now);
+void usteer_request_finish(uint64_t id, int rpc_status);
+void usteer_request_invalidate(const uint8_t mac[6], const uint8_t receiver[6]);
+struct usteer_correlation usteer_request_correlate(enum usteer_measurement_source source,
+	const uint8_t mac[6], const uint8_t receiver[6], const uint8_t target[6],
+	const char *target_ssid, const struct usteer_report_metadata *metadata, uint64_t now);
+const char *usteer_correlation_name(enum usteer_correlation_status status);
+uint32_t usteer_request_count(void);
+uint64_t usteer_request_overwritten(void);
+uint64_t usteer_request_evicted_until(void);
+const struct usteer_measurement_request *usteer_request_at(uint32_t index);
+
 struct usteer_telemetry_sample {
 	uint64_t received_ms;
 	int freq;
@@ -36,6 +76,7 @@ struct usteer_telemetry_sample {
 	bool present;
 	bool possible_repeat;
 	struct usteer_report_metadata metadata;
+	struct usteer_correlation correlation;
 };
 
 enum usteer_uplink_source {

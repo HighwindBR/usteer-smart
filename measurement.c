@@ -210,6 +210,8 @@ usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 		s->metadata = *metadata;
 	else
 		memset(&s->metadata, 0, sizeof(s->metadata));
+	s->correlation = usteer_request_correlate(source, sta->addr, receiver->bssid,
+		target->bssid, target->ssid, metadata, timestamp);
 	s->present = true;
 	s->received_ms = timestamp;
 	s->rcpi = rcpi;
@@ -261,7 +263,17 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 	blobmsg_add_string(b, "interpretation", !valid_rcpi ? "invalid_rcpi" :
 		s->rsni == 0 ? "ambiguous" :
 		s->rcpi == 0 || s->rcpi == 220 ? "censored" : "standard_unverified");
+	/* The snapshot records the evidence available at report reception. */
 	blobmsg_add_string(b, "correlation", "unverified");
+	blobmsg_add_string(b, "correlation_status", usteer_correlation_name(s->correlation.status));
+	blobmsg_add_u8(b, "correlation_verified", false);
+	blobmsg_add_u32(b, "correlation_candidates", s->correlation.candidates);
+	if (s->correlation.status == CORRELATION_COMPATIBLE) {
+		blobmsg_add_u64(b, "compatible_request_id", s->correlation.request_id);
+		blobmsg_add_u64(b, "compatible_request_sent_ms", s->correlation.request_sent_ms);
+		if (source == MEAS_SOURCE_BEACON)
+			blobmsg_add_u32(b, "compatible_requested_mode", s->correlation.requested_mode);
+	}
 	if (source == MEAS_SOURCE_BEACON)
 		blobmsg_add_string(b, "request_mode", "unknown");
 	blobmsg_add_u8(b, "possible_repeat", s->possible_repeat);
@@ -288,6 +300,44 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 	blobmsg_close_table(b, t);
 }
 
+static void telemetry_request_dump(struct blob_buf *b)
+{
+	const struct usteer_measurement_request *r;
+	void *table, *a, *t;
+	uint32_t i;
+	table = blobmsg_open_table(b, "request_history");
+	blobmsg_add_u32(b, "capacity", USTEER_REQUEST_CAPACITY);
+	blobmsg_add_u64(b, "overwritten", usteer_request_overwritten());
+	blobmsg_add_u64(b, "evicted_until_ms", usteer_request_evicted_until());
+	blobmsg_add_u32(b, "link_window_ms", USTEER_LINK_WINDOW_MS);
+	blobmsg_add_u32(b, "beacon_window_ms", USTEER_BEACON_WINDOW_MS);
+	a = blobmsg_open_array(b, "requests");
+	for (i = 0; i < usteer_request_count(); i++) {
+		r = usteer_request_at(i);
+		t = blobmsg_open_table(b, NULL);
+		blobmsg_add_u64(b, "id", r->id);
+		blobmsg_add_u64(b, "sent_ms", r->sent_ms);
+		blobmsg_printf(b, "mac", MAC_ADDR_FMT, MAC_ADDR_DATA(r->mac));
+		blobmsg_printf(b, "receiver_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(r->receiver));
+		blobmsg_add_string(b, "source", r->source == MEAS_SOURCE_BEACON ? "beacon_request" : "link_request");
+		blobmsg_add_u8(b, "rpc_complete", r->rpc_complete);
+		if (r->rpc_complete)
+			blobmsg_add_u32(b, "rpc_status", r->rpc_status);
+		blobmsg_add_u8(b, "association_invalidated", r->invalidated);
+		if (r->source == MEAS_SOURCE_BEACON) {
+			blobmsg_add_string(b, "ssid", r->ssid);
+			blobmsg_add_u32(b, "requested_mode", r->mode);
+			blobmsg_add_u32(b, "requested_op_class", r->op_class);
+			blobmsg_add_u32(b, "requested_channel", r->channel);
+			blobmsg_add_u32(b, "requested_duration_tu", r->duration);
+			blobmsg_add_string(b, "requested_bssid_scope", "wildcard");
+		}
+		blobmsg_close_table(b, t);
+	}
+	blobmsg_close_array(b, a);
+	blobmsg_close_table(b, table);
+}
+
 void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
 {
 	struct usteer_measurement_report *mr;
@@ -301,6 +351,7 @@ void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
 	/* Observation freshness uses three station polling intervals, no policy threshold. */
 	blobmsg_add_u64(b, "uplink_collection_ttl_ms", (uint64_t)config.local_sta_update * 3);
 	blobmsg_add_string(b, "mode", "observation_only");
+	telemetry_request_dump(b);
 	a = blobmsg_open_array(b, "uplink");
 	for_each_local_node(node) {
 		list_for_each_entry(si, &node->sta_info, node_list) {
