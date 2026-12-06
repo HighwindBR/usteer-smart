@@ -132,8 +132,9 @@ isolated() {
         mkdir "$journal/keys" && cp "$T/keys/usteer-smart.pem" "$journal/keys/" || exit 1
         mkdir -p "$root/etc/apk/keys" && cp "$journal/keys/usteer-smart.pem" "$root/etc/apk/keys/" || exit 1
         R="$root"; T="$journal"
-        # apk interprets --keys-dir relative to --root. Verify-package still uses the external journal without --root.
-        apk_read() { apk --root "$R" --no-network --no-cache --repositories-file /dev/null --keys-dir /etc/apk/keys "$@"; }
+        # apk 3.0.5 uses openat(root_fd, keys_dir): no leading slash for cloned roots.
+        # verify_package uses the absolute external journal path without --root.
+        apk_read() { apk --root "$R" --no-network --no-cache --repositories-file /dev/null --keys-dir etc/apk/keys "$@"; }
         service_stop() { :; }; service_start() { :; }; service_restore_enabled() { :; }; service_health() { :; }
         tx_prepare && tx_install && tx_confirm && tx_recover manual &&
         [ "$(tx_phase)" = ROLLED_BACK ] || exit 1

@@ -61,7 +61,14 @@ test "$(find "$work/bundle-test" -type f | wc -l)" -eq 6
 (cd "$work/bundle-test" && sha256sum -c SHA256SUMS)
 # Explicit root-relative keys-dir regression using a disposable APK database.
 root="$work/root-shell-confirmed"
-"$apk" --root "$root" --keys-dir /etc/apk/keys --no-network --no-cache --arch aarch64_cortex-a53 --force-non-repository add --simulate --no-scripts --no-commit-hooks "$work/bundle-test/candidate.apk" | tee "$out/root-keys-plan.txt"
+# Negative control: existing but empty keys directory inside cloned root.
+mkdir "$root/etc/apk/no-trusted-keys"
+if "$apk" --root "$root" --keys-dir etc/apk/no-trusted-keys --no-network --no-cache --arch aarch64_cortex-a53 --force-non-repository add --simulate --no-scripts --no-commit-hooks "$work/bundle-test/candidate.apk" > "$out/root-empty-keys.txt" 2>&1; then
+    echo 'ERROR: APK accepted without matching trusted key' >&2; exit 1
+fi
+cat "$out/root-empty-keys.txt"
+grep -F 'UNTRUSTED signature' "$out/root-empty-keys.txt"
+"$apk" --root "$root" --keys-dir etc/apk/keys --no-network --no-cache --arch aarch64_cortex-a53 --force-non-repository add --simulate --no-scripts --no-commit-hooks "$work/bundle-test/candidate.apk" | tee "$out/root-keys-plan.txt"
 grep -Fx '(1/1) Upgrading usteer-ng (0.0.1-r1 -> 0.1.0-r4)' "$out/root-keys-plan.txt"
 echo 'PASS: signed local bundle and root-relative key directory'
 

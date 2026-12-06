@@ -12,7 +12,7 @@ fault="$5"
 case "$R" in */.deployment-work/root-shell-*) ;; *) exit 2;; esac
 case "$T" in */.deployment-work/tx-shell-*) ;; *) exit 2;; esac
 [ -d "$R/etc/apk/keys" ] && [ -f "$R/etc/apk/world" ] || exit 2
-apk_read() { "$APK" --root "$R" --arch aarch64_cortex-a53 --no-network --no-cache "$@"; }
+apk_read() { "$APK" --root "$R" --keys-dir etc/apk/keys --arch aarch64_cortex-a53 --no-network --no-cache "$@"; }
 apk_change() { apk_read --force-non-repository add --no-scripts --no-commit-hooks "$@"; }
 verify_package() { "$APK" --keys-dir "$R/etc/apk/keys" verify "$1"; }
 service_stop() { echo SERVICE_STOP; }
