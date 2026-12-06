@@ -436,7 +436,9 @@ struct usteer_measurement_report *
 usteer_measurement_report_add(struct sta *sta, struct usteer_node *node, uint8_t rcpi, uint8_t rsni, uint64_t timestamp);
 struct usteer_measurement_report *usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 		struct usteer_node *receiver, enum usteer_measurement_source source,
-		uint16_t rcpi, uint16_t rsni, uint64_t timestamp);
+		uint16_t rcpi, uint16_t rsni, uint64_t timestamp, const struct usteer_report_metadata *metadata);
+void usteer_telemetry_parse_metadata(enum usteer_measurement_source source,
+		struct blob_attr *msg, struct usteer_report_metadata *metadata);
 void usteer_telemetry_dump(struct blob_buf *b, uint64_t now);
 
 

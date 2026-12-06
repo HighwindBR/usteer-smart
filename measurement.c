@@ -108,11 +108,92 @@ usteer_measurement_report_add(struct sta *sta, struct usteer_node *node,
 	return mr;
 }
 
+/* Keep hostapd field names and wire types as exposed by OpenWrt ubus.c.
+ * parent-tsf is only u16 in that API; do not reconstruct the missing bits. */
+static const struct {
+	const char *name;
+	enum usteer_measurement_source source;
+	enum blobmsg_type type;
+	uint64_t max;
+} report_fields[REPORT_FIELD_COUNT] = {
+	[REPORT_OP_CLASS] = { "op-class", MEAS_SOURCE_BEACON, BLOBMSG_TYPE_INT16, 255 },
+	[REPORT_CHANNEL] = { "channel", MEAS_SOURCE_BEACON, BLOBMSG_TYPE_INT16, 255 },
+	[REPORT_START_TIME] = { "start-time", MEAS_SOURCE_BEACON, BLOBMSG_TYPE_INT64, UINT64_MAX },
+	[REPORT_DURATION] = { "duration", MEAS_SOURCE_BEACON, BLOBMSG_TYPE_INT16, 65535 },
+	[REPORT_INFO] = { "report-info", MEAS_SOURCE_BEACON, BLOBMSG_TYPE_INT16, 255 },
+	[REPORT_ANTENNA] = { "antenna-id", MEAS_SOURCE_BEACON, BLOBMSG_TYPE_INT16, 255 },
+	[REPORT_PARENT_TSF] = { "parent-tsf", MEAS_SOURCE_BEACON, BLOBMSG_TYPE_INT16, 65535 },
+	[REPORT_MODE] = { "rep-mode", MEAS_SOURCE_BEACON, BLOBMSG_TYPE_INT16, 255 },
+	[REPORT_DIALOG_TOKEN] = { "dialog-token", MEAS_SOURCE_LINK, BLOBMSG_TYPE_INT16, 255 },
+	[REPORT_RX_ANTENNA] = { "rx-antenna-id", MEAS_SOURCE_LINK, BLOBMSG_TYPE_INT16, 255 },
+	[REPORT_TX_ANTENNA] = { "tx-antenna-id", MEAS_SOURCE_LINK, BLOBMSG_TYPE_INT16, 255 },
+};
+
+void usteer_telemetry_parse_metadata(enum usteer_measurement_source source,
+				    struct blob_attr *msg, struct usteer_report_metadata *metadata)
+{
+	struct blob_attr *attr;
+	int rem;
+	unsigned int i;
+	uint64_t value;
+
+	memset(metadata, 0, sizeof(*metadata));
+	if (!msg || (unsigned int)source >= MEAS_SOURCE_COUNT)
+		goto malformed;
+	blob_for_each_attr(attr, msg, rem) {
+		if (!blobmsg_check_attr(attr, false))
+			goto malformed;
+		for (i = 0; i < REPORT_FIELD_COUNT; i++) {
+			if (report_fields[i].source != source ||
+			    strcmp(blobmsg_name(attr), report_fields[i].name))
+				continue;
+			if (blobmsg_type(attr) != report_fields[i].type ||
+			    usteer_report_has(metadata, i))
+				goto malformed;
+			value = report_fields[i].type == BLOBMSG_TYPE_INT64 ?
+				blobmsg_get_u64(attr) : blobmsg_get_u16(attr);
+			if (value > report_fields[i].max)
+				goto malformed;
+			metadata->value[i] = value;
+			metadata->present |= 1U << i;
+			break;
+		}
+	}
+	if (rem)
+		goto malformed;
+	return;
+malformed:
+	memset(metadata, 0, sizeof(*metadata));
+	metadata->malformed = true;
+}
+
+/* A repeat is only a hint, never proof of a duplicate frame. No token is
+ * available for a beacon report in the examined hostapd API. */
+static bool telemetry_possible_repeat(const struct usteer_telemetry_sample *s,
+				      const struct usteer_report_metadata *m,
+				      const struct usteer_node *receiver,
+				      const struct usteer_node *target,
+				      enum usteer_measurement_source source,
+				      uint16_t rcpi, uint16_t rsni, uint64_t timestamp)
+{
+	return source == MEAS_SOURCE_BEACON && s->present && m &&
+		!m->malformed && !s->metadata.malformed &&
+		usteer_report_has(m, REPORT_START_TIME) && m->value[REPORT_START_TIME] &&
+		usteer_report_has(m, REPORT_CHANNEL) &&
+		usteer_report_has(m, REPORT_DURATION) &&
+		s->metadata.present == m->present &&
+		!memcmp(s->metadata.value, m->value, sizeof(m->value)) &&
+		!memcmp(s->receiver_bssid, receiver->bssid, 6) &&
+		!memcmp(s->target_bssid, target->bssid, 6) &&
+		s->rcpi == rcpi && s->rsni == rsni && timestamp >= s->received_ms;
+}
+
 /* New telemetry retains both report types, without changing legacy consumers. */
 struct usteer_measurement_report *
 usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 		    struct usteer_node *receiver, enum usteer_measurement_source source,
-		    uint16_t rcpi, uint16_t rsni, uint64_t timestamp)
+		    uint16_t rcpi, uint16_t rsni, uint64_t timestamp,
+		    const struct usteer_report_metadata *metadata)
 {
 	struct usteer_measurement_report *mr;
 	struct usteer_telemetry_sample *s;
@@ -124,6 +205,11 @@ usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 	if (!mr)
 		return NULL;
 	s = &mr->samples[source];
+	s->possible_repeat = telemetry_possible_repeat(s, metadata, receiver, target, source, rcpi, rsni, timestamp);
+	if (metadata)
+		s->metadata = *metadata;
+	else
+		memset(&s->metadata, 0, sizeof(s->metadata));
 	s->present = true;
 	s->received_ms = timestamp;
 	s->rcpi = rcpi;
@@ -140,7 +226,8 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 	const struct usteer_telemetry_sample *s = &mr->samples[source];
 	bool valid_rcpi = usteer_telemetry_rcpi_valid(s->rcpi);
 	bool fresh = usteer_telemetry_fresh(s, now, config.measurement_report_timeout);
-	void *t;
+	void *t, *metadata;
+	unsigned int i;
 
 	if (!s->present)
 		return;
@@ -174,6 +261,28 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 	blobmsg_add_string(b, "interpretation", !valid_rcpi ? "invalid_rcpi" :
 		s->rsni == 0 ? "ambiguous" :
 		s->rcpi == 0 || s->rcpi == 220 ? "censored" : "standard_unverified");
+	blobmsg_add_string(b, "correlation", "unverified");
+	if (source == MEAS_SOURCE_BEACON)
+		blobmsg_add_string(b, "request_mode", "unknown");
+	blobmsg_add_u8(b, "possible_repeat", s->possible_repeat);
+	blobmsg_add_string(b, "metadata_status", s->metadata.malformed ? "malformed" :
+		s->metadata.present ? "partial_or_present" : "absent");
+	metadata = blobmsg_open_table(b, "report_metadata");
+	for (i = 0; i < REPORT_FIELD_COUNT; i++) {
+		if (!usteer_report_has(&s->metadata, i))
+			continue;
+		if (report_fields[i].type == BLOBMSG_TYPE_INT64)
+			blobmsg_add_u64(b, report_fields[i].name, s->metadata.value[i]);
+		else
+			blobmsg_add_u32(b, report_fields[i].name, s->metadata.value[i]);
+	}
+	blobmsg_close_table(b, metadata);
+	if (source == MEAS_SOURCE_BEACON && usteer_report_has(&s->metadata, REPORT_MODE)) {
+		uint64_t mode = s->metadata.value[REPORT_MODE];
+		blobmsg_add_u8(b, "report_late", !!(mode & 1));
+		blobmsg_add_u8(b, "report_incapable", !!(mode & 2));
+		blobmsg_add_u8(b, "report_refused", !!(mode & 4));
+	}
 	/* Never authorize steering from an uncalibrated report. */
 	blobmsg_add_u8(b, "steering_eligible", false);
 	blobmsg_close_table(b, t);

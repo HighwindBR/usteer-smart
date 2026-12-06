@@ -7,6 +7,26 @@
 enum usteer_measurement_source {
 	MEAS_SOURCE_BEACON, MEAS_SOURCE_LINK, MEAS_SOURCE_COUNT
 };
+/* Native hostapd ubus notification fields, not inferred request metadata. */
+enum usteer_report_field {
+	REPORT_OP_CLASS, REPORT_CHANNEL, REPORT_START_TIME, REPORT_DURATION,
+	REPORT_INFO, REPORT_ANTENNA, REPORT_PARENT_TSF, REPORT_MODE,
+	REPORT_DIALOG_TOKEN, REPORT_RX_ANTENNA, REPORT_TX_ANTENNA,
+	REPORT_FIELD_COUNT
+};
+
+struct usteer_report_metadata {
+	uint64_t value[REPORT_FIELD_COUNT];
+	uint32_t present;
+	bool malformed;
+};
+
+static inline bool usteer_report_has(const struct usteer_report_metadata *m,
+				    enum usteer_report_field field)
+{
+	return !!(m->present & (1U << field));
+}
+
 struct usteer_telemetry_sample {
 	uint64_t received_ms;
 	int freq;
@@ -14,6 +34,8 @@ struct usteer_telemetry_sample {
 	uint8_t target_bssid[6];
 	uint8_t rcpi, rsni;
 	bool present;
+	bool possible_repeat;
+	struct usteer_report_metadata metadata;
 };
 
 enum usteer_uplink_source {

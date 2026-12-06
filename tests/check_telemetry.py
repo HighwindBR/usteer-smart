@@ -29,3 +29,13 @@ assert b["receiver_bssid"] != b["target_bssid"]
 assert l["receiver_bssid"] == l["target_bssid"]
 assert all(not s["steering_eligible"] for s in samples.values())
 print("PASS: telemetry JSON preserves raw values, distinct sources, age, ambiguity and non-eligibility")
+
+assert b["correlation"] == l["correlation"] == "unverified"
+assert b["request_mode"] == "unknown" and "request_mode" not in l
+assert b["possible_repeat"] and not l["possible_repeat"]
+assert b["report_metadata"]["start-time"] == 1234567890123
+assert b["report_metadata"]["channel"] == 149
+assert b["report_metadata"]["parent-tsf"] == 65535
+assert b["report_late"] and not b["report_incapable"] and not b["report_refused"]
+assert l["report_metadata"] == {"dialog-token": 1, "rx-antenna-id": 2, "tx-antenna-id": 3}
+print("PASS: native report metadata, unverified correlation, repeat hint and report flags")

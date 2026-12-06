@@ -208,11 +208,13 @@ usteer_local_node_handle_beacon_report(struct usteer_local_node *ln, struct blob
 		[BR_RSNI] = { .name = "rsni", .type = BLOBMSG_TYPE_INT16 },
 	};
 	struct blob_attr *tb[__BR_MAX];
+	struct usteer_report_metadata metadata;
 	struct usteer_node *node;
 	uint8_t *addr;
 	struct sta *sta;
 
-	blobmsg_parse(policy, __BR_MAX, tb, blob_data(msg), blob_len(msg));
+	if (!msg || blobmsg_parse(policy, __BR_MAX, tb, blob_data(msg), blob_len(msg)))
+		return 0;
 	if (!tb[BR_ADDRESS] || !tb[BR_BSSID] || !tb[BR_RCPI] || !tb[BR_RSNI])
 		return 0;
 
@@ -232,8 +234,9 @@ usteer_local_node_handle_beacon_report(struct usteer_local_node *ln, struct blob
 	if (!node)
 		return 0;
 
+	usteer_telemetry_parse_metadata(MEAS_SOURCE_BEACON, msg, &metadata);
 	usteer_telemetry_add(sta, node, &ln->node, MEAS_SOURCE_BEACON,
-			    blobmsg_get_u16(tb[BR_RCPI]), blobmsg_get_u16(tb[BR_RSNI]), current_time);
+			    blobmsg_get_u16(tb[BR_RCPI]), blobmsg_get_u16(tb[BR_RSNI]), current_time, &metadata);
 	return 0;
 }
 
@@ -252,10 +255,12 @@ usteer_local_node_handle_link_measurement_report(struct usteer_local_node *ln, s
 		[LMR_RSNI] = { .name = "rsni", .type = BLOBMSG_TYPE_INT16 },
 	};
 	struct blob_attr *tb[__LMR_MAX];
+	struct usteer_report_metadata metadata;
 	uint8_t *addr;
 	struct sta *sta;
 
-	blobmsg_parse(policy, __LMR_MAX, tb, blob_data(msg), blob_len(msg));
+	if (!msg || blobmsg_parse(policy, __LMR_MAX, tb, blob_data(msg), blob_len(msg)))
+		return 0;
 	if (!tb[LMR_ADDRESS] || !tb[LMR_RCPI] || !tb[LMR_RSNI])
 		return 0;
 
@@ -267,8 +272,9 @@ usteer_local_node_handle_link_measurement_report(struct usteer_local_node *ln, s
 	if (!sta)
 		return 0;
 
+	usteer_telemetry_parse_metadata(MEAS_SOURCE_LINK, msg, &metadata);
 	usteer_telemetry_add(sta, &ln->node, &ln->node, MEAS_SOURCE_LINK,
-			    blobmsg_get_u16(tb[LMR_RCPI]), blobmsg_get_u16(tb[LMR_RSNI]), current_time);
+			    blobmsg_get_u16(tb[LMR_RCPI]), blobmsg_get_u16(tb[LMR_RSNI]), current_time, &metadata);
 	return 0;
 }
 
