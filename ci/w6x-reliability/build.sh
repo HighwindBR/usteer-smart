@@ -66,9 +66,9 @@ mapfile -t apks < <(find bin -type f -name 'usteer-ng-*.apk' -print)
 test "${#apks[@]}" -eq 1
 cp "${apks[0]}" "$out/"
 # SDK autoremove can delete uninstalled build products; prefer packaged ELF.
-binary="$(find build_dir -type f -path '*/usteer-ng-0.1.0/.pkgdir/usteer-ng/sbin/usteerd' -print -quit)"
+binary="$(find build_dir -type f -path '*/usteer-ng-0.2.0/.pkgdir/usteer-ng/sbin/usteerd' -print -quit)"
 if [ -z "$binary" ]; then
-    binary="$(find build_dir -type f -path '*/usteer-ng-0.1.0/usteerd' -print -quit)"
+    binary="$(find build_dir -type f -path '*/usteer-ng-0.2.0/usteerd' -print -quit)"
 fi
 if [ -z "$binary" ]; then
     binary="$(find staging_dir -type f -path '*/root-mediatek/sbin/usteerd' -print -quit)"

@@ -2,8 +2,8 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=usteer-ng
 # Lab package version, not an upstream release tag.
-PKG_VERSION:=0.1.0
-PKG_RELEASE:=4
+PKG_VERSION:=0.2.0
+PKG_RELEASE:=1
 PKG_LICENSE:=GPL-2.0-only
 PKG_BUILD_DEPENDS:=libpcap
 PKG_BUILD_PARALLEL:=1
@@ -16,7 +16,7 @@ define Package/usteer-ng
   CATEGORY:=Network
   SUBMENU:=Wireless
   DEPENDS:=+libubox +libubus +libblobmsg-json +libnl-tiny +libjson-c
-  TITLE:=usteer-ng W6x Reliability candidate (laboratory only)
+  TITLE:=usteer-ng W6x Smart Telemetry candidate (laboratory only)
   PROVIDES:=usteer
   REPLACES:=usteer
 endef

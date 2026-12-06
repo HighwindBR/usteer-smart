@@ -16,6 +16,8 @@
  */
 
 #include "usteer.h"
+#include "node.h"
+#include <string.h>
 
 LIST_HEAD(measurements);
 static struct usteer_timeout_queue tq;
@@ -104,6 +106,117 @@ usteer_measurement_report_add(struct sta *sta, struct usteer_node *node,
 	usteer_timeout_set(&tq, &mr->timeout, config.measurement_report_timeout);
 
 	return mr;
+}
+
+/* New telemetry retains both report types, without changing legacy consumers. */
+struct usteer_measurement_report *
+usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
+		    struct usteer_node *receiver, enum usteer_measurement_source source,
+		    uint16_t rcpi, uint16_t rsni, uint64_t timestamp)
+{
+	struct usteer_measurement_report *mr;
+	struct usteer_telemetry_sample *s;
+
+	if ((unsigned int)source >= MEAS_SOURCE_COUNT || !receiver ||
+	    !usteer_telemetry_octets(rcpi, rsni))
+		return NULL;
+	mr = usteer_measurement_report_add(sta, target, rcpi, rsni, timestamp);
+	if (!mr)
+		return NULL;
+	s = &mr->samples[source];
+	s->present = true;
+	s->received_ms = timestamp;
+	s->rcpi = rcpi;
+	s->rsni = rsni;
+	s->freq = target->freq;
+	memcpy(s->receiver_bssid, receiver->bssid, 6);
+	memcpy(s->target_bssid, target->bssid, 6);
+	return mr;
+}
+
+static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_report *mr,
+				  enum usteer_measurement_source source, uint64_t now)
+{
+	const struct usteer_telemetry_sample *s = &mr->samples[source];
+	bool valid_rcpi = usteer_telemetry_rcpi_valid(s->rcpi);
+	bool fresh = usteer_telemetry_fresh(s, now, config.measurement_report_timeout);
+	void *t;
+
+	if (!s->present)
+		return;
+	t = blobmsg_open_table(b, NULL);
+	blobmsg_printf(b, "mac", MAC_ADDR_FMT, MAC_ADDR_DATA(mr->sta->addr));
+	blobmsg_add_string(b, "direction", "downlink");
+	blobmsg_add_string(b, "source", source == MEAS_SOURCE_BEACON ? "beacon_report" : "link_report");
+	blobmsg_add_string(b, "target_node", usteer_node_name(mr->node));
+	blobmsg_printf(b, "target_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(s->target_bssid));
+	blobmsg_printf(b, "receiver_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(s->receiver_bssid));
+	blobmsg_add_u32(b, "target_freq_mhz", s->freq);
+	blobmsg_add_u64(b, "received_ms", s->received_ms);
+	/* Reception timestamp is not the measurement timestamp (table cache, etc.). */
+	blobmsg_add_u8(b, "receive_time_valid", now >= s->received_ms);
+	if (now >= s->received_ms)
+		blobmsg_add_u64(b, "receive_age_ms", now - s->received_ms);
+	blobmsg_add_u8(b, "fresh", fresh);
+	blobmsg_add_u32(b, "rcpi_raw", s->rcpi);
+	blobmsg_add_u32(b, "rsni_raw", s->rsni);
+	blobmsg_add_string(b, "rcpi_status", s->rcpi == 255 ? "unavailable" :
+		!valid_rcpi ? "reserved" : s->rcpi == 0 ? "lower_bound" :
+		s->rcpi == 220 ? "upper_bound" : "in_range");
+	blobmsg_add_string(b, "rsni_status", s->rsni == 255 ? "unavailable" :
+		s->rsni == 0 ? "zero_ambiguous" : "in_range");
+	if (valid_rcpi)
+		blobmsg_add_u32(b, "standard_rcpi_dbm_x2", usteer_telemetry_rcpi_dbm_x2(s->rcpi));
+	if (s->rsni != 255)
+		blobmsg_add_u32(b, "standard_rsni_db_x2", usteer_telemetry_rsni_db_x2(s->rsni));
+	if (s->rsni == 0 && valid_rcpi)
+		blobmsg_add_u32(b, "legacy_alternative_dbm", (int)s->rcpi - 255);
+	blobmsg_add_string(b, "interpretation", !valid_rcpi ? "invalid_rcpi" :
+		s->rsni == 0 ? "ambiguous" :
+		s->rcpi == 0 || s->rcpi == 220 ? "censored" : "standard_unverified");
+	/* Never authorize steering from an uncalibrated report. */
+	blobmsg_add_u8(b, "steering_eligible", false);
+	blobmsg_close_table(b, t);
+}
+
+void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
+{
+	struct usteer_measurement_report *mr;
+	struct usteer_node *node;
+	struct sta_info *si;
+	void *a, *t;
+
+	blobmsg_add_u32(b, "schema_version", 1);
+	blobmsg_add_u64(b, "monotonic_ms", now);
+	blobmsg_add_u32(b, "report_ttl_ms", config.measurement_report_timeout);
+	blobmsg_add_string(b, "mode", "observation_only");
+	a = blobmsg_open_array(b, "uplink");
+	for_each_local_node(node) {
+		list_for_each_entry(si, &node->sta_info, node_list) {
+			if (si->connected != STA_CONNECTED)
+				continue;
+			t = blobmsg_open_table(b, NULL);
+			blobmsg_printf(b, "mac", MAC_ADDR_FMT, MAC_ADDR_DATA(si->sta->addr));
+			blobmsg_add_string(b, "direction", "uplink");
+			blobmsg_add_string(b, "source", "ap_station_signal");
+			blobmsg_add_string(b, "node", usteer_node_name(node));
+			blobmsg_printf(b, "bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(node->bssid));
+			blobmsg_add_u32(b, "freq_mhz", node->freq);
+			blobmsg_add_u8(b, "signal_valid", si->signal != NO_SIGNAL);
+			if (si->signal != NO_SIGNAL)
+				blobmsg_add_u32(b, "signal_dbm", si->signal);
+			/* Station signal has no independent sample timestamp in this release. */
+			blobmsg_add_string(b, "sample_age", "unknown");
+			blobmsg_close_table(b, t);
+		}
+	}
+	blobmsg_close_array(b, a);
+	a = blobmsg_open_array(b, "downlink");
+	list_for_each_entry(mr, &measurements, list) {
+		telemetry_sample_dump(b, mr, MEAS_SOURCE_BEACON, now);
+		telemetry_sample_dump(b, mr, MEAS_SOURCE_LINK, now);
+	}
+	blobmsg_close_array(b, a);
 }
 
 void

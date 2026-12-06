@@ -641,7 +641,21 @@ usteer_ubus_get_diagnostics(struct ubus_context *ctx, struct ubus_object *obj,
 	return 0;
 }
 
+static int
+usteer_ubus_get_telemetry(struct ubus_context *ctx, struct ubus_object *obj,
+			struct ubus_request_data *req, const char *method,
+			struct blob_attr *msg)
+{
+	struct blob_buf telemetry = {};
+	blob_buf_init(&telemetry, 0);
+	usteer_telemetry_dump(&telemetry, current_time);
+	ubus_send_reply(ctx, req, telemetry.head);
+	blob_buf_free(&telemetry);
+	return 0;
+}
+
 static const struct ubus_method usteer_methods[] = {
+	UBUS_METHOD_NOARG("get_telemetry", usteer_ubus_get_telemetry),
 	UBUS_METHOD_NOARG("get_diagnostics", usteer_ubus_get_diagnostics),
 	UBUS_METHOD_NOARG("local_info", usteer_ubus_local_info),
 	UBUS_METHOD_NOARG("remote_hosts", usteer_ubus_remote_hosts),

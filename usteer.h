@@ -29,6 +29,7 @@
 #include "utils.h"
 #include "timeout.h"
 #include "diagnostics.h"
+#include "telemetry.h"
 
 #define NO_SIGNAL 0xff
 
@@ -325,6 +326,8 @@ struct usteer_measurement_report {
 
 	uint8_t rcpi;
 	uint8_t rsni;
+	/* Separate fixed slots; legacy fields above retain their original semantics. */
+	struct usteer_telemetry_sample samples[MEAS_SOURCE_COUNT];
 };
 
 extern struct ubus_context *ubus_ctx;
@@ -430,6 +433,10 @@ void usteer_measurement_report_del(struct usteer_measurement_report *mr);
 
 struct usteer_measurement_report *
 usteer_measurement_report_add(struct sta *sta, struct usteer_node *node, uint8_t rcpi, uint8_t rsni, uint64_t timestamp);
+struct usteer_measurement_report *usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
+		struct usteer_node *receiver, enum usteer_measurement_source source,
+		uint16_t rcpi, uint16_t rsni, uint64_t timestamp);
+void usteer_telemetry_dump(struct blob_buf *b, uint64_t now);
 
 
 int usteer_ubus_trigger_link_measurement(struct sta_info *si);

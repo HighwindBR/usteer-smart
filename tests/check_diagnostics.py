@@ -5,7 +5,7 @@ with open(sys.argv[1]) as f:
     snapshots = [json.loads(line) for line in f if line.startswith("{")]
 assert len(snapshots) == 2
 before, after = snapshots
-assert before["version"] == "0.1.0-r4" and before["schema_version"] == 1
+assert before["version"] == "0.2.0-r1" and before["schema_version"] == 1
 assert before["response_correlation"] == "uncorrelated"
 c = before["counters"]
 assert c["band_requests"] == 5 and c["rpc_ok"] == 4 and c["rpc_failed"] == 1

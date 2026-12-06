@@ -91,13 +91,17 @@ def candidate_tests():
             and c["roam_scan_snr"] == 0, "candidate safe defaults", config=c)
     before = seed()
     d = rpc("get_diagnostics")
-    require(d["version"] == "0.1.0-r4" and d["schema_version"] == 1
+    require(d["version"] == "0.2.0-r1" and d["schema_version"] == 1
             and d["history_capacity"] == 128 and d["history"] == []
             and d["clients"] == [] and all(v == 0 for v in d["counters"].values()),
             "diagnostic schema and empty state", diagnostics=d)
     for _ in range(3):
         require(rpc("get_diagnostics") == d, "idle diagnostics reads are non-mutating")
     require(cfg() == before, "diagnostics leaves configuration unchanged")
+    telemetry = rpc("get_telemetry")
+    require(telemetry["schema_version"] == 1 and telemetry["mode"] == "observation_only"
+            and telemetry["uplink"] == [] and telemetry["downlink"] == [], "empty telemetry API", telemetry=telemetry)
+    require(cfg() == before, "telemetry leaves configuration unchanged")
     rpc("update_config", {"aggressiveness": 0})
     expected = dict(before, aggressiveness=0)
     require(cfg() == expected, "partial scalar update preserves all other fields")
