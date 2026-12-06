@@ -37,6 +37,7 @@ enum usteer_correlation_status {
 	CORRELATION_OUTSIDE_WINDOW, CORRELATION_SCOPE_MISMATCH,
 	CORRELATION_INSUFFICIENT_METADATA, CORRELATION_RPC_UNCONFIRMED,
 	CORRELATION_ASSOCIATION_INVALIDATED, CORRELATION_HISTORY_INCOMPLETE,
+	CORRELATION_AP_CONTEXT_INVALIDATED,
 	CORRELATION_STATUS_COUNT
 };
 struct usteer_measurement_request {
@@ -46,7 +47,7 @@ struct usteer_measurement_request {
 	enum usteer_measurement_source source;
 	uint32_t mode, op_class, channel, duration;
 	int rpc_status;
-	bool rpc_complete, invalidated, directed;
+	bool rpc_complete, invalidated, directed, ap_context_invalidated;
 	uint8_t target_bssid[6];
 	uint32_t compatible_reports, flagged_reports;
 };
@@ -67,6 +68,7 @@ bool usteer_target_recent_beacon(const uint8_t mac[6], const uint8_t receiver[6]
 void usteer_request_observe(uint64_t id, bool flagged);
 void usteer_request_finish(uint64_t id, int rpc_status);
 void usteer_request_invalidate(const uint8_t mac[6], const uint8_t receiver[6]);
+void usteer_request_invalidate_ap(const uint8_t bssid[6], const char *ssid);
 struct usteer_correlation usteer_request_correlate(enum usteer_measurement_source source,
 	const uint8_t mac[6], const uint8_t receiver[6], const uint8_t target[6],
 	const char *target_ssid, const struct usteer_report_metadata *metadata, uint64_t now);
@@ -78,6 +80,7 @@ const struct usteer_measurement_request *usteer_request_at(uint32_t index);
 
 struct usteer_telemetry_sample {
 	uint64_t received_ms;
+	uint64_t receiver_context, target_context, association_epoch;
 	int freq;
 	uint8_t receiver_bssid[6];
 	uint8_t target_bssid[6];
@@ -104,8 +107,39 @@ enum usteer_quality_flag {
 	QUALITY_CORRELATION = 1U << 9,
 	QUALITY_ASSOCIATION = 1U << 10,
 	QUALITY_TARGET = 1U << 11,
-	QUALITY_SOURCE = 1U << 12
+	QUALITY_SOURCE = 1U << 12,
+	QUALITY_REPORT_FREQUENCY = 1U << 13,
+	QUALITY_RECEIVER_CONTEXT = 1U << 14
 };
+/* Only unambiguous global 20 MHz classes in the initial supported scope.
+ * Do not guess primary frequencies from 80/160 MHz center-channel classes
+ * or country-specific operating classes. Zero means unresolved. */
+static inline int usteer_primary_freq(uint64_t op, uint64_t ch)
+{
+	if (op == 81 && ch >= 1 && ch <= 13)
+		return 2407 + 5 * (int)ch;
+	if (op == 82 && ch == 14)
+		return 2484;
+	if (op == 115 && ch >= 36 && ch <= 48 && ch % 4 == 0)
+		return 5000 + 5 * (int)ch;
+	if (op == 118 && ch >= 52 && ch <= 64 && ch % 4 == 0)
+		return 5000 + 5 * (int)ch;
+	if (op == 121 && ch >= 100 && ch <= 140 && ch % 4 == 0)
+		return 5000 + 5 * (int)ch;
+	if ((op == 124 || op == 125) && ch >= 149 &&
+	    ch <= (op == 124 ? 161 : 165) && (ch - 149) % 4 == 0)
+		return 5000 + 5 * (int)ch;
+	return 0;
+}
+
+static inline int usteer_report_primary_freq(const struct usteer_report_metadata *m)
+{
+	if (!m || m->malformed || !usteer_report_has(m, REPORT_OP_CLASS) ||
+	    !usteer_report_has(m, REPORT_CHANNEL))
+		return 0;
+	return usteer_primary_freq(m->value[REPORT_OP_CLASS], m->value[REPORT_CHANNEL]);
+}
+
 #define USTEER_COMPARISON_WINDOW_MS 3000U
 struct usteer_calibration_evidence {
 	bool comparable;

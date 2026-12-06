@@ -71,6 +71,7 @@ usteer_free_node(struct ubus_context *ctx, struct usteer_local_node *ln)
 		h->free_node(&ln->node);
 	}
 
+	usteer_telemetry_context_changed(&ln->node);
 	usteer_local_node_pending_bss_tm_free(ln);
 	usteer_local_node_state_reset(ln);
 	usteer_sta_node_cleanup(&ln->node);
@@ -536,6 +537,8 @@ usteer_local_node_list_cb(struct ubus_request *req, int type, struct blob_attr *
 	if (!tb[MSG_FREQ] || !tb[MSG_CLIENTS])
 		return;
 
+	if (node->freq != (int)blobmsg_get_u32(tb[MSG_FREQ]))
+		usteer_telemetry_context_changed(node);
 	node->freq = blobmsg_get_u32(tb[MSG_FREQ]);
 	usteer_local_node_set_assoc(ln, tb[MSG_CLIENTS]);
 }
@@ -565,6 +568,10 @@ usteer_local_node_status_cb(struct ubus_request *req, int type, struct blob_attr
 
 	if (!msg || !usteer_parse_fields(policy, __MSG_MAX, tb, blob_data(msg), blob_len(msg)))
 		return;
+	if ((tb[MSG_FREQ] && node->freq != (int)blobmsg_get_u32(tb[MSG_FREQ])) ||
+	    (tb[MSG_CHANNEL] && node->channel != (int)blobmsg_get_u32(tb[MSG_CHANNEL])) ||
+	    (tb[MSG_OP_CLASS] && node->op_class != (int)blobmsg_get_u32(tb[MSG_OP_CLASS])))
+		usteer_telemetry_context_changed(node);
 	if (tb[MSG_FREQ])
 		node->freq = blobmsg_get_u32(tb[MSG_FREQ]);
 	if (tb[MSG_CHANNEL])
@@ -852,6 +859,7 @@ usteer_check_node_enabled(struct usteer_local_node *ln)
 	if (ln->node.disabled == ssid_disabled)
 		return;
 
+	usteer_telemetry_context_changed(&ln->node);
 	ln->node.disabled = ssid_disabled;
 
 	if (ssid_disabled) {
@@ -888,6 +896,8 @@ usteer_register_node(struct ubus_context *ctx, const char *name, uint32_t id)
 	ln = usteer_get_node(ctx, name);
 	if (!ln)
 		return;
+	if (ln->obj_id != id)
+		usteer_telemetry_context_changed(&ln->node);
 	ln->obj_id = id;
 	ln->iface = usteer_node_name(&ln->node) + offset;
 	ln->ifindex = if_nametoindex(ln->iface);

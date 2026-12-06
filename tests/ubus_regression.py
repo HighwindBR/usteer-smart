@@ -91,7 +91,7 @@ def candidate_tests():
             and c["roam_scan_snr"] == 0, "candidate safe defaults", config=c)
     before = seed()
     d = rpc("get_diagnostics")
-    require(d["version"] == "0.2.0-r9" and d["schema_version"] == 1
+    require(d["version"] == "0.2.0-r10" and d["schema_version"] == 1
             and d["history_capacity"] == 128 and d["history"] == []
             and d["clients"] == [] and all(v == 0 for v in d["counters"].values()),
             "diagnostic schema and empty state", diagnostics=d)

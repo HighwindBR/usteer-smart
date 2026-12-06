@@ -213,6 +213,7 @@ remote_node_free(struct usteer_remote_node *node)
 {
 	struct usteer_remote_host *host = node->host;
 
+	usteer_telemetry_context_changed(&node->node);
 	list_del(&node->list);
 	list_del(&node->host_list);
 	usteer_sta_node_cleanup(&node->node);
@@ -294,6 +295,11 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 
 	node = interface_get_node(host, msg.name);
 	node->check = 0;
+	if (node->node.freq != msg.freq || node->node.channel != msg.channel ||
+	    node->node.op_class != msg.op_class ||
+	    memcmp(node->node.bssid, msg.bssid, sizeof(node->node.bssid)) ||
+	    strcmp(node->node.ssid, msg.ssid))
+		usteer_telemetry_context_changed(&node->node);
 	node->node.freq = msg.freq;
 	node->node.channel = msg.channel;
 	node->node.op_class = msg.op_class;

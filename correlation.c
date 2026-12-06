@@ -110,7 +110,7 @@ void usteer_request_observe(uint64_t id, bool flagged)
 	uint32_t i;
 	for (i = 0; i < count; i++) {
 		struct usteer_measurement_request *r = &history[(next + USTEER_REQUEST_CAPACITY - count + i) % USTEER_REQUEST_CAPACITY];
-		if (r->id != id || !r->directed || r->invalidated)
+		if (r->id != id || !r->directed || r->invalidated || r->ap_context_invalidated)
 			continue;
 		if (r->compatible_reports != UINT32_MAX)
 			r->compatible_reports++;
@@ -145,8 +145,21 @@ void usteer_request_invalidate(const uint8_t mac[6], const uint8_t receiver[6])
 	}
 }
 
-/* Strict comparison of the fields actually available. Different op-class
- * numbering may describe the same channel; deliberately do not normalize it.
+void usteer_request_invalidate_ap(const uint8_t bssid[6], const char *ssid)
+{
+	uint32_t i;
+	for (i = 0; i < count; i++) {
+		struct usteer_measurement_request *r = &history[(next + USTEER_REQUEST_CAPACITY - count + i) % USTEER_REQUEST_CAPACITY];
+		if (!memcmp(r->receiver, bssid, 6) ||
+		    (r->directed && !memcmp(r->target_bssid, bssid, 6)) ||
+		    (!r->directed && r->source == MEAS_SOURCE_BEACON &&
+		     ssid && ssid[0] && !strcmp(r->ssid, ssid)))
+			r->ap_context_invalidated = true;
+	}
+}
+
+/* Normalize only equal, known 20 MHz primary frequencies with a specific
+ * channel. Wildcard or ambiguous classes retain strict raw matching.
  * Link token=1 is consistent with the inspected hostapd, never unique. */
 static int scope_match(const struct usteer_measurement_request *r,
 	const uint8_t target[6], const char *target_ssid, const struct usteer_report_metadata *m)
@@ -169,9 +182,13 @@ static int scope_match(const struct usteer_measurement_request *r,
 	if ((r->op_class && !usteer_report_has(m, REPORT_OP_CLASS)) ||
 	    (r->channel && !usteer_report_has(m, REPORT_CHANNEL)))
 		return -1;
-	if ((r->op_class && m->value[REPORT_OP_CLASS] != r->op_class) ||
-	    (r->channel && m->value[REPORT_CHANNEL] != r->channel))
+	if (r->channel && m->value[REPORT_CHANNEL] != r->channel)
 		return 0;
+	if (r->op_class && m->value[REPORT_OP_CLASS] != r->op_class) {
+		int f = usteer_primary_freq(r->op_class, r->channel);
+		if (!f || f != usteer_report_primary_freq(m))
+			return 0;
+	}
 	return 1;
 }
 
@@ -216,6 +233,8 @@ struct usteer_correlation usteer_request_correlate(enum usteer_measurement_sourc
 	else if (match) {
 		if (match->invalidated)
 			result.status = CORRELATION_ASSOCIATION_INVALIDATED;
+		else if (match->ap_context_invalidated)
+			result.status = CORRELATION_AP_CONTEXT_INVALIDATED;
 		else if (!match->rpc_complete || match->rpc_status)
 			result.status = CORRELATION_RPC_UNCONFIRMED;
 		else {
@@ -245,6 +264,7 @@ const char *usteer_correlation_name(enum usteer_correlation_status status)
 		[CORRELATION_RPC_UNCONFIRMED] = "rpc_unconfirmed",
 		[CORRELATION_ASSOCIATION_INVALIDATED] = "association_invalidated",
 		[CORRELATION_HISTORY_INCOMPLETE] = "history_incomplete",
+		[CORRELATION_AP_CONTEXT_INVALIDATED] = "ap_context_invalidated",
 	};
 	return (unsigned int)status < CORRELATION_STATUS_COUNT ? names[status] : "unknown";
 }

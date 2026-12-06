@@ -45,7 +45,7 @@ int main(void)
 	assert(usteer_telemetry_rsni_db_x2(60) == 40);
 	assert(usteer_telemetry_rsni_db_x2(254) == 234);
 	blob_buf_init(&notification, 0);
-	blobmsg_add_u16(&notification, "op-class", 128);
+	blobmsg_add_u16(&notification, "op-class", 124);
 	blobmsg_add_u16(&notification, "channel", 149);
 	blobmsg_add_u64(&notification, "start-time", 1234567890123ULL);
 	blobmsg_add_u16(&notification, "duration", 50);
@@ -84,7 +84,7 @@ int main(void)
 	list_add(&si.list, &sta.nodes);
 	list_add(&unknown.list, &sta.nodes);
 	id = usteer_request_begin(MEAS_SOURCE_BEACON, sta.addr, receiver.bssid, "lab",
-		1, 128, 0, 50, current_time - 120000);
+		1, 124, 0, 50, current_time - 120000);
 	usteer_request_finish(id, 0);
 	mr = usteer_telemetry_add(&sta, &target, &receiver, MEAS_SOURCE_BEACON, 138, 0, current_time - 119999, &beacon_meta);
 	assert(mr && !mr->samples[MEAS_SOURCE_BEACON].possible_repeat);
@@ -140,7 +140,7 @@ int main(void)
 	beacon_meta.value[REPORT_MODE] = 0;
 	beacon_meta.value[REPORT_START_TIME]++;
 	id = usteer_request_begin(MEAS_SOURCE_BEACON, sta.addr, target.bssid, "lab",
-		1, 128, 149, 50, current_time);
+		1, 124, 149, 50, current_time);
 	usteer_request_finish(id, 0);
 	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
 		138, 0, current_time + 2, &beacon_meta) == mr);
@@ -161,6 +161,29 @@ int main(void)
 	puts(json);
 	free(json);
 	blob_buf_free(&b);
+	/* Old samples stay visible but cannot become valid after A->B->A.
+	 * The request ledger also records observed AP context invalidation. */
+	uint64_t old_context = target.telemetry_context;
+	usteer_telemetry_context_changed(&target);
+	target.freq = 5180;
+	usteer_telemetry_context_changed(&target);
+	target.freq = 5745;
+	assert(target.telemetry_context != old_context);
+	assert(usteer_request_at(2)->ap_context_invalidated);
+	assert(!usteer_uplink_fresh(&si.uplink, current_time, 3000));
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump(&b, current_time + 4);
+	json = blobmsg_format_json(b.head, true);
+	assert(json); puts(json); free(json); blob_buf_free(&b);
+	/* Reported frequency is independently interpreted. */
+	beacon_meta.value[REPORT_OP_CLASS] = 115;
+	beacon_meta.value[REPORT_CHANNEL] = 36;
+	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
+		138, 0, current_time + 5, &beacon_meta) == mr);
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump(&b, current_time + 5);
+	json = blobmsg_format_json(b.head, true);
+	assert(json); puts(json); free(json); blob_buf_free(&b);
 	usteer_measurement_report_node_cleanup(&target);
 	assert(list_empty(&sta.measurements) && list_empty(&target.measurements));
 	uloop_done();

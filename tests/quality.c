@@ -69,6 +69,15 @@ int main(void)
 	assert(usteer_quality_flags(&temp, MEAS_SOURCE_BEACON, 13000, 120000, true, true) & QUALITY_CORRELATION);
 	temp = b; temp.present = false;
 	assert(usteer_quality_flags(&temp, MEAS_SOURCE_BEACON, 13000, 120000, true, true) == QUALITY_SOURCE);
+	assert(usteer_primary_freq(81, 11) == 2462);
+	assert(usteer_primary_freq(124, 149) == 5745 && usteer_primary_freq(125, 149) == 5745);
+	assert(!usteer_primary_freq(124, 165) && usteer_primary_freq(125, 165) == 5825);
+	assert(!usteer_primary_freq(128, 155) && !usteer_primary_freq(128, 149));
+	assert(!usteer_primary_freq(1, 36) && !usteer_primary_freq(81, 255));
+	temp = b; temp.metadata.value[REPORT_CHANNEL] = 6;
+	assert(usteer_quality_flags(&temp, MEAS_SOURCE_BEACON, 13000, 120000, true, true) & QUALITY_REPORT_FREQUENCY);
+	temp = l; temp.association_epoch++;
+	assert(!usteer_calibration_compare(&b, &temp, bf, lf).comparable);
 	puts("PASS: quality boundaries, uncertainty flags, conservative same-link comparison");
 	return 0;
 }

@@ -211,6 +211,27 @@ int main(void)
 	assert(!uloop_timeout_set(&ln.req_timer, 1000));
 	usteer_local_node_state_reset(&ln);
 	assert(!ln.req_timer.pending);
+	/* Actual hostapd status callback sees channel A->B->A. */
+	ln.node.freq = 2462;
+	ln.node.channel = 11;
+	ln.node.op_class = 81;
+	usteer_telemetry_context_changed(&ln.node);
+	uint64_t generation = ln.node.telemetry_context;
+	blob_buf_init(&msg, 0);
+	blobmsg_add_u32(&msg, "freq", 2437);
+	blobmsg_add_u32(&msg, "channel", 6);
+	usteer_local_node_status_cb(&ln.req, 0, msg.head);
+	assert(ln.node.freq == 2437 && ln.node.telemetry_context != generation);
+	uint64_t second = ln.node.telemetry_context;
+	usteer_local_node_status_cb(&ln.req, 0, msg.head);
+	assert(ln.node.telemetry_context == second);
+	blob_buf_init(&msg, 0);
+	blobmsg_add_u32(&msg, "freq", 2462);
+	blobmsg_add_u32(&msg, "channel", 11);
+	usteer_local_node_status_cb(&ln.req, 0, msg.head);
+	assert(ln.node.freq == 2462 && ln.node.telemetry_context != generation &&
+		ln.node.telemetry_context != second);
+	blob_buf_free(&msg);
 	mutation_tests(&ln);
 	uloop_done();
 	puts("PASS: real station lifecycle, allocation failure, invalid event, capability reset, BTM queue bound and duplicate rejection");

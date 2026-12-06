@@ -2,7 +2,7 @@ import json
 import sys
 with open(sys.argv[1]) as f:
     values = [json.loads(line) for line in f if line.startswith("{")]
-assert len(values) == 3
+assert len(values) == 5
 d = values[0]
 assert d["schema_version"] == 1 and d["mode"] == "observation_only"
 assert d["uplink_collection_ttl_ms"] == 3000
@@ -50,7 +50,7 @@ h = d["request_history"]
 assert h["capacity"] == 128 and h["overwritten"] == 0
 assert h["link_window_ms"] == 5000 and h["beacon_window_ms"] == 15000
 assert [r["id"] for r in h["requests"]] == [1, 2]
-assert h["requests"][0]["requested_op_class"] == 128
+assert h["requests"][0]["requested_op_class"] == 124
 assert h["requests"][0]["requested_bssid_scope"] == "wildcard"
 assert all(r["rpc_complete"] and r["rpc_status"] == 0 for r in h["requests"])
 print("PASS: correlation evidence snapshot and bounded request history JSON")
@@ -78,3 +78,20 @@ assert all(s["quality"]["association_invalidated"] for s in after.values())
 assert all("association_not_established_or_invalidated" in s["quality"]["limitations"] for s in after.values())
 assert all(not s["steering_eligible"] for v in values for s in v["downlink"])
 print("PASS: independent quality limitations, same-link evidence, and disconnect invalidation")
+
+assert b["report_primary_freq_mhz"] == 5745 and b["report_frequency_status"] == "matches_ap_at_receive"
+assert l["report_frequency_status"] == "not_reported" and "report_primary_freq_mhz" not in l
+changed = {s["source"]: s for s in values[3]["downlink"]}
+for sample in changed.values():
+    assert sample["target_freq_at_receive_mhz"] == sample["target_freq_current_mhz"] == 5745
+    assert sample["target_context_at_receive"] != sample["target_context_current"]
+    assert "target_context_changed_or_unknown" in sample["quality"]["limitations"]
+    assert "receiver_ap_context_changed_or_unknown" in sample["quality"]["limitations"]
+    assert not sample["quality"]["association_context_matches"]
+assert values[3]["request_history"]["requests"][2]["ap_context_invalidated"]
+mismatch = next(s for s in values[4]["downlink"] if s["source"] == "beacon_report")
+assert mismatch["report_primary_freq_mhz"] == 5180
+assert mismatch["target_freq_at_receive_mhz"] == 5745
+assert mismatch["report_frequency_status"] == "mismatch_at_receive"
+assert "report_primary_frequency_unresolved_or_mismatched" in mismatch["quality"]["limitations"]
+print("PASS: AP generation invalidation across channel return and independent reported frequency")

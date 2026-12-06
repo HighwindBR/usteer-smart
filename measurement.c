@@ -188,17 +188,64 @@ static bool telemetry_possible_repeat(const struct usteer_telemetry_sample *s,
 		s->rcpi == rcpi && s->rsni == rsni && timestamp >= s->received_ms;
 }
 
-/* Observed association, not proof that no reassociation happened between polls. */
-static bool telemetry_receiver_connected(struct sta *sta, const uint8_t bssid[6], int freq)
+/* IDs are unique across observed node lifetimes within this daemon. On
+ * exhaustion fail closed (zero), rather than reuse an old generation. */
+static uint64_t context_sequence;
+static uint64_t context_next(void)
+{
+	return context_sequence == UINT64_MAX ? 0 : ++context_sequence;
+}
+
+void usteer_telemetry_context_changed(struct usteer_node *node)
 {
 	struct sta_info *si;
+	/* Called before mutation, so requests referring to the OLD identity
+	 * are invalidated. Wildcard requests on the old SSID are conservative. */
+	usteer_request_invalidate_ap(node->bssid, node->ssid);
+	node->telemetry_context = context_next();
+	list_for_each_entry(si, &node->sta_info, node_list)
+		usteer_uplink_clear(&si->uplink);
+}
+
+static void context_ensure(struct usteer_node *node)
+{
+	if (!node->telemetry_context)
+		node->telemetry_context = context_next();
+}
+
+/* Match the exact receiver at reception, and a unique local BSSID later. */
+static struct sta_info *telemetry_receiver(struct sta *sta, const uint8_t bssid[6])
+{
+	struct sta_info *si, *match = NULL;
 	list_for_each_entry(si, &sta->nodes, list) {
-		if (si->node->type == NODE_TYPE_LOCAL && !si->node->disabled &&
-		    si->connected == STA_CONNECTED && si->node->freq == freq &&
-		    !memcmp(si->node->bssid, bssid, 6))
-			return true;
+		if (si->node->type != NODE_TYPE_LOCAL ||
+		    memcmp(si->node->bssid, bssid, 6))
+			continue;
+		if (match)
+			return NULL;
+		match = si;
 	}
-	return false;
+	return match;
+}
+
+static bool telemetry_connected(const struct sta_info *si, int freq)
+{
+	return si && !si->node->disabled && si->connected == STA_CONNECTED &&
+		si->node->freq == freq;
+}
+
+static bool telemetry_receiver_context(const struct usteer_telemetry_sample *s,
+	const struct sta_info *si)
+{
+	return si && s->receiver_context && si->node->telemetry_context == s->receiver_context &&
+		si->node->freq == s->receiver_freq && !si->node->disabled;
+}
+
+static bool telemetry_association(const struct usteer_telemetry_sample *s,
+	const struct sta_info *si)
+{
+	return telemetry_connected(si, s->receiver_freq) &&
+		telemetry_receiver_context(s, si) && si->association_epoch == s->association_epoch;
 }
 
 void usteer_telemetry_invalidate(struct sta *sta, const uint8_t receiver[6])
@@ -223,6 +270,7 @@ usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 {
 	struct usteer_measurement_report *mr;
 	struct usteer_telemetry_sample *s;
+	struct sta_info *si;
 
 	if ((unsigned int)source >= MEAS_SOURCE_COUNT || !receiver ||
 	    !usteer_telemetry_octets(rcpi, rsni))
@@ -230,6 +278,9 @@ usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 	mr = usteer_measurement_report_add(sta, target, rcpi, rsni, timestamp);
 	if (!mr)
 		return NULL;
+	context_ensure(target);
+	context_ensure(receiver);
+	si = telemetry_receiver(sta, receiver->bssid);
 	s = &mr->samples[source];
 	s->possible_repeat = telemetry_possible_repeat(s, metadata, receiver, target, source, rcpi, rsni, timestamp);
 	if (metadata)
@@ -247,7 +298,11 @@ usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 	s->rsni = rsni;
 	s->freq = target->freq;
 	s->receiver_freq = receiver->freq;
-	s->receiver_connected_at_receive = telemetry_receiver_connected(sta, receiver->bssid, receiver->freq);
+	s->target_context = target->telemetry_context;
+	s->receiver_context = receiver->telemetry_context;
+	s->receiver_connected_at_receive = si && si->node == receiver &&
+		telemetry_connected(si, receiver->freq);
+	s->association_epoch = s->receiver_connected_at_receive ? si->association_epoch : 0;
 	s->association_invalidated = false;
 	memcpy(s->receiver_bssid, receiver->bssid, 6);
 	memcpy(s->target_bssid, target->bssid, 6);
@@ -258,10 +313,15 @@ static uint32_t telemetry_quality(struct usteer_measurement_report *mr,
 	enum usteer_measurement_source source, uint64_t now)
 {
 	const struct usteer_telemetry_sample *s = &mr->samples[source];
-	return usteer_quality_flags(s, source, now, config.measurement_report_timeout,
-		telemetry_receiver_connected(mr->sta, s->receiver_bssid, s->receiver_freq),
+	struct sta_info *si = telemetry_receiver(mr->sta, s->receiver_bssid);
+	uint32_t flags = usteer_quality_flags(s, source, now, config.measurement_report_timeout,
+		telemetry_association(s, si),
+		s->target_context && mr->node->telemetry_context == s->target_context &&
 		!mr->node->disabled && mr->node->freq == s->freq &&
 		!memcmp(mr->node->bssid, s->target_bssid, 6));
+	if (s->present && !telemetry_receiver_context(s, si))
+		flags |= QUALITY_RECEIVER_CONTEXT;
+	return flags;
 }
 
 static void telemetry_quality_dump(struct blob_buf *b, struct usteer_measurement_report *mr,
@@ -281,9 +341,12 @@ static void telemetry_quality_dump(struct blob_buf *b, struct usteer_measurement
 		{ QUALITY_ASSOCIATION, "association_not_established_or_invalidated" },
 		{ QUALITY_TARGET, "target_context_changed_or_unknown" },
 		{ QUALITY_SOURCE, "unknown_source" },
+		{ QUALITY_REPORT_FREQUENCY, "report_primary_frequency_unresolved_or_mismatched" },
+		{ QUALITY_RECEIVER_CONTEXT, "receiver_ap_context_changed_or_unknown" },
 	};
 	const struct usteer_telemetry_sample *s = &mr->samples[source];
 	uint32_t flags = telemetry_quality(mr, source, now);
+	struct sta_info *si = telemetry_receiver(mr->sta, s->receiver_bssid);
 	struct usteer_calibration_evidence e;
 	void *q, *a, *c;
 	unsigned int i;
@@ -294,7 +357,8 @@ static void telemetry_quality_dump(struct blob_buf *b, struct usteer_measurement
 	blobmsg_add_string(b, "rf_sample_age", "unknown");
 	blobmsg_add_u8(b, "receiver_connected_at_receive", s->receiver_connected_at_receive);
 	blobmsg_add_u8(b, "receiver_connected_now",
-		telemetry_receiver_connected(mr->sta, s->receiver_bssid, s->receiver_freq));
+		telemetry_connected(si, si ? si->node->freq : 0));
+	blobmsg_add_u8(b, "association_context_matches", telemetry_association(s, si));
 	blobmsg_add_u8(b, "association_invalidated", s->association_invalidated);
 	a = blobmsg_open_array(b, "limitations");
 	for (i = 0; i < ARRAY_SIZE(reasons); i++)
@@ -337,7 +401,29 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 	blobmsg_add_string(b, "target_node", usteer_node_name(mr->node));
 	blobmsg_printf(b, "target_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(s->target_bssid));
 	blobmsg_printf(b, "receiver_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(s->receiver_bssid));
+	/* Legacy name retained: it is AP frequency at reception, NOT RF report. */
 	blobmsg_add_u32(b, "target_freq_mhz", s->freq);
+	blobmsg_add_u32(b, "target_freq_at_receive_mhz", s->freq);
+	blobmsg_add_u32(b, "target_freq_current_mhz", mr->node->freq);
+	blobmsg_add_u32(b, "receiver_freq_at_receive_mhz", s->receiver_freq);
+	blobmsg_add_u64(b, "target_context_at_receive", s->target_context);
+	blobmsg_add_u64(b, "target_context_current", mr->node->telemetry_context);
+	blobmsg_add_u64(b, "receiver_context_at_receive", s->receiver_context);
+	blobmsg_add_u64(b, "association_epoch_at_receive", s->association_epoch);
+	{
+		struct sta_info *si = telemetry_receiver(mr->sta, s->receiver_bssid);
+		int rf = source == MEAS_SOURCE_BEACON ? usteer_report_primary_freq(&s->metadata) : 0;
+		if (si) {
+			blobmsg_add_u64(b, "receiver_context_current", si->node->telemetry_context);
+			blobmsg_add_u64(b, "association_epoch_current", si->association_epoch);
+			blobmsg_add_u32(b, "receiver_freq_current_mhz", si->node->freq);
+		}
+		if (rf)
+			blobmsg_add_u32(b, "report_primary_freq_mhz", rf);
+		blobmsg_add_string(b, "report_frequency_status",
+			source == MEAS_SOURCE_LINK ? "not_reported" :
+			!rf ? "unresolved" : rf == s->freq ? "matches_ap_at_receive" : "mismatch_at_receive");
+	}
 	blobmsg_add_u64(b, "received_ms", s->received_ms);
 	/* Reception timestamp is not the measurement timestamp (table cache, etc.). */
 	blobmsg_add_u8(b, "receive_time_valid", now >= s->received_ms);
@@ -350,7 +436,7 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 		!valid_rcpi ? "reserved" : s->rcpi == 0 ? "lower_bound" :
 		s->rcpi == 220 ? "upper_bound" : "in_range");
 	blobmsg_add_string(b, "rsni_status", s->rsni == 255 ? "unavailable" :
-		s->rsni == 0 ? "zero_ambiguous" : "in_range");
+		s->rsni == 0 ? "zero_ambiguous" : s->rsni == 254 ? "upper_bound" : "in_range");
 	if (valid_rcpi)
 		blobmsg_add_u32(b, "standard_rcpi_dbm_x2", usteer_telemetry_rcpi_dbm_x2(s->rcpi));
 	if (s->rsni != 255)
@@ -422,6 +508,7 @@ static void telemetry_request_dump(struct blob_buf *b, uint64_t now)
 		if (r->rpc_complete)
 			blobmsg_add_u32(b, "rpc_status", r->rpc_status);
 		blobmsg_add_u8(b, "association_invalidated", r->invalidated);
+		blobmsg_add_u8(b, "ap_context_invalidated", r->ap_context_invalidated);
 		if (r->source == MEAS_SOURCE_BEACON) {
 			blobmsg_add_string(b, "ssid", r->ssid);
 			blobmsg_add_u32(b, "requested_mode", r->mode);
@@ -435,6 +522,7 @@ static void telemetry_request_dump(struct blob_buf *b, uint64_t now)
 				blobmsg_add_u32(b, "flagged_reports", r->flagged_reports);
 				blobmsg_add_string(b, "observation_status",
 					r->invalidated ? "association_invalidated" :
+					r->ap_context_invalidated ? "ap_context_invalidated" :
 					!r->rpc_complete || r->rpc_status ? "rpc_unconfirmed" :
 					r->compatible_reports ? "compatible_report_observed" :
 					now < r->sent_ms ? "clock_invalid" :
@@ -477,6 +565,8 @@ void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
 			blobmsg_add_string(b, "node", usteer_node_name(node));
 			blobmsg_printf(b, "bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(node->bssid));
 			blobmsg_add_u32(b, "freq_mhz", node->freq);
+			blobmsg_add_u64(b, "ap_context", node->telemetry_context);
+			blobmsg_add_u64(b, "association_epoch", si->association_epoch);
 			/* Preserve the legacy projection, but never mistake a retained
 			 * pre-disconnect signal for a newly collected sample. */
 			blobmsg_add_u8(b, "signal_valid", si->signal != NO_SIGNAL);

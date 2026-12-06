@@ -206,6 +206,10 @@ static void nl80211_init_node(struct usteer_node *node)
 
 	ln->wiphy = nla_get_u32(tb[NL80211_ATTR_WIPHY]);
 
+	if (nla_len(tb[NL80211_ATTR_MAC]) != ETH_ALEN)
+		goto nla_put_failure;
+	/* Interface initialization may establish a new AP identity. */
+	usteer_telemetry_context_changed(node);
 	memcpy(node->bssid, nla_data(tb[NL80211_ATTR_MAC]), ETH_ALEN);
 
 	if (tb[NL80211_ATTR_SSID]) {

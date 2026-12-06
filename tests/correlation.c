@@ -71,6 +71,18 @@ int main(void)
 	/* Completing an overwritten ID cannot update its replacement. */
 	usteer_request_finish(1, 99);
 	assert(usteer_request_at(0)->rpc_status == 0);
+	/* Known same-channel global 20 MHz aliases only. */
+	beacon.value[REPORT_OP_CLASS] = 125;
+	id = usteer_request_begin_target(mac, ap, target, "lab", 1, 124, 149, 30, 90000);
+	assert(id);
+	usteer_request_finish(id, 0);
+	assert(check(MEAS_SOURCE_BEACON, ap, target, "lab", &beacon, 90001).status == CORRELATION_COMPATIBLE);
+	beacon.value[REPORT_OP_CLASS] = 128;
+	assert(check(MEAS_SOURCE_BEACON, ap, target, "lab", &beacon, 90001).status == CORRELATION_SCOPE_MISMATCH);
+	beacon.value[REPORT_OP_CLASS] = 124;
+	usteer_request_invalidate_ap(target, "lab");
+	assert(check(MEAS_SOURCE_BEACON, ap, target, "lab", &beacon, 90001).status == CORRELATION_AP_CONTEXT_INVALIDATED);
+	puts("PASS: primary frequency aliases and AP context invalidation");
 	puts("PASS: conservative correlation, overlapping/invalidated/failed requests, scope, clock boundaries and ring eviction");
 	return 0;
 }

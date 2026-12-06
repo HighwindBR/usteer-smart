@@ -106,6 +106,8 @@ struct usteer_node {
 	} roam_events;
 
 	uint64_t created;
+	/* Process-local unique observed AP generation, never a hardware identity. */
+	uint64_t telemetry_context;
 };
 
 struct usteer_scan_request {
@@ -455,6 +457,7 @@ void usteer_telemetry_parse_metadata(enum usteer_measurement_source source,
 		struct blob_attr *msg, struct usteer_report_metadata *metadata);
 void usteer_telemetry_dump(struct blob_buf *b, uint64_t now);
 void usteer_telemetry_invalidate(struct sta *sta, const uint8_t receiver[6]);
+void usteer_telemetry_context_changed(struct usteer_node *node);
 
 
 int usteer_ubus_trigger_link_measurement(struct sta_info *si);

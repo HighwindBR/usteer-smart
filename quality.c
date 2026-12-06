@@ -32,6 +32,8 @@ uint32_t usteer_quality_flags(const struct usteer_telemetry_sample *s,
 		    !usteer_report_has(m, REPORT_DURATION) ||
 		    !usteer_report_has(m, REPORT_MODE))
 			flags |= QUALITY_METADATA;
+		if (!usteer_report_primary_freq(m) || usteer_report_primary_freq(m) != s->freq)
+			flags |= QUALITY_REPORT_FREQUENCY;
 		if (usteer_report_has(m, REPORT_MODE) && m->value[REPORT_MODE])
 			flags |= QUALITY_REPORT_FLAGS;
 	} else if (!usteer_report_has(m, REPORT_DIALOG_TOKEN))
@@ -74,6 +76,9 @@ struct usteer_calibration_evidence usteer_calibration_compare(
 	    memcmp(beacon->receiver_bssid, beacon->target_bssid, 6) ||
 	    memcmp(link->receiver_bssid, link->target_bssid, 6) ||
 	    memcmp(beacon->target_bssid, link->target_bssid, 6) ||
+	    beacon->receiver_context != link->receiver_context ||
+	    beacon->target_context != link->target_context ||
+	    beacon->association_epoch != link->association_epoch ||
 	    beacon->freq != link->freq ||
 	    beacon->freq != beacon->receiver_freq ||
 	    link->freq != link->receiver_freq)
