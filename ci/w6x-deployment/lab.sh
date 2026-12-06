@@ -48,4 +48,7 @@ for name in libc libubox20260213 libubus20251202 libblobmsg-json20260213 libnl-t
         "$secret/keys/test.pem" "$secret/$name.apk" "$work/dependencies/$name.apk"
 done
 python3 "$repo/ci/w6x-deployment/transaction_lab.py" "$work" "$out" "$secret/keys/test.pem"
+sh -n "$repo/tools/w6x/reliability-transaction.sh"
+sh -n "$repo/ci/w6x-deployment/shell-fixture.sh"
+python3 "$repo/ci/w6x-deployment/shell_lab.py" "$work" "$out" "$secret/keys/test.pem"
 echo 'PASS: deployment laboratory (no real router or production keys used)'
