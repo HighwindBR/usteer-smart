@@ -51,4 +51,6 @@ python3 "$repo/ci/w6x-deployment/transaction_lab.py" "$work" "$out" "$secret/key
 sh -n "$repo/tools/w6x/reliability-transaction.sh"
 sh -n "$repo/ci/w6x-deployment/shell-fixture.sh"
 python3 "$repo/ci/w6x-deployment/shell_lab.py" "$work" "$out" "$secret/keys/test.pem"
+for f in reliability-controller.sh reliability-installer.sh usteer-reliability-recovery.init; do sh -n "$repo/tools/w6x/$f"; done
+python3 "$repo/ci/w6x-deployment/controller_lab.py" "$work" "$out"
 echo 'PASS: deployment laboratory (no real router or production keys used)'
