@@ -33,3 +33,10 @@ jobs:
           path: w6x-deployment-output/
           if-no-files-found: error
           retention-days: 30
+      - name: Upload disposable device signature test bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: w6x-device-signature-test-LAB-ONLY
+          path: w6x-device-signature-test/
+          if-no-files-found: error
+          retention-days: 7

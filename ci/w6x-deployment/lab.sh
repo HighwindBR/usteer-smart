@@ -72,4 +72,16 @@ grep -F 'UNTRUSTED signature' "$out/root-empty-keys.txt"
 grep -Fx '(1/1) Upgrading usteer-ng (0.0.1-r1 -> 0.1.0-r4)' "$out/root-keys-plan.txt"
 echo 'PASS: signed local bundle and root-relative key directory'
 
+# Separate, disposable device-compatibility artifact. Only explicit public
+# files are exported; never upload the ephemeral private key or entire workdir.
+device="$repo/w6x-device-signature-test"
+mkdir -m 755 "$device"
+for n in baseline.apk candidate.apk key.pem baseline.elf candidate.elf SHA256SUMS; do
+    install -m 644 "$work/bundle-test/$n" "$device/$n"
+done
+printf '%s\n' 'LAB ONLY: disposable CI key; do not install on live root or add to global trusted keys.' > "$device/LAB-ONLY.txt"
+chmod 644 "$device/LAB-ONLY.txt"
+echo 'DEVICE LAB MANIFEST SHA256 (compare independently before testing):'
+sha256sum "$device/SHA256SUMS"
+echo 'PASS: disposable public device signature test bundle exported'
 echo 'PASS: deployment laboratory (no real router or production keys used)'
