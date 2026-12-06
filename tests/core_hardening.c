@@ -1,12 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Include local_node.c to exercise the actual private callback helpers.
- * Unrelated radio callbacks are discarded by --gc-sections. */
+/* Include local_node.c to exercise actual private callback helpers.
+ * Link the remaining daemon sources, with main renamed; no live ubus or RF. */
 #include "../local_node.c"
 #include <assert.h>
 #include <stdio.h>
 
-struct usteer_config config;
-uint64_t current_time = 1000;
 static bool fail_alloc;
 void *__real_calloc(size_t n, size_t size);
 void *__wrap_calloc(size_t n, size_t size)
@@ -17,16 +15,13 @@ void *__wrap_calloc(size_t n, size_t size)
 	}
 	return __real_calloc(n, size);
 }
-void debug_msg(int level, const char *func, int line, const char *format, ...)
-{
-	(void)level; (void)func; (void)line; (void)format;
-}
-void usteer_band_steering_sta_update(struct sta_info *si) { (void)si; }
-bool usteer_check_request(struct sta_info *si, enum usteer_event_type type)
+/* Intercept only side effects of the station event path. All remaining
+ * symbols come from the actual daemon, including globals and constructors. */
+bool __wrap_usteer_check_request(struct sta_info *si, enum usteer_event_type type)
 {
 	(void)si; (void)type; return true;
 }
-void usteer_send_sta_update(struct sta_info *si) { (void)si; }
+void __wrap_usteer_send_sta_update(struct sta_info *si) { (void)si; }
 
 static void caps(struct sta_info *si, int kind)
 {
@@ -68,6 +63,10 @@ int main(void)
 	bool create;
 	unsigned int i, count = 0;
 	struct usteer_bss_tm_query *q;
+	usteer_init_defaults();
+	config.local_mode = true;
+	config.syslog = false;
+	current_time = 1000;
 	uloop_init();
 	INIT_LIST_HEAD(&ln.node.sta_info);
 	INIT_LIST_HEAD(&ln.node.measurements);
@@ -77,6 +76,15 @@ int main(void)
 	config.local_sta_timeout = 0; /* Defensive path even if config validation bypassed. */
 	assert(!usteer_handle_sta_event(&ln.node, mac, __EVENT_TYPE_MAX, 2462, -50));
 	assert(!usteer_sta_get(mac, false));
+	blob_buf_init(&msg, 0);
+	blobmsg_add_string(&msg, "address", "02:00:00:00:00:01");
+	blobmsg_add_u32(&msg, "freq", 2462);
+	assert(usteer_handle_event(NULL, &ln.ev.obj, NULL, "unknown-test-event", msg.head) == 0);
+	assert(!usteer_sta_get(mac, false));
+	blobmsg_add_string(&msg, "address", "02:00:00:00:00:02");
+	assert(usteer_handle_event(NULL, &ln.ev.obj, NULL, "probe", msg.head) == UBUS_STATUS_INVALID_ARGUMENT);
+	assert(!usteer_sta_get(mac, false));
+	blob_buf_free(&msg);
 	fail_alloc = true;
 	assert(usteer_handle_sta_event(&ln.node, mac, EVENT_TYPE_PROBE, 2462, -50));
 	assert(!usteer_sta_get(mac, false));

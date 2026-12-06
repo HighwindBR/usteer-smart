@@ -85,13 +85,18 @@ cc -std=gnu99 -Os -Wall -ffunction-sections -fdata-sections \
     -lubus -lubox -lblobmsg_json -o "$work/request-rpc"
 "$work/request-rpc" | tee "$out/request-rpc-test.log"
 
-# ASan+UBSan on real station/callback functions (not full daemon or RF).
-cc -std=gnu99 -O1 -g -Wall -ffunction-sections -fdata-sections \
-    -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie -no-pie \
-    -I"$prefix/include" "$repo/tests/core_hardening.c" "$repo/sta.c" \
-    "$repo/measurement.c" "$repo/timeout.c" "$repo/correlation.c" "$repo/quality.c" \
+# ASan retains global tables and callback references. Link all native daemon
+# sources rather than rely on dead-code elimination of unresolved references.
+# The real main is renamed and never called; fixture does not connect to ubus.
+core_flags=(-std=gnu99 -O1 -g -Wall -ffunction-sections -fdata-sections
+    -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie
+    -I"$prefix/include")
+cc "${core_flags[@]}" -Dmain=usteer_unused_daemon_main -c "$repo/main.c" -o "$work/core-main.o"
+core_sources=("$repo/node.c" "$repo/sta.c" "$repo/policy.c" "$repo/ubus.c" "$repo/remote.c" "$repo/parse.c" "$repo/netifd.c" "$repo/timeout.c" "$repo/event.c" "$repo/measurement.c" "$repo/band_steering.c" "$repo/diagnostics.c" "$repo/correlation.c" "$repo/quality.c")
+cc "${core_flags[@]}" -no-pie "$repo/tests/core_hardening.c" "$work/core-main.o" "${core_sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--gc-sections -Wl,--wrap=calloc \
-    -lubus -lubox -lblobmsg_json -o "$work/core-hardening"
+    -Wl,--wrap=usteer_check_request -Wl,--wrap=usteer_send_sta_update \
+    -lubus -lubox -lblobmsg_json -ljson-c -o "$work/core-hardening"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
     "$work/core-hardening" | tee "$out/core-hardening-test.log"
 
