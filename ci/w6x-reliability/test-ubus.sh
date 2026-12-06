@@ -85,6 +85,16 @@ cc -std=gnu99 -Os -Wall -ffunction-sections -fdata-sections \
     -lubus -lubox -lblobmsg_json -o "$work/request-rpc"
 "$work/request-rpc" | tee "$out/request-rpc-test.log"
 
+# ASan+UBSan on real station/callback functions (not full daemon or RF).
+cc -std=gnu99 -O1 -g -Wall -ffunction-sections -fdata-sections \
+    -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie -no-pie \
+    -I"$prefix/include" "$repo/tests/core_hardening.c" "$repo/sta.c" \
+    "$repo/measurement.c" "$repo/timeout.c" "$repo/correlation.c" "$repo/quality.c" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--gc-sections -Wl,--wrap=calloc \
+    -lubus -lubox -lblobmsg_json -o "$work/core-hardening"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+    "$work/core-hardening" | tee "$out/core-hardening-test.log"
+
 # ubusd ACL authorization expects uid 0 for unrestricted configuration calls.
 # Private socket, empty ACL directory, no hostapd, no connection to a live OpenWrt.
 sudo env LD_LIBRARY_PATH="$prefix/lib" UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \

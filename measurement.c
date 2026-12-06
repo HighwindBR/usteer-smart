@@ -141,7 +141,7 @@ void usteer_telemetry_parse_metadata(enum usteer_measurement_source source,
 	if (!msg || (unsigned int)source >= MEAS_SOURCE_COUNT)
 		goto malformed;
 	blob_for_each_attr(attr, msg, rem) {
-		if (!blobmsg_check_attr(attr, false))
+		if (!blobmsg_check_attr_len(attr, true, rem))
 			goto malformed;
 		for (i = 0; i < REPORT_FIELD_COUNT; i++) {
 			if (report_fields[i].source != source ||

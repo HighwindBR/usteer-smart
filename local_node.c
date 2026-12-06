@@ -31,6 +31,9 @@
 #include "usteer.h"
 #include "node.h"
 #include "steering_safety.h"
+#include "core_safety.h"
+
+#define USTEER_BTM_QUERY_LIMIT 32U
 
 AVL_TREE(local_nodes, avl_strcmp, false, NULL);
 static struct blob_buf b;
@@ -118,28 +121,35 @@ usteer_handle_bss_tm_query(struct usteer_local_node *ln, struct blob_attr *msg)
 		[BSS_TM_QUERY_CANDIDATE_LIST] = { .name = "candidate-list", .type = BLOBMSG_TYPE_STRING },
 	};
 	struct blob_attr *tb[__BSS_TM_QUERY_MAX];
-	struct usteer_bss_tm_query *query;
+	struct usteer_bss_tm_query *query, *pending;
+	unsigned int count = 0;
 	uint8_t *sta_addr;
 
-	blobmsg_parse(policy, __BSS_TM_QUERY_MAX, tb, blob_data(msg), blob_len(msg));
+	if (!msg || !usteer_parse_fields(policy, __BSS_TM_QUERY_MAX, tb, blob_data(msg), blob_len(msg)))
+		return 0;
 
 	if (!tb[BSS_TM_QUERY_ADDRESS] || !tb[BSS_TM_QUERY_DIALOG_TOKEN])
 		return 0;
 
-	query = calloc(1, sizeof(*query));
-	if (!query)
-		return 0;
-
-	query->dialog_token = blobmsg_get_u8(tb[BSS_TM_QUERY_DIALOG_TOKEN]);
-
 	sta_addr = (uint8_t *) ether_aton(blobmsg_get_string(tb[BSS_TM_QUERY_ADDRESS]));
 	if (!sta_addr)
 		return 0;
-
+	list_for_each_entry(pending, &ln->bss_tm_queries, list) {
+		if (!memcmp(pending->sta_addr, sta_addr, 6) &&
+		    pending->dialog_token == blobmsg_get_u8(tb[BSS_TM_QUERY_DIALOG_TOKEN]))
+			return 1; /* Same pending query: do not enqueue twice. */
+		if (++count >= USTEER_BTM_QUERY_LIMIT)
+			return 0;
+	}
+	query = calloc(1, sizeof(*query));
+	if (!query)
+		return 0;
+	query->dialog_token = blobmsg_get_u8(tb[BSS_TM_QUERY_DIALOG_TOKEN]);
 	memcpy(query->sta_addr, sta_addr, 6);
 
 	list_add(&query->list, &ln->bss_tm_queries);
-	uloop_timeout_set(&ln->bss_tm_queries_timeout, 1);
+	if (!ln->bss_tm_queries_timeout.pending)
+		uloop_timeout_set(&ln->bss_tm_queries_timeout, 1);
 
 	return 1;
 }
@@ -161,7 +171,8 @@ usteer_handle_bss_tm_response(struct usteer_local_node *ln, struct blob_attr *ms
 	struct sta *sta;
 	uint8_t *sta_addr;
 
-	blobmsg_parse(policy, __BSS_TM_RESPONSE_MAX, tb, blob_data(msg), blob_len(msg));
+	if (!msg || !usteer_parse_fields(policy, __BSS_TM_RESPONSE_MAX, tb, blob_data(msg), blob_len(msg)))
+		return 0;
 
 	if (!tb[BSS_TM_RESPONSE_ADDRESS] || !tb[BSS_TM_RESPONSE_STATUS_CODE])
 		return 0;
@@ -213,7 +224,7 @@ usteer_local_node_handle_beacon_report(struct usteer_local_node *ln, struct blob
 	uint8_t *addr;
 	struct sta *sta;
 
-	if (!msg || blobmsg_parse(policy, __BR_MAX, tb, blob_data(msg), blob_len(msg)))
+	if (!msg || !usteer_parse_fields(policy, __BR_MAX, tb, blob_data(msg), blob_len(msg)))
 		return 0;
 	if (!tb[BR_ADDRESS] || !tb[BR_BSSID] || !tb[BR_RCPI] || !tb[BR_RSNI])
 		return 0;
@@ -259,7 +270,7 @@ usteer_local_node_handle_link_measurement_report(struct usteer_local_node *ln, s
 	uint8_t *addr;
 	struct sta *sta;
 
-	if (!msg || blobmsg_parse(policy, __LMR_MAX, tb, blob_data(msg), blob_len(msg)))
+	if (!msg || !usteer_parse_fields(policy, __LMR_MAX, tb, blob_data(msg), blob_len(msg)))
 		return 0;
 	if (!tb[LMR_ADDRESS] || !tb[LMR_RCPI] || !tb[LMR_RSNI])
 		return 0;
@@ -307,6 +318,8 @@ usteer_handle_event(struct ubus_context *ctx, struct ubus_object *obj,
 	int i;
 	bool ret;
 
+	if (!method || !msg)
+		return UBUS_STATUS_INVALID_ARGUMENT;
 	usteer_update_time();
 
 	ln = container_of(obj, struct usteer_local_node, ev.obj);
@@ -329,9 +342,12 @@ usteer_handle_event(struct ubus_context *ctx, struct ubus_object *obj,
 		break;
 	}
 
-	ln = container_of(obj, struct usteer_local_node, ev.obj);
+	/* Ignore unrelated notifications; never index stats with the sentinel. */
+	if ((unsigned int)ev_type >= __EVENT_TYPE_MAX)
+		return 0;
 	node = &ln->node;
-	blobmsg_parse(policy, __EVENT_MAX, tb, blob_data(msg), blob_len(msg));
+	if (!usteer_parse_fields(policy, __EVENT_MAX, tb, blob_data(msg), blob_len(msg)))
+		return UBUS_STATUS_INVALID_ARGUMENT;
 	if (!tb[EVENT_ADDR] || !tb[EVENT_FREQ])
 		return UBUS_STATUS_INVALID_ARGUMENT;
 
@@ -368,7 +384,8 @@ usteer_local_node_assoc_update(struct sta_info *si, struct blob_attr *data)
 	struct usteer_remote_node *rn;
 	struct sta_info *remote_si;
 
-	blobmsg_parse(policy, __MSG_MAX, tb, blobmsg_data(data), blobmsg_data_len(data));
+	if (!data || !usteer_parse_fields(policy, __MSG_MAX, tb, blobmsg_data(data), blobmsg_data_len(data)))
+		return;
 	if (tb[MSG_ASSOC] && blobmsg_get_u8(tb[MSG_ASSOC])) {
 		if (si->connected == STA_NOT_CONNECTED) {
 			/* New connection. Check if STA roamed. */
@@ -389,59 +406,35 @@ usteer_local_node_assoc_update(struct sta_info *si, struct blob_attr *data)
 		if (!si->connected_since)
 			si->connected_since = current_time;
 		si->connected = STA_CONNECTED;
+		/* Cancel a pending disconnected-entry expiration immediately. */
+		usteer_sta_info_update_timeout(si, config.local_sta_timeout);
 	}
 }
 
 static void
 usteer_local_node_update_sta_rrm_wnm(struct sta_info *si, struct blob_attr *client_attr)
 {
-	static const struct blobmsg_policy mbo_policy = {
-		.name = "mbo",
-		.type = BLOBMSG_TYPE_BOOL,
+	enum { CAP_MBO, CAP_RRM, CAP_WNM, CAP_MAX };
+	static const struct blobmsg_policy policy[CAP_MAX] = {
+		[CAP_MBO] = { "mbo", BLOBMSG_TYPE_BOOL },
+		[CAP_RRM] = { "rrm", BLOBMSG_TYPE_ARRAY },
+		[CAP_WNM] = { "extended_capabilities", BLOBMSG_TYPE_ARRAY },
 	};
-	static const struct blobmsg_policy rrm_policy = {
-		.name = "rrm",
-		.type = BLOBMSG_TYPE_ARRAY,
-	};
-	static const struct blobmsg_policy ext_capa_policy = {
-		.name = "extended_capabilities",
-		.type = BLOBMSG_TYPE_ARRAY,
-	};
-	struct blob_attr *mbo_blob = NULL, *rrm_blob = NULL, *wnm_blob = NULL, *cur;
-	int rem;
-	int i = 0;
+	struct blob_attr *tb[CAP_MAX];
+	uint8_t octet;
 
-	/* MBO */
-	blobmsg_parse(&mbo_policy, 1, &mbo_blob, blobmsg_data(client_attr), blobmsg_data_len(client_attr));
-
-	if (mbo_blob)
-		si->mbo = blobmsg_get_u8(mbo_blob);
-	else
-		si->mbo = false;
-
-	/* RRM */
-	blobmsg_parse(&rrm_policy, 1, &rrm_blob, blobmsg_data(client_attr), blobmsg_data_len(client_attr));
-	if (!rrm_blob)
+	si->mbo = false;
+	si->rrm = 0;
+	si->bss_transition = false;
+	if (!client_attr || !usteer_parse_fields(policy, CAP_MAX, tb,
+		blobmsg_data(client_attr), blobmsg_data_len(client_attr)))
 		return;
-
-	si->rrm = blobmsg_get_u32(blobmsg_data(rrm_blob));
-
-	/* Extended Capabilities / WNM */
-	blobmsg_parse(&ext_capa_policy, 1, &wnm_blob, blobmsg_data(client_attr), blobmsg_data_len(client_attr));
-	if (!wnm_blob)
-		return;
-
-	blobmsg_for_each_attr(cur, wnm_blob, rem) {
-		if (blobmsg_type(cur) != BLOBMSG_TYPE_INT32)
-			return;
-		
-		if (i == 2) {
-			if (blobmsg_get_u32(cur) & (1 << 3))
-				si->bss_transition = true;
-		}
-
-		i++;
-	}
+	if (tb[CAP_MBO])
+		si->mbo = !!blobmsg_get_u8(tb[CAP_MBO]);
+	if (usteer_capability_octet(tb[CAP_RRM], 0, &octet))
+		si->rrm = octet;
+	if (usteer_capability_octet(tb[CAP_WNM], 2, &octet))
+		si->bss_transition = !!(octet & (1U << 3));
 }
 
 static void
@@ -469,8 +462,14 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 		if (!addr)
 			continue;
 
+		if (blobmsg_type(cur) != BLOBMSG_TYPE_TABLE)
+			continue;
 		sta = usteer_sta_get(addr, true);
+		if (!sta)
+			continue;
 		si = usteer_sta_info_get(sta, node, &create);
+		if (!si)
+			continue;
 		list_for_each_entry(h, &node_handlers, list) {
 			if (!h->update_sta)
 				continue;
@@ -518,7 +517,8 @@ usteer_local_node_list_cb(struct ubus_request *req, int type, struct blob_attr *
 	ln = container_of(req, struct usteer_local_node, req);
 	node = &ln->node;
 
-	blobmsg_parse(policy, __MSG_MAX, tb, blob_data(msg), blob_len(msg));
+	if (!msg || !usteer_parse_fields(policy, __MSG_MAX, tb, blob_data(msg), blob_len(msg)))
+		return;
 	if (!tb[MSG_FREQ] || !tb[MSG_CLIENTS])
 		return;
 
@@ -549,7 +549,8 @@ usteer_local_node_status_cb(struct ubus_request *req, int type, struct blob_attr
 	ln = container_of(req, struct usteer_local_node, req);
 	node = &ln->node;
 
-	blobmsg_parse(policy, __MSG_MAX, tb, blob_data(msg), blob_len(msg));
+	if (!msg || !usteer_parse_fields(policy, __MSG_MAX, tb, blob_data(msg), blob_len(msg)))
+		return;
 	if (tb[MSG_FREQ])
 		node->freq = blobmsg_get_u32(tb[MSG_FREQ]);
 	if (tb[MSG_CHANNEL])
@@ -573,7 +574,8 @@ usteer_local_node_rrm_nr_cb(struct ubus_request *req, int type, struct blob_attr
 
 	ln = container_of(req, struct usteer_local_node, req);
 
-	blobmsg_parse(&policy, 1, &tb, blob_data(msg), blob_len(msg));
+	if (!msg || !usteer_parse_fields(&policy, 1, &tb, blob_data(msg), blob_len(msg)))
+		return;
 	if (!tb)
 		return;
 
@@ -775,6 +777,8 @@ usteer_get_node(struct ubus_context *ctx, const char *name)
 		return ln;
 
 	ln = calloc_a(sizeof(*ln), &str, strlen(name) + 1);
+	if (!ln)
+		return NULL;
 	node = &ln->node;
 	node->type = NODE_TYPE_LOCAL;
 	node->created = current_time;
@@ -859,6 +863,8 @@ usteer_register_node(struct ubus_context *ctx, const char *name, uint32_t id)
 
 	MSG(INFO, "Creating local node %s\n", name);
 	ln = usteer_get_node(ctx, name);
+	if (!ln)
+		return;
 	ln->obj_id = id;
 	ln->iface = usteer_node_name(&ln->node) + offset;
 	ln->ifindex = if_nametoindex(ln->iface);
@@ -896,7 +902,8 @@ usteer_event_handler(struct ubus_context *ctx, struct ubus_event_handler *ev,
 	struct blob_attr *tb[2];
 	const char *path;
 
-	blobmsg_parse(policy, 2, tb, blob_data(msg), blob_len(msg));
+	if (!msg || !usteer_parse_fields(policy, 2, tb, blob_data(msg), blob_len(msg)))
+		return;
 
 	if (!tb[0] || !tb[1])
 		return;

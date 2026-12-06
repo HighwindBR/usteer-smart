@@ -91,7 +91,7 @@ def candidate_tests():
             and c["roam_scan_snr"] == 0, "candidate safe defaults", config=c)
     before = seed()
     d = rpc("get_diagnostics")
-    require(d["version"] == "0.2.0-r6" and d["schema_version"] == 1
+    require(d["version"] == "0.2.0-r7" and d["schema_version"] == 1
             and d["history_capacity"] == 128 and d["history"] == []
             and d["clients"] == [] and all(v == 0 for v in d["counters"].values()),
             "diagnostic schema and empty state", diagnostics=d)
@@ -118,6 +118,8 @@ def candidate_tests():
     for payload in [
         {"aggressiveness": 5}, {"aggressiveness": -1}, {"aggressiveness": "1"},
         {"local_sta_update": 0}, {"local_sta_update": -1},
+        *({key: value} for key in ("local_sta_timeout", "measurement_report_timeout", "remote_update_interval")
+          for value in (0, -1, 2147483648, 4294967295)),
         {"ssid_list": [7]}, {"ssid_list": "bad"},
         {"event_log_types": [False]}, {"interfaces": [1]},
         {"aggressiveness_mac_list": ["bad"]},

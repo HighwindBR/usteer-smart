@@ -114,7 +114,7 @@ usteer_ubus_get_client_info(struct ubus_context *ctx, struct ubus_object *obj,
 		blobmsg_add_u32(&b, "signal", si->signal);
 		_s = blobmsg_open_table(&b, "stats");
 		for (i = 0; i < __EVENT_TYPE_MAX; i++)
-			usteer_ubus_add_stats(&si->stats[EVENT_TYPE_PROBE], event_types[i]);
+			usteer_ubus_add_stats(&si->stats[i], event_types[i]);
 		blobmsg_close_table(&b, _s);
 		blobmsg_close_table(&b, _cur_n);
 	}
@@ -300,6 +300,14 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 		return UBUS_STATUS_INVALID_ARGUMENT;
 	if (tb[CFG_local_sta_update] &&
 	    !usteer_config_update_interval_valid(blobmsg_get_u32(tb[CFG_local_sta_update])))
+		return UBUS_STATUS_INVALID_ARGUMENT;
+	/* These lifetimes cross an int-millisecond timeout API. Zero is not a disable value. */
+	if ((tb[CFG_local_sta_timeout] &&
+	     !usteer_config_update_interval_valid(blobmsg_get_u32(tb[CFG_local_sta_timeout]))) ||
+	    (tb[CFG_measurement_report_timeout] &&
+	     !usteer_config_update_interval_valid(blobmsg_get_u32(tb[CFG_measurement_report_timeout]))) ||
+	    (tb[CFG_remote_update_interval] &&
+	     !usteer_config_update_interval_valid(blobmsg_get_u32(tb[CFG_remote_update_interval]))))
 		return UBUS_STATUS_INVALID_ARGUMENT;
 	if (tb[CFG_aggressiveness_mac_list]) {
 		blobmsg_for_each_attr(cur, tb[CFG_aggressiveness_mac_list], rem) {

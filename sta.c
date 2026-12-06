@@ -134,6 +134,13 @@ usteer_sta_info_get(struct sta *sta, struct usteer_node *node, bool *create)
 	    MAC_ADDR_DATA(sta->addr), usteer_node_name(node));
 
 	si = calloc(1, sizeof(*si));
+	if (!si) {
+		/* Callers must not reuse sta on failure when it had no entries. */
+		if (list_empty(&sta->nodes))
+			usteer_sta_del(sta);
+		*create = false;
+		return NULL;
+	}
 	si->node = node;
 	si->sta = sta;
 	list_add(&si->list, &sta->nodes);
@@ -155,10 +162,9 @@ usteer_sta_info_update_timeout(struct sta_info *si, int timeout)
 {
 	if (si->connected == STA_CONNECTED)
 		usteer_timeout_cancel(&tq, &si->timeout);
-	else if (timeout > 0)
-		usteer_timeout_set(&tq, &si->timeout, timeout);
 	else
-		usteer_sta_info_del(si);
+		/* Never free synchronously: callers still own si until callback return. */
+		usteer_timeout_set(&tq, &si->timeout, timeout > 0 ? timeout : 1);
 }
 
 struct sta *
@@ -175,6 +181,8 @@ usteer_sta_get(const uint8_t *addr, bool create)
 
 	MSG(DEBUG, "Create station entry " MAC_ADDR_FMT "\n", MAC_ADDR_DATA(addr));
 	sta = calloc(1, sizeof(*sta));
+	if (!sta)
+		return NULL;
 	memcpy(sta->addr, addr, sizeof(sta->addr));
 	sta->avl.key = sta->addr;
 	avl_insert(&stations, &sta->avl);
@@ -190,6 +198,9 @@ void usteer_sta_disconnected(struct sta_info *si)
 	usteer_request_invalidate(si->sta->addr, si->node->bssid);
 	usteer_telemetry_invalidate(si->sta, si->node->bssid);
 	usteer_uplink_clear(&si->uplink);
+	si->rrm = 0;
+	si->bss_transition = false;
+	si->mbo = false;
 	si->kick_time = 0;
 	si->connected_since = 0;
 	si->band_steering.signal_threshold = NO_SIGNAL;
@@ -231,19 +242,24 @@ usteer_handle_sta_event(struct usteer_node *node, const uint8_t *addr,
 {
 	struct sta *sta;
 	struct sta_info *si;
-	uint32_t diff;
+	uint64_t diff;
 	bool ret;
 	bool create;
 
+	if ((unsigned int)type >= __EVENT_TYPE_MAX || !node || !addr)
+		return false;
 	sta = usteer_sta_get(addr, true);
 	if (!sta)
-		return -1;
+		return true; /* Allocation failure is not a reason to deny Wi-Fi access. */
 
 	si = usteer_sta_info_get(sta, node, &create);
+	if (!si)
+		return true;
 	usteer_sta_info_update(si, signal, false);
 	si->stats[type].requests++;
 
-	diff = si->stats[type].blocked_last_time - current_time;
+	diff = current_time >= si->stats[type].blocked_last_time ?
+		current_time - si->stats[type].blocked_last_time : UINT64_MAX;
 	if (diff > config.sta_block_timeout)
 		si->stats[type].blocked_cur = 0;
 
