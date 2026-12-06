@@ -355,9 +355,13 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 			break;
 		}
 
-		/* Send beacon-request to client */
-		usteer_ubus_trigger_client_scan(si);
-		usteer_roam_sm_start_scan(si, &ev);
+		/* An async client snapshot may change association during RPC. */
+		{
+			uint64_t epoch = si->association_epoch;
+			usteer_ubus_trigger_client_scan(si);
+			if (usteer_assoc_unchanged(si, epoch))
+				usteer_roam_sm_start_scan(si, &ev);
+		}
 		break;
 
 	case ROAM_TRIGGER_IDLE:
@@ -387,6 +391,7 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 		}
 
 		{
+			uint64_t epoch = si->association_epoch;
 			uint64_t deadline = usteer_deadline(current_time, config.roam_kick_delay);
 			int interval = usteer_local_node_get_beacon_interval(ln);
 			bool imminent = si->sta->aggressiveness >= 2;
@@ -397,9 +402,11 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 				usteer_btm_timer(current_time, deadline, interval) : 0;
 			ret = usteer_ubus_bss_transition_request(si, 1, imminent,
 				disassoc_timer, true, validity_period, candidate->node);
+			if (!usteer_assoc_unchanged(si, epoch))
+				break;
 			si->diag_roam = ret ? DIAG_RPC_FAILED : DIAG_RPC_OK;
 			si->roam_transition_request_validity_end = usteer_deadline(current_time, 10000);
-			if (!ret && si->sta->aggressiveness >= 4)
+			if (!ret && si->bss_transition && si->sta->aggressiveness >= 4)
 				si->kick_time = deadline;
 			si->roam_transition_start = 0;
 			usteer_roam_set_state(si, ROAM_TRIGGER_IDLE, &ev);

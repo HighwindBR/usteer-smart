@@ -13,6 +13,8 @@ struct ubus_context *ubus_ctx;
 uint64_t current_time = 1000000;
 struct avl_tree local_nodes;
 static int calls, rpc_result, last_count, last_imminent;
+static struct sta_info *change_during_rpc;
+static bool reconnect_during_rpc, kick_rpc;
 static uint32_t last_timer, last_validity;
 
 void debug_msg(int level, const char *func, int line, const char *format, ...)
@@ -28,6 +30,32 @@ struct usteer_node *usteer_node_get_next_neighbor(struct usteer_node *current, s
 	(void)current; (void)last;
 	return NULL;
 }
+/* Model a disconnect callback for this policy-only fixture. The actual
+ * disconnect implementation is also exercised by core_hardening.c. */
+void usteer_sta_disconnected(struct sta_info *si)
+{
+	si->association_epoch++;
+	si->connected = STA_NOT_CONNECTED;
+	si->connected_since = 0;
+	si->kick_time = 0;
+	si->bss_transition = false;
+	si->diag_band = DIAG_NOT_EVALUATED;
+	si->roam_state = ROAM_TRIGGER_IDLE;
+}
+
+static void mutate_association(void)
+{
+	struct sta_info *si = change_during_rpc;
+	if (!si)
+		return;
+	change_during_rpc = NULL;
+	usteer_sta_disconnected(si);
+	if (reconnect_during_rpc) {
+		si->connected = STA_CONNECTED;
+		si->connected_since = current_time;
+		si->bss_transition = true;
+	}
+}
 int ubus_invoke_fd(struct ubus_context *ctx, uint32_t obj, const char *method,
 		   struct blob_attr *msg, ubus_data_handler_t cb, void *priv, int timeout, int fd)
 {
@@ -40,6 +68,11 @@ int ubus_invoke_fd(struct ubus_context *ctx, uint32_t obj, const char *method,
 	};
 	struct blob_attr *tb[MAX];
 	(void)ctx; (void)obj; (void)cb; (void)priv; (void)timeout; (void)fd;
+	if (kick_rpc) {
+		assert(!strcmp(method, "del_client"));
+		mutate_association();
+		return rpc_result;
+	}
 	assert(!strcmp(method, "bss_transition_request"));
 	assert(!blobmsg_parse(p, MAX, tb, blob_data(msg), blob_len(msg)));
 	assert(tb[NR] && tb[IMMINENT] && tb[VALIDITY]);
@@ -48,6 +81,7 @@ int ubus_invoke_fd(struct ubus_context *ctx, uint32_t obj, const char *method,
 	last_timer = tb[TIMER] ? blobmsg_get_u32(tb[TIMER]) : 0;
 	last_validity = blobmsg_get_u32(tb[VALIDITY]);
 	calls++;
+	mutate_association();
 	return rpc_result;
 }
 static void add_node(struct usteer_local_node *ln, const char *name, int freq)
@@ -173,6 +207,39 @@ int main(void)
 	free(json);
 	blob_buf_free(&diag);
 	assert(usteer_policy_can_perform_roam(&si));
+
+	/* After original diagnostic snapshots, so their counters are unchanged. */
+	config.band_steering_signal_threshold = 0;
+	si.band_steering.below_snr = false;
+	sta.aggressiveness = 4;
+	si.kick_time = 0;
+	si.roam_transition_request_validity_end = 0;
+	change_during_rpc = &si;
+	reconnect_during_rpc = true;
+	run_cycle(&src);
+	assert(si.connected == STA_CONNECTED && si.connected_since == current_time);
+	assert(!si.kick_time && !si.roam_transition_request_validity_end);
+	assert(si.diag_band == DIAG_NOT_EVALUATED);
+	si.connected_since = current_time - 100000;
+	change_during_rpc = &si;
+	reconnect_during_rpc = false;
+	run_cycle(&src);
+	assert(si.connected == STA_NOT_CONNECTED && !si.kick_time);
+	assert(!si.roam_transition_request_validity_end);
+	si.connected = STA_CONNECTED; si.connected_since = current_time - 100000;
+	si.bss_transition = true;
+	kick_rpc = true;
+	si.kick_time = current_time;
+	rpc_result = UBUS_STATUS_TIMEOUT;
+	usteer_ubus_kick_client(&si, 1);
+	assert(si.connected == STA_CONNECTED && !si.kick_time && !si.kick_count);
+	rpc_result = 0;
+	change_during_rpc = &si; reconnect_during_rpc = true;
+	usteer_ubus_kick_client(&si, 1);
+	assert(si.connected == STA_CONNECTED && si.connected_since == current_time && !si.kick_count);
+	usteer_ubus_kick_client(&si, 1);
+	assert(si.connected == STA_NOT_CONNECTED && si.kick_count == 1);
+	puts("PASS: changed association during BTM and kick RPC, no stale kick or false disconnect on RPC failure");
 	blob_buf_free(&b1); blob_buf_free(&b2);
 	puts("PASS: real policy/BTM functions, candidate limits, levels 0-4, RPC failure and cooldown");
 	return 0;

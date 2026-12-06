@@ -447,10 +447,17 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 	int n_assoc = 0;
 	int rem;
 
-	/* Reject a malformed client snapshot before marking existing stations. */
+	/* A malformed nested assoc field must not turn a valid station into
+	 * an observed disconnect. Validate the entire snapshot before mutation. */
+	static const struct blobmsg_policy assoc_policy = { "assoc", BLOBMSG_TYPE_BOOL };
+	struct blob_attr *assoc;
 	blobmsg_for_each_attr(cur, cl, rem) {
 		if (!blobmsg_check_attr_len(cur, true, rem) ||
-		    blobmsg_type(cur) != BLOBMSG_TYPE_TABLE)
+		    blobmsg_type(cur) != BLOBMSG_TYPE_TABLE ||
+		    !ether_aton(blobmsg_name(cur)) ||
+		    !usteer_parse_fields(&assoc_policy, 1, &assoc,
+			blobmsg_data(cur), blobmsg_data_len(cur)) ||
+		    !assoc || blobmsg_get_u8(assoc) > 1)
 			return;
 	}
 	if (rem)

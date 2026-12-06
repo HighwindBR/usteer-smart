@@ -153,7 +153,33 @@ int main(void)
 	assert(!si->rrm && !si->bss_transition);
 	caps(si, 3);
 	assert(!si->rrm && si->bss_transition);
-	usteer_sta_disconnected(si);
+	{
+		uint64_t epoch = si->association_epoch;
+		assert(usteer_assoc_unchanged(si, epoch));
+		usteer_sta_disconnected(si);
+		assert(!usteer_assoc_unchanged(si, epoch));
+		si->connected = STA_CONNECTED;
+		assert(!usteer_assoc_unchanged(si, epoch)); /* same entry, new association */
+		assert(usteer_assoc_unchanged(si, si->association_epoch));
+		/* Malformed nested assoc must leave the old station untouched. */
+		void *clients, *client;
+		struct blob_attr *cl;
+		int rem;
+		blob_buf_init(&msg, 0);
+		clients = blobmsg_open_table(&msg, "clients");
+		client = blobmsg_open_table(&msg, "02:00:00:00:00:01");
+		blobmsg_add_u8(&msg, "assoc", 1);
+		blobmsg_add_u8(&msg, "assoc", 0);
+		blobmsg_close_table(&msg, client);
+		blobmsg_close_table(&msg, clients);
+		blob_for_each_attr(cl, msg.head, rem) {
+			usteer_local_node_set_assoc(&ln, cl);
+			break;
+		}
+		assert(si->connected == STA_CONNECTED && si->association_epoch == epoch + 1);
+		blob_buf_free(&msg);
+		usteer_sta_disconnected(si);
+	}
 	assert(!si->rrm && !si->bss_transition && usteer_timeout_isset(&si->timeout));
 
 	blob_buf_init(&msg, 0);

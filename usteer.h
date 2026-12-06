@@ -260,6 +260,8 @@ struct sta_info {
 
 	uint64_t connected_since;
 	uint64_t last_connected;
+	/* Advances on observed disconnect; not a proof of RF continuity. */
+	uint64_t association_epoch;
 
 	int signal;
 	struct usteer_uplink_sample uplink;
@@ -299,6 +301,16 @@ struct sta_info {
 	uint8_t scan_band : 1;
 	uint8_t connected : 2;
 };
+
+/* Pinned libubus queues object removal during sync RPC on registered socket.
+ * Async client snapshots can still change this live entry before return.
+ * This guard is not a lifetime reference and must not be used on freed memory. */
+static inline bool usteer_assoc_unchanged(const struct sta_info *si,
+	uint64_t epoch)
+{
+	return si->connected == STA_CONNECTED && si->association_epoch == epoch &&
+		!si->node->disabled;
+}
 
 struct sta {
 	struct avl_node avl;

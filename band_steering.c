@@ -137,6 +137,7 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 			continue;
 
 		if (si->bss_transition) {
+			uint64_t epoch = si->association_epoch;
 			uint64_t deadline = usteer_deadline(current_time, config.roam_kick_delay);
 			int interval = usteer_local_node_get_beacon_interval(ln);
 			bool imminent = si->sta->aggressiveness >= 2;
@@ -147,10 +148,12 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 				usteer_btm_timer(current_time, deadline, interval) : 0;
 			ret = usteer_ubus_band_steering_request(si, 0, imminent,
 				disassoc_timer, true, validity_period);
+			if (!usteer_assoc_unchanged(si, epoch))
+				continue;
 			si->diag_band = ret ? DIAG_RPC_FAILED : DIAG_RPC_OK;
 			/* Rate-limit failed requests too; never arm a kick on failure. */
 			si->roam_transition_request_validity_end = usteer_deadline(current_time, 10000);
-			if (!ret && si->sta->aggressiveness >= 4)
+			if (!ret && si->bss_transition && si->sta->aggressiveness >= 4)
 				si->kick_time = deadline;
 		} else {
 			si->diag_band = DIAG_NO_BTM_SUPPORT;

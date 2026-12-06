@@ -1049,12 +1049,24 @@ int usteer_ubus_target_measurement(struct sta_info *si, struct usteer_node *targ
 void usteer_ubus_kick_client(struct sta_info *si, uint32_t kick_reason_code)
 {
 	struct usteer_local_node *ln = container_of(si->node, struct usteer_local_node, node);
+	uint64_t epoch = si->association_epoch;
+	int ret;
 
+	if (!usteer_assoc_unchanged(si, epoch))
+		return;
 	blob_buf_init(&b, 0);
 	blobmsg_printf(&b, "addr", MAC_ADDR_FMT, MAC_ADDR_DATA(si->sta->addr));
 	blobmsg_add_u32(&b, "reason", kick_reason_code);
 	blobmsg_add_u8(&b, "deauth", 1);
-	ubus_invoke(ubus_ctx, ln->obj_id, "del_client", b.head, NULL, 0, 100);
+	ret = ubus_invoke(ubus_ctx, ln->obj_id, "del_client", b.head, NULL, 0, 100);
+	if (!usteer_assoc_unchanged(si, epoch))
+		return;
+	/* A failed RPC is not evidence of a disconnect. Consume an armed
+	 * delayed kick rather than repeating that old decision every tick. */
+	if (ret) {
+		si->kick_time = 0;
+		return;
+	}
 	usteer_sta_disconnected(si);
 	si->kick_count++;
 	si->roam_kick = current_time;

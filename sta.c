@@ -194,6 +194,7 @@ usteer_sta_get(const uint8_t *addr, bool create)
 
 void usteer_sta_disconnected(struct sta_info *si)
 {
+	si->association_epoch++;
 	si->connected = STA_NOT_CONNECTED;
 	usteer_request_invalidate(si->sta->addr, si->node->bssid);
 	usteer_telemetry_invalidate(si->sta, si->node->bssid);
