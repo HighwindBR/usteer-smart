@@ -114,21 +114,22 @@ isolated() {
     lab="$(mktemp -d /tmp/w6x-rel-lab.XXXXXX)"
     (
         trap 'rm -rf "$lab"' EXIT
+        test -s /lib/apk/db/installed || exit 1
         root="$lab/root"; journal="$lab/journal"
-        mkdir -p "$root/lib/apk/db" "$root/lib/apk/packages" "$root/etc/apk" "$root/etc/config" "$root/etc/init.d" "$root/sbin" "$journal"
+        mkdir -p "$root/lib/apk/db" "$root/lib/apk/packages" "$root/etc/apk" "$root/etc/config" "$root/etc/init.d" "$root/sbin" "$journal" || exit 1
         for p in /lib/apk/db/* /lib/apk/packages/usteer-ng.*; do
             [ -f "$p" ] || continue
             [ ! -L "$p" ] || exit 1
             [ "$(basename "$p")" != lock ] || continue
-            cp -p "$p" "$root$(dirname "$p")/"
+            cp -p "$p" "$root$(dirname "$p")/" || exit 1
         done
-        cp -p /etc/apk/world "$root/etc/apk/world"
-        if [ -f /etc/apk/arch ]; then cp -p /etc/apk/arch "$root/etc/apk/arch"; fi
-        cp -p /etc/config/usteer "$root/etc/config/usteer"
-        cp -p "$INIT" "$root/etc/init.d/usteer"
-        cp -p /sbin/usteerd "$root/sbin/usteerd"
-        for n in baseline.apk candidate.apk key.pem baseline.elf candidate.elf SHA256SUMS manifest.digest enabled; do cp "$T/$n" "$journal/$n"; done
-        mkdir "$journal/keys"; cp "$T/keys/usteer-smart.pem" "$journal/keys/"
+        cp -p /etc/apk/world "$root/etc/apk/world" || exit 1
+        if [ -f /etc/apk/arch ]; then cp -p /etc/apk/arch "$root/etc/apk/arch" || exit 1; fi
+        cp -p /etc/config/usteer "$root/etc/config/usteer" || exit 1
+        cp -p "$INIT" "$root/etc/init.d/usteer" || exit 1
+        cp -p /sbin/usteerd "$root/sbin/usteerd" || exit 1
+        for n in baseline.apk candidate.apk key.pem baseline.elf candidate.elf SHA256SUMS manifest.digest enabled; do cp "$T/$n" "$journal/$n" || exit 1; done
+        mkdir "$journal/keys" && cp "$T/keys/usteer-smart.pem" "$journal/keys/" || exit 1
         R="$root"; T="$journal"
         apk_read() { apk --root "$R" --no-network --no-cache --repositories-file /dev/null --keys-dir "$T/keys" "$@"; }
         service_stop() { :; }; service_start() { :; }; service_restore_enabled() { :; }; service_health() { :; }

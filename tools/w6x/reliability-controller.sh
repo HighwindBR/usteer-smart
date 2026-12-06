@@ -68,7 +68,7 @@ ctl_rollback() {
     fi
     # Do not race the active owner. Rollback takes precedence over confirmation
     # until the worker begins final confirmation.
-    case "$(tx_phase)" in PREPARED|INSTALLING|WAIT_CONFIRM)
+    case "$(tx_phase)" in INSTALLING|WAIT_CONFIRM)
         tx_atomic "$T/request-rollback" "$BOOT_ID";;
         *) return 1;;
     esac
