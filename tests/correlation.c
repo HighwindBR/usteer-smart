@@ -26,8 +26,15 @@ int main(void)
 	assert(check(MEAS_SOURCE_LINK, ap, ap, "", &link, 100).status == CORRELATION_NO_HISTORY);
 	id = usteer_request_begin(MEAS_SOURCE_LINK, mac, ap, NULL, 0, 0, 0, 0, 100);
 	assert(id == 1);
-	assert(check(MEAS_SOURCE_LINK, ap, ap, "", &link, 100).status == CORRELATION_RPC_UNCONFIRMED);
+	r = check(MEAS_SOURCE_LINK, ap, ap, "", &link, 100);
+	assert(r.status == CORRELATION_RPC_UNCONFIRMED && r.pending_request_id == id);
+	usteer_request_observe_pending(id);
+	assert(usteer_request_at(0)->pending_reports == 1);
+	assert(!strcmp(usteer_request_pending_outcome(id), "pending"));
 	usteer_request_finish(id, 0);
+	assert(!strcmp(usteer_request_pending_outcome(id), "rpc_succeeded_unverified"));
+	usteer_request_observe_pending(id);
+	assert(usteer_request_at(0)->pending_reports == 1);
 	r = check(MEAS_SOURCE_LINK, ap, ap, "", &link, 5099);
 	assert(r.status == CORRELATION_COMPATIBLE && r.request_id == id && r.candidates == 1);
 	assert(check(MEAS_SOURCE_LINK, ap, ap, "", &link, 5100).status == CORRELATION_OUTSIDE_WINDOW);
@@ -39,12 +46,14 @@ int main(void)
 	assert(check(MEAS_SOURCE_LINK, ap, ap, "", &link, 200).status == CORRELATION_SCOPE_MISMATCH);
 	link.value[REPORT_DIALOG_TOKEN] = 1;
 	usteer_request_invalidate(mac, ap);
+	assert(!strcmp(usteer_request_pending_outcome(id), "association_invalidated"));
 	assert(check(MEAS_SOURCE_LINK, ap, ap, "", &link, 200).status == CORRELATION_ASSOCIATION_INVALIDATED);
 	id2 = usteer_request_begin(MEAS_SOURCE_LINK, mac, ap, NULL, 0, 0, 0, 0, 200);
 	usteer_request_finish(id2, 0);
 	assert(check(MEAS_SOURCE_LINK, ap, ap, "", &link, 201).status == CORRELATION_AMBIGUOUS);
 	id = usteer_request_begin(MEAS_SOURCE_LINK, mac, ap, NULL, 0, 0, 0, 0, 6000);
 	usteer_request_finish(id, 7);
+	assert(!strcmp(usteer_request_pending_outcome(id), "rpc_failed"));
 	assert(check(MEAS_SOURCE_LINK, ap, ap, "", &link, 6001).status == CORRELATION_RPC_UNCONFIRMED);
 	id = usteer_request_begin(MEAS_SOURCE_BEACON, mac, ap, "lab", 1, 128, 149, 50, 7000);
 	usteer_request_finish(id, 0);
@@ -70,6 +79,7 @@ int main(void)
 	assert(check(MEAS_SOURCE_BEACON, ap, target, "lab", &beacon, 22000).status == CORRELATION_NO_HISTORY);
 	/* Completing an overwritten ID cannot update its replacement. */
 	usteer_request_finish(1, 99);
+	assert(!strcmp(usteer_request_pending_outcome(1), "history_unavailable"));
 	assert(usteer_request_at(0)->rpc_status == 0);
 	/* Known same-channel global 20 MHz aliases only. */
 	beacon.value[REPORT_OP_CLASS] = 125;

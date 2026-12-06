@@ -2,7 +2,7 @@ import json
 import sys
 with open(sys.argv[1]) as f:
     values = [json.loads(line) for line in f if line.startswith("{")]
-assert len(values) == 5
+assert len(values) == 6
 d = values[0]
 assert d["schema_version"] == 1 and d["mode"] == "observation_only"
 assert d["uplink_collection_ttl_ms"] == 3000
@@ -22,6 +22,7 @@ assert b["rcpi_raw"] == 138 and b["rsni_raw"] == 0
 assert b["standard_rcpi_dbm_x2"] == -82 and b["legacy_alternative_dbm"] == -117
 assert b["rsni_status"] == "zero_ambiguous" and b["interpretation"] == "ambiguous"
 assert b["receive_age_ms"] == 120000 and not b["fresh"]
+assert b["last_receive_age_ms"] == 1 and b["possible_repeat_count"] == 1
 assert l["rcpi_raw"] == 148 and l["rsni_raw"] == 60
 assert l["standard_rcpi_dbm_x2"] == -72 and l["standard_rsni_db_x2"] == 40
 assert l["receive_age_ms"] == 1 and l["fresh"]
@@ -95,3 +96,14 @@ assert mismatch["target_freq_at_receive_mhz"] == 5745
 assert mismatch["report_frequency_status"] == "mismatch_at_receive"
 assert "report_primary_frequency_unresolved_or_mismatched" in mismatch["quality"]["limitations"]
 print("PASS: AP generation invalidation across channel return and independent reported frequency")
+
+late = next(s for s in values[5]['downlink'] if s['source'] == 'beacon_report')
+assert late['correlation_status'] == 'rpc_unconfirmed' and not late['correlation_verified']
+assert late['pending_request_id_at_receive'] == 4
+assert late['pending_request_outcome_current'] == 'rpc_succeeded_unverified'
+assert late['possible_repeat_count'] == 1 and late['receive_age_ms'] == 2 and late['last_receive_age_ms'] == 1
+assert not late['steering_eligible'] and 'compatible_request_id' not in late
+r = values[5]['request_history']['requests'][3]
+assert r['pending_reports'] == 1 and r['compatible_reports'] == 0
+assert r['observation_status'] == 'pending_report_observed_unverified'
+print('PASS: repeat age and pending RPC outcome remain separate from correlation at reception')

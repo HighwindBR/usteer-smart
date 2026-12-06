@@ -120,6 +120,39 @@ void usteer_request_observe(uint64_t id, bool flagged)
 	}
 }
 
+/* Record only unique scope-compatible observations seen before RPC completion.
+ * Never promote these to confirmed responses or rewrite reception evidence. */
+void usteer_request_observe_pending(uint64_t id)
+{
+	uint32_t i;
+	for (i = 0; id && i < count; i++) {
+		struct usteer_measurement_request *r = &history[(next + USTEER_REQUEST_CAPACITY - count + i) % USTEER_REQUEST_CAPACITY];
+		if (r->id != id || r->rpc_complete || r->invalidated || r->ap_context_invalidated)
+			continue;
+		if (r->pending_reports != UINT32_MAX)
+			r->pending_reports++;
+		return;
+	}
+}
+
+const char *usteer_request_pending_outcome(uint64_t id)
+{
+	uint32_t i;
+	for (i = 0; id && i < count; i++) {
+		const struct usteer_measurement_request *r = usteer_request_at(i);
+		if (r->id != id)
+			continue;
+		if (r->invalidated)
+			return "association_invalidated";
+		if (r->ap_context_invalidated)
+			return "ap_context_invalidated";
+		if (!r->rpc_complete)
+			return "pending";
+		return r->rpc_status ? "rpc_failed" : "rpc_succeeded_unverified";
+	}
+	return "history_unavailable";
+}
+
 void usteer_request_finish(uint64_t id, int rpc_status)
 {
 	uint32_t i;
@@ -235,9 +268,11 @@ struct usteer_correlation usteer_request_correlate(enum usteer_measurement_sourc
 			result.status = CORRELATION_ASSOCIATION_INVALIDATED;
 		else if (match->ap_context_invalidated)
 			result.status = CORRELATION_AP_CONTEXT_INVALIDATED;
-		else if (!match->rpc_complete || match->rpc_status)
+		else if (!match->rpc_complete || match->rpc_status) {
 			result.status = CORRELATION_RPC_UNCONFIRMED;
-		else {
+			if (!match->rpc_complete)
+				result.pending_request_id = match->id;
+		} else {
 			result.status = CORRELATION_COMPATIBLE;
 			result.request_id = match->id;
 			result.request_sent_ms = match->sent_ms;

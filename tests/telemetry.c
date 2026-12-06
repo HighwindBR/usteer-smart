@@ -89,8 +89,11 @@ int main(void)
 	mr = usteer_telemetry_add(&sta, &target, &receiver, MEAS_SOURCE_BEACON, 138, 0, current_time - 119999, &beacon_meta);
 	assert(mr && !mr->samples[MEAS_SOURCE_BEACON].possible_repeat);
 	assert(usteer_telemetry_add(&sta, &target, &receiver, MEAS_SOURCE_BEACON, 138, 0,
-		current_time - 119999, &beacon_meta) == mr);
+		current_time, &beacon_meta) == mr);
 	assert(mr->samples[MEAS_SOURCE_BEACON].possible_repeat);
+	assert(mr->samples[MEAS_SOURCE_BEACON].received_ms == current_time - 119999);
+	assert(mr->samples[MEAS_SOURCE_BEACON].last_received_ms == current_time);
+	assert(mr->samples[MEAS_SOURCE_BEACON].possible_repeat_count == 1);
 	assert(mr && mr->samples[MEAS_SOURCE_BEACON].present);
 	assert(usteer_measurement_get_rssi(mr) == -117); /* legacy unchanged */
 	id = usteer_request_begin(MEAS_SOURCE_LINK, sta.addr, target.bssid, NULL,
@@ -182,6 +185,33 @@ int main(void)
 		138, 0, current_time + 5, &beacon_meta) == mr);
 	blob_buf_init(&b, 0);
 	usteer_telemetry_dump(&b, current_time + 5);
+	json = blobmsg_format_json(b.head, true);
+	assert(json); puts(json); free(json); blob_buf_free(&b);
+	/* Exact repeat after AP context change cannot resurrect old evidence. */
+	uint64_t prior_generation = mr->samples[MEAS_SOURCE_BEACON].target_context;
+	usteer_telemetry_context_changed(&target);
+	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
+		138, 0, current_time + 6, &beacon_meta) == mr);
+	assert(mr->samples[MEAS_SOURCE_BEACON].target_context == prior_generation);
+	assert(mr->samples[MEAS_SOURCE_BEACON].received_ms == current_time + 5);
+	/* A new report while a unique request is pending is recorded separately. */
+	beacon_meta.value[REPORT_OP_CLASS] = 124;
+	beacon_meta.value[REPORT_CHANNEL] = 149;
+	beacon_meta.value[REPORT_START_TIME]++;
+	id = usteer_request_begin_target(sta.addr, target.bssid, target.bssid,
+		"lab", 1, 124, 149, 50, current_time + 20000);
+	assert(id);
+	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
+		138, 0, current_time + 20001, &beacon_meta) == mr);
+	assert(mr->samples[MEAS_SOURCE_BEACON].correlation.pending_request_id == id);
+	assert(mr->samples[MEAS_SOURCE_BEACON].correlation.status == CORRELATION_RPC_UNCONFIRMED);
+	usteer_request_finish(id, 0);
+	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
+		138, 0, current_time + 20002, &beacon_meta) == mr);
+	assert(usteer_request_at(3)->pending_reports == 1);
+	assert(usteer_request_at(3)->compatible_reports == 0);
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump(&b, current_time + 20003);
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
 	usteer_measurement_report_node_cleanup(&target);

@@ -174,7 +174,7 @@ static bool telemetry_possible_repeat(const struct usteer_telemetry_sample *s,
 				      const struct usteer_node *receiver,
 				      const struct usteer_node *target,
 				      enum usteer_measurement_source source,
-				      uint16_t rcpi, uint16_t rsni, uint64_t timestamp)
+				      uint16_t rcpi, uint16_t rsni)
 {
 	return source == MEAS_SOURCE_BEACON && s->present && m &&
 		!m->malformed && !s->metadata.malformed &&
@@ -185,7 +185,7 @@ static bool telemetry_possible_repeat(const struct usteer_telemetry_sample *s,
 		!memcmp(s->metadata.value, m->value, sizeof(m->value)) &&
 		!memcmp(s->receiver_bssid, receiver->bssid, 6) &&
 		!memcmp(s->target_bssid, target->bssid, 6) &&
-		s->rcpi == rcpi && s->rsni == rsni && timestamp >= s->received_ms;
+		s->rcpi == rcpi && s->rsni == rsni;
 }
 
 /* IDs are unique across observed node lifetimes within this daemon. On
@@ -282,7 +282,18 @@ usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 	context_ensure(receiver);
 	si = telemetry_receiver(sta, receiver->bssid);
 	s = &mr->samples[source];
-	s->possible_repeat = telemetry_possible_repeat(s, metadata, receiver, target, source, rcpi, rsni, timestamp);
+	/* Do not refresh first reception, association context or correlation on
+	 * a possible replay. Preserve legacy projection/timeout above. */
+	if (telemetry_possible_repeat(s, metadata, receiver, target, source, rcpi, rsni)) {
+		s->possible_repeat = true;
+		if (s->possible_repeat_count != UINT32_MAX)
+			s->possible_repeat_count++;
+		if (timestamp > s->last_received_ms)
+			s->last_received_ms = timestamp;
+		return mr;
+	}
+	s->possible_repeat = false;
+	s->possible_repeat_count = 0;
 	if (metadata)
 		s->metadata = *metadata;
 	else
@@ -292,8 +303,11 @@ usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 	if (s->correlation.status == CORRELATION_COMPATIBLE)
 		usteer_request_observe(s->correlation.request_id,
 			metadata && usteer_report_has(metadata, REPORT_MODE) && metadata->value[REPORT_MODE]);
+	if (s->correlation.pending_request_id)
+		usteer_request_observe_pending(s->correlation.pending_request_id);
 	s->present = true;
 	s->received_ms = timestamp;
+	s->last_received_ms = timestamp;
 	s->rcpi = rcpi;
 	s->rsni = rsni;
 	s->freq = target->freq;
@@ -425,6 +439,10 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 			!rf ? "unresolved" : rf == s->freq ? "matches_ap_at_receive" : "mismatch_at_receive");
 	}
 	blobmsg_add_u64(b, "received_ms", s->received_ms);
+	blobmsg_add_u64(b, "last_received_ms", s->last_received_ms);
+	if (now >= s->last_received_ms)
+		blobmsg_add_u64(b, "last_receive_age_ms", now - s->last_received_ms);
+	blobmsg_add_u32(b, "possible_repeat_count", s->possible_repeat_count);
 	/* Reception timestamp is not the measurement timestamp (table cache, etc.). */
 	blobmsg_add_u8(b, "receive_time_valid", now >= s->received_ms);
 	if (now >= s->received_ms)
@@ -451,6 +469,11 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 	blobmsg_add_string(b, "correlation_status", usteer_correlation_name(s->correlation.status));
 	blobmsg_add_u8(b, "correlation_verified", false);
 	blobmsg_add_u32(b, "correlation_candidates", s->correlation.candidates);
+	if (s->correlation.pending_request_id) {
+		blobmsg_add_u64(b, "pending_request_id_at_receive", s->correlation.pending_request_id);
+		blobmsg_add_string(b, "pending_request_outcome_current",
+			usteer_request_pending_outcome(s->correlation.pending_request_id));
+	}
 	if (s->correlation.status == CORRELATION_COMPATIBLE) {
 		blobmsg_add_u64(b, "compatible_request_id", s->correlation.request_id);
 		blobmsg_add_u64(b, "compatible_request_sent_ms", s->correlation.request_sent_ms);
@@ -505,6 +528,7 @@ static void telemetry_request_dump(struct blob_buf *b, uint64_t now)
 		blobmsg_printf(b, "receiver_bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(r->receiver));
 		blobmsg_add_string(b, "source", r->source == MEAS_SOURCE_BEACON ? "beacon_request" : "link_request");
 		blobmsg_add_u8(b, "rpc_complete", r->rpc_complete);
+		blobmsg_add_u32(b, "pending_reports", r->pending_reports);
 		if (r->rpc_complete)
 			blobmsg_add_u32(b, "rpc_status", r->rpc_status);
 		blobmsg_add_u8(b, "association_invalidated", r->invalidated);
@@ -525,6 +549,7 @@ static void telemetry_request_dump(struct blob_buf *b, uint64_t now)
 					r->ap_context_invalidated ? "ap_context_invalidated" :
 					!r->rpc_complete || r->rpc_status ? "rpc_unconfirmed" :
 					r->compatible_reports ? "compatible_report_observed" :
+					r->pending_reports ? "pending_report_observed_unverified" :
 					now < r->sent_ms ? "clock_invalid" :
 					now - r->sent_ms >= USTEER_BEACON_WINDOW_MS ?
 					"no_compatible_report_observed" : "awaiting_compatible_report");

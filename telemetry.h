@@ -49,12 +49,12 @@ struct usteer_measurement_request {
 	int rpc_status;
 	bool rpc_complete, invalidated, directed, ap_context_invalidated;
 	uint8_t target_bssid[6];
-	uint32_t compatible_reports, flagged_reports;
+	uint32_t compatible_reports, flagged_reports, pending_reports;
 };
 struct usteer_correlation {
 	enum usteer_correlation_status status;
 	uint32_t candidates;
-	uint64_t request_id, request_sent_ms;
+	uint64_t request_id, request_sent_ms, pending_request_id;
 	uint32_t requested_mode;
 };
 uint64_t usteer_request_begin(enum usteer_measurement_source source,
@@ -66,6 +66,8 @@ uint64_t usteer_request_begin_target(const uint8_t mac[6], const uint8_t receive
 bool usteer_target_rate_ready(uint64_t now);
 bool usteer_target_recent_beacon(const uint8_t mac[6], const uint8_t receiver[6], uint64_t now);
 void usteer_request_observe(uint64_t id, bool flagged);
+void usteer_request_observe_pending(uint64_t id);
+const char *usteer_request_pending_outcome(uint64_t id);
 void usteer_request_finish(uint64_t id, int rpc_status);
 void usteer_request_invalidate(const uint8_t mac[6], const uint8_t receiver[6]);
 void usteer_request_invalidate_ap(const uint8_t bssid[6], const char *ssid);
@@ -79,7 +81,8 @@ uint64_t usteer_request_evicted_until(void);
 const struct usteer_measurement_request *usteer_request_at(uint32_t index);
 
 struct usteer_telemetry_sample {
-	uint64_t received_ms;
+	uint64_t received_ms, last_received_ms;
+	uint32_t possible_repeat_count;
 	uint64_t receiver_context, target_context, association_epoch;
 	int freq;
 	uint8_t receiver_bssid[6];
