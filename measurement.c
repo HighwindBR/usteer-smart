@@ -189,6 +189,8 @@ void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
 	blobmsg_add_u32(b, "schema_version", 1);
 	blobmsg_add_u64(b, "monotonic_ms", now);
 	blobmsg_add_u32(b, "report_ttl_ms", config.measurement_report_timeout);
+	/* Observation freshness uses three station polling intervals, no policy threshold. */
+	blobmsg_add_u64(b, "uplink_collection_ttl_ms", (uint64_t)config.local_sta_update * 3);
 	blobmsg_add_string(b, "mode", "observation_only");
 	a = blobmsg_open_array(b, "uplink");
 	for_each_local_node(node) {
@@ -202,11 +204,26 @@ void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
 			blobmsg_add_string(b, "node", usteer_node_name(node));
 			blobmsg_printf(b, "bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(node->bssid));
 			blobmsg_add_u32(b, "freq_mhz", node->freq);
+			/* Preserve the legacy projection, but never mistake a retained
+			 * pre-disconnect signal for a newly collected sample. */
 			blobmsg_add_u8(b, "signal_valid", si->signal != NO_SIGNAL);
 			if (si->signal != NO_SIGNAL)
 				blobmsg_add_u32(b, "signal_dbm", si->signal);
-			/* Station signal has no independent sample timestamp in this release. */
 			blobmsg_add_string(b, "sample_age", "unknown");
+			blobmsg_add_string(b, "collection_source",
+				si->uplink.source == UPLINK_SOURCE_NL80211_AVG ? "nl80211_signal_avg" :
+				si->uplink.source == UPLINK_SOURCE_AP_EVENT ? "ap_event_signal" : "unknown");
+			blobmsg_add_u8(b, "collection_present", si->uplink.source != UPLINK_SOURCE_NONE);
+			if (si->uplink.source != UPLINK_SOURCE_NONE) {
+				blobmsg_add_u32(b, "collected_signal_dbm", si->uplink.signal_dbm);
+				blobmsg_add_u64(b, "collected_ms", si->uplink.collected_ms);
+				blobmsg_add_u8(b, "collection_time_valid", now >= si->uplink.collected_ms);
+				if (now >= si->uplink.collected_ms)
+					blobmsg_add_u64(b, "collection_age_ms", now - si->uplink.collected_ms);
+			}
+			blobmsg_add_u8(b, "collection_fresh",
+				usteer_uplink_fresh(&si->uplink, now, (uint64_t)config.local_sta_update * 3));
+			blobmsg_add_u8(b, "steering_eligible", false);
 			blobmsg_close_table(b, t);
 		}
 	}

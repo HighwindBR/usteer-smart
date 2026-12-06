@@ -261,6 +261,7 @@ struct sta_info {
 	uint64_t last_connected;
 
 	int signal;
+	struct usteer_uplink_sample uplink;
 
 	uint8_t rrm;
 	bool bss_transition;

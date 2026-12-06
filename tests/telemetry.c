@@ -2,6 +2,7 @@
 #include "../usteer.h"
 #include "../node.h"
 #include <assert.h>
+#include <libubox/avl-cmp.h>
 #include <stdio.h>
 #include <string.h>
 #include <libubox/blobmsg_json.h>
@@ -13,13 +14,15 @@ uint64_t current_time = 1000000;
 int main(void)
 {
 	struct sta sta = {};
+	struct sta_info si = {}, stale = {}, unknown = {};
 	struct usteer_node receiver = {}, target = {};
 	struct usteer_measurement_report *mr;
 	struct blob_buf b = {};
 	char *json;
 
 	uloop_init();
-	avl_init(&local_nodes, NULL, false, NULL);
+	avl_init(&local_nodes, avl_strcmp, false, NULL);
+	config.local_sta_update = 1000;
 	config.measurement_report_timeout = 120000;
 	INIT_LIST_HEAD(&sta.measurements);
 	INIT_LIST_HEAD(&receiver.measurements);
@@ -51,6 +54,28 @@ int main(void)
 	assert(!usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_LINK, 256, 60, current_time));
 	assert(!usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_LINK, 148, 256, current_time));
 	assert(mr->rcpi == 148 && mr->rsni == 60);
+	INIT_LIST_HEAD(&target.sta_info);
+	INIT_LIST_HEAD(&receiver.sta_info);
+	avl_insert(&local_nodes, &target.avl);
+	avl_insert(&local_nodes, &receiver.avl);
+	si.sta = stale.sta = unknown.sta = &sta;
+	si.node = stale.node = &target;
+	unknown.node = &receiver;
+	si.connected = stale.connected = unknown.connected = STA_CONNECTED;
+	si.signal = -53;
+	stale.signal = -75;
+	unknown.signal = -68; /* legacy retained, no new sample */
+	usteer_uplink_record(&si.uplink, -53, true, current_time);
+	usteer_uplink_record(&stale.uplink, -75, false, current_time - 2999);
+	usteer_uplink_record(&unknown.uplink, -68, true, current_time);
+	usteer_uplink_clear(&unknown.uplink);
+	assert(usteer_uplink_fresh(&stale.uplink, current_time, 3000));
+	assert(!usteer_uplink_fresh(&stale.uplink, current_time + 1, 3000));
+	assert(!usteer_uplink_fresh(&si.uplink, current_time - 1, 3000));
+	assert(!usteer_uplink_fresh(&unknown.uplink, current_time, 3000));
+	list_add(&si.node_list, &target.sta_info);
+	list_add(&stale.node_list, &target.sta_info);
+	list_add(&unknown.node_list, &receiver.sta_info);
 	blob_buf_init(&b, 0);
 	usteer_telemetry_dump(&b, current_time + 1);
 	json = blobmsg_format_json(b.head, true);

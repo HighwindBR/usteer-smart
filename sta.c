@@ -185,6 +185,7 @@ usteer_sta_get(const uint8_t *addr, bool create)
 void usteer_sta_disconnected(struct sta_info *si)
 {
 	si->connected = STA_NOT_CONNECTED;
+	usteer_uplink_clear(&si->uplink);
 	si->kick_time = 0;
 	si->connected_since = 0;
 	si->band_steering.signal_threshold = NO_SIGNAL;
@@ -206,6 +207,7 @@ usteer_sta_info_update(struct sta_info *si, int signal, bool avg)
 
 	if (signal != NO_SIGNAL) {
 		si->signal = signal;
+		usteer_uplink_record(&si->uplink, signal, avg, current_time);
 		usteer_band_steering_sta_update(si);
 	}
 

@@ -5,7 +5,16 @@ with open(sys.argv[1]) as f:
 assert len(values) == 1
 d = values[0]
 assert d["schema_version"] == 1 and d["mode"] == "observation_only"
-assert d["uplink"] == []
+assert d["uplink_collection_ttl_ms"] == 3000
+assert len(d["uplink"]) == 3
+u = {s["collection_source"]: s for s in d["uplink"]}
+assert u["nl80211_signal_avg"]["collected_signal_dbm"] == -53
+assert u["nl80211_signal_avg"]["collection_age_ms"] == 1 and u["nl80211_signal_avg"]["collection_fresh"]
+assert u["ap_event_signal"]["collected_signal_dbm"] == -75
+assert u["ap_event_signal"]["collection_age_ms"] == 3000 and not u["ap_event_signal"]["collection_fresh"]
+assert u["unknown"]["signal_dbm"] == -68 and not u["unknown"]["collection_present"]
+assert "collected_ms" not in u["unknown"] and not u["unknown"]["collection_fresh"]
+assert all(s["sample_age"] == "unknown" and not s["steering_eligible"] for s in u.values())
 assert len(d["downlink"]) == 2
 samples = {s["source"]: s for s in d["downlink"]}
 b, l = samples["beacon_report"], samples["link_report"]
