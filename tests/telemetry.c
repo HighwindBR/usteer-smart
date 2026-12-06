@@ -214,6 +214,42 @@ int main(void)
 	usteer_telemetry_dump(&b, current_time + 20003);
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
+	/* Pages count matching present rows, independent offsets, no mutation. */
+	struct usteer_telemetry_query q = { .limit = 1 };
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump_query(&b, current_time + 20003, &q);
+	json = blobmsg_format_json(b.head, true);
+	assert(json); puts(json); free(json); blob_buf_free(&b);
+	q.uplink_offset = 1; q.downlink_offset = 1; q.request_offset = 3;
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump_query(&b, current_time + 20003, &q);
+	json = blobmsg_format_json(b.head, true);
+	assert(json); puts(json); free(json); blob_buf_free(&b);
+	q = (struct usteer_telemetry_query){ .limit = 32, .filter_mac = true, .filter_bssid = true };
+	memcpy(q.mac, sta.addr, 6); memcpy(q.bssid, receiver.bssid, 6);
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump_query(&b, current_time + 20003, &q);
+	json = blobmsg_format_json(b.head, true);
+	assert(json); puts(json); free(json); blob_buf_free(&b);
+	q.mac[0] ^= 1;
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump_query(&b, current_time + 20003, &q);
+	json = blobmsg_format_json(b.head, true);
+	assert(json); puts(json); free(json); blob_buf_free(&b);
+	/* A full ring is bounded even with the default no-argument query. */
+	for (unsigned int i = 0; i < USTEER_REQUEST_CAPACITY; i++)
+		usteer_request_finish(usteer_request_begin(MEAS_SOURCE_LINK, sta.addr,
+			target.bssid, NULL, 0, 0, 0, 0, current_time + 30000 + i), 0);
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump(&b, current_time + 30200);
+	json = blobmsg_format_json(b.head, true);
+	assert(json); puts(json); free(json); blob_buf_free(&b);
+	q = (struct usteer_telemetry_query){ .limit = 32, .request_offset = 96,
+		.uplink_offset = 100, .downlink_offset = 100 };
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump_query(&b, current_time + 30200, &q);
+	json = blobmsg_format_json(b.head, true);
+	assert(json); puts(json); free(json); blob_buf_free(&b);
 	usteer_measurement_report_node_cleanup(&target);
 	assert(list_empty(&sta.measurements) && list_empty(&target.measurements));
 	uloop_done();

@@ -650,17 +650,78 @@ usteer_ubus_get_diagnostics(struct ubus_context *ctx, struct ubus_object *obj,
 	return 0;
 }
 
+static bool target_parse_mac(const char *s, uint8_t mac[6]);
+
+enum { TQ_MAC, TQ_BSSID, TQ_LIMIT, TQ_UP, TQ_DOWN, TQ_REQUEST, TQ_MAX };
+static const struct blobmsg_policy telemetry_policy[TQ_MAX] = {
+	[TQ_MAC] = { "mac", BLOBMSG_TYPE_STRING },
+	[TQ_BSSID] = { "bssid", BLOBMSG_TYPE_STRING },
+	[TQ_LIMIT] = { "limit", BLOBMSG_TYPE_INT32 },
+	[TQ_UP] = { "uplink_offset", BLOBMSG_TYPE_INT32 },
+	[TQ_DOWN] = { "downlink_offset", BLOBMSG_TYPE_INT32 },
+	[TQ_REQUEST] = { "request_offset", BLOBMSG_TYPE_INT32 },
+};
+
 static int
 usteer_ubus_get_telemetry(struct ubus_context *ctx, struct ubus_object *obj,
 			struct ubus_request_data *req, const char *method,
 			struct blob_attr *msg)
 {
 	struct blob_buf telemetry = {};
-	blob_buf_init(&telemetry, 0);
-	usteer_telemetry_dump(&telemetry, current_time);
-	ubus_send_reply(ctx, req, telemetry.head);
+	struct blob_attr *tb[TQ_MAX] = {}, *cur;
+	struct usteer_telemetry_query q = { .limit = USTEER_TELEMETRY_DEFAULT_LIMIT };
+	bool seen[TQ_MAX] = {};
+	unsigned int rem = 0, i;
+	int ret;
+	if (msg && blob_len(msg) &&
+	    blobmsg_parse(telemetry_policy, TQ_MAX, tb, blob_data(msg), blob_len(msg)))
+		return UBUS_STATUS_INVALID_ARGUMENT;
+	if (msg) {
+		blob_for_each_attr(cur, msg, rem) {
+			if (!blobmsg_check_attr_len(cur, true, rem))
+				return UBUS_STATUS_INVALID_ARGUMENT;
+			for (i = 0; i < TQ_MAX; i++)
+				if (!strcmp(blobmsg_name(cur), telemetry_policy[i].name))
+					break;
+			if (i == TQ_MAX || seen[i] || cur != tb[i] ||
+			    blobmsg_type(cur) != telemetry_policy[i].type)
+				return UBUS_STATUS_INVALID_ARGUMENT;
+			seen[i] = true;
+		}
+		if (rem)
+			return UBUS_STATUS_INVALID_ARGUMENT;
+	}
+	if (tb[TQ_MAC]) {
+		if (!target_parse_mac(blobmsg_get_string(tb[TQ_MAC]), q.mac))
+			return UBUS_STATUS_INVALID_ARGUMENT;
+		q.filter_mac = true;
+	}
+	if (tb[TQ_BSSID]) {
+		if (!target_parse_mac(blobmsg_get_string(tb[TQ_BSSID]), q.bssid))
+			return UBUS_STATUS_INVALID_ARGUMENT;
+		q.filter_bssid = true;
+	}
+	if (tb[TQ_LIMIT])
+		q.limit = blobmsg_get_u32(tb[TQ_LIMIT]);
+	if (!q.limit || q.limit > USTEER_TELEMETRY_MAX_LIMIT)
+		return UBUS_STATUS_INVALID_ARGUMENT;
+	if (tb[TQ_UP])
+		q.uplink_offset = blobmsg_get_u32(tb[TQ_UP]);
+	if (tb[TQ_DOWN])
+		q.downlink_offset = blobmsg_get_u32(tb[TQ_DOWN]);
+	if (tb[TQ_REQUEST])
+		q.request_offset = blobmsg_get_u32(tb[TQ_REQUEST]);
+	/* Reserve room for a next offset and reject signed-negative input. */
+	if (q.uplink_offset > INT32_MAX - USTEER_TELEMETRY_MAX_LIMIT ||
+	    q.downlink_offset > INT32_MAX - USTEER_TELEMETRY_MAX_LIMIT ||
+	    q.request_offset > INT32_MAX - USTEER_TELEMETRY_MAX_LIMIT)
+		return UBUS_STATUS_INVALID_ARGUMENT;
+	if (blob_buf_init(&telemetry, 0))
+		return UBUS_STATUS_UNKNOWN_ERROR;
+	usteer_telemetry_dump_query(&telemetry, current_time, &q);
+	ret = ubus_send_reply(ctx, req, telemetry.head);
 	blob_buf_free(&telemetry);
-	return 0;
+	return ret;
 }
 
 /* Strict MAC format for the new manual RPC. */
@@ -740,7 +801,7 @@ static int usteer_ubus_measure_target(struct ubus_context *ctx, struct ubus_obje
 
 static const struct ubus_method usteer_methods[] = {
 	UBUS_METHOD("measure_target", usteer_ubus_measure_target, target_policy),
-	UBUS_METHOD_NOARG("get_telemetry", usteer_ubus_get_telemetry),
+	UBUS_METHOD("get_telemetry", usteer_ubus_get_telemetry, telemetry_policy),
 	UBUS_METHOD_NOARG("get_diagnostics", usteer_ubus_get_diagnostics),
 	UBUS_METHOD_NOARG("local_info", usteer_ubus_local_info),
 	UBUS_METHOD_NOARG("remote_hosts", usteer_ubus_remote_hosts),

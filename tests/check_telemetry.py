@@ -2,7 +2,7 @@ import json
 import sys
 with open(sys.argv[1]) as f:
     values = [json.loads(line) for line in f if line.startswith("{")]
-assert len(values) == 6
+assert len(values) == 12
 d = values[0]
 assert d["schema_version"] == 1 and d["mode"] == "observation_only"
 assert d["uplink_collection_ttl_ms"] == 3000
@@ -107,3 +107,33 @@ r = values[5]['request_history']['requests'][3]
 assert r['pending_reports'] == 1 and r['compatible_reports'] == 0
 assert r['observation_status'] == 'pending_report_observed_unverified'
 print('PASS: repeat age and pending RPC outcome remain separate from correlation at reception')
+
+def assert_page(d, key, offset, count, more):
+    p = d['pagination'][key]
+    assert p['offset'] == offset and p['returned'] == count and p['has_more'] == more
+    assert (p.get('next_offset') == offset + count) if more else ('next_offset' not in p)
+
+first, second, filtered, absent, full, end = values[6:]
+assert first['pagination']['limit_per_array'] == 1
+assert first['pagination']['consistency'] == 'live_best_effort'
+for k in ('uplink', 'downlink', 'requests'):
+    assert_page(first, k, 0, 1, True)
+assert_page(second, 'uplink', 1, 1, True)
+assert_page(second, 'downlink', 1, 1, False)
+assert_page(second, 'requests', 3, 1, False)
+assert first['uplink'][0] != second['uplink'][0]
+assert first['downlink'][0]['source'] != second['downlink'][0]['source']
+assert second['request_history']['requests'][0]['id'] == 4
+assert len(filtered['uplink']) == 1 and filtered['downlink'] == []
+assert [r['id'] for r in filtered['request_history']['requests']] == [1]
+for k in ('uplink', 'downlink', 'requests'):
+    assert_page(absent, k, 0, 0, False)
+assert absent['uplink'] == absent['downlink'] == absent['request_history']['requests'] == []
+assert full['request_history']['capacity'] == 128
+assert len(full['request_history']['requests']) == 16
+assert_page(full, 'requests', 0, 16, True)
+assert_page(end, 'requests', 96, 32, False)
+assert end['request_history']['requests'][-1]['id'] == 132
+assert_page(end, 'uplink', 100, 0, False)
+assert_page(end, 'downlink', 100, 0, False)
+print('PASS: independent bounded pages, matching filters, ring limits and empty tails')

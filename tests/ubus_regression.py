@@ -91,7 +91,7 @@ def candidate_tests():
             and c["roam_scan_snr"] == 0, "candidate safe defaults", config=c)
     before = seed()
     d = rpc("get_diagnostics")
-    require(d["version"] == "0.2.0-r11" and d["schema_version"] == 1
+    require(d["version"] == "0.2.0-r12" and d["schema_version"] == 1
             and d["history_capacity"] == 128 and d["history"] == []
             and d["clients"] == [] and all(v == 0 for v in d["counters"].values()),
             "diagnostic schema and empty state", diagnostics=d)
@@ -103,6 +103,19 @@ def candidate_tests():
             and telemetry["uplink"] == [] and telemetry["downlink"] == [], "empty telemetry API", telemetry=telemetry)
     require(telemetry["request_history"]["requests"] == [] and telemetry["request_history"]["capacity"] == 128, "empty measurement request history")
     require(not telemetry["target_measurement_enabled"] and telemetry["target_measurement_trigger"] == "manual_only", "target measurement default disabled")
+    require(telemetry["pagination"]["limit_per_array"] == 16 and
+            telemetry["pagination"]["max_limit_per_array"] == 32, "default telemetry page limits")
+    page = rpc("get_telemetry", {"mac": "02:00:00:00:00:01", "bssid": "04:00:00:00:00:00",
+                                "limit": 1, "uplink_offset": 1, "downlink_offset": 2, "request_offset": 3})
+    require(all(page["pagination"][k]["offset"] == i and not page["pagination"][k]["has_more"]
+                for k, i in (("uplink", 1), ("downlink", 2), ("requests", 3))),
+            "filtered telemetry empty pages")
+    for bad in ({"limit": 0}, {"limit": 33}, {"limit": -1}, {"limit": "1"},
+                {"mac": "invalid"}, {"bssid": "02:00:00:00:00:0g"},
+                {"uplink_offset": -1}, {"downlink_offset": "1"}, {"request_offset": -1},
+                {"unknown": 1}, {"mac": []}):
+        rpc("get_telemetry", bad, expect_ok=False)
+    require(cfg() == before, "rejected telemetry arguments leave config unchanged")
     rpc("measure_target", {"address": "invalid", "target_bssid": "04:00:00:00:00:00"}, expect_ok=False)
     require(cfg() == before, "telemetry leaves configuration unchanged")
     rpc("update_config", {"aggressiveness": 0})

@@ -507,7 +507,52 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 	blobmsg_close_table(b, t);
 }
 
-static void telemetry_request_dump(struct blob_buf *b, uint64_t now)
+struct telemetry_page {
+	uint32_t offset, skip, count, limit;
+	bool more;
+};
+
+static struct telemetry_page telemetry_page_init(uint32_t offset, uint32_t limit)
+{
+	return (struct telemetry_page){ .offset = offset, .skip = offset, .limit = limit };
+}
+
+/* Call only for a matching, present row. Stop at the first extra match. */
+static bool telemetry_page_take(struct telemetry_page *p)
+{
+	if (p->skip) {
+		p->skip--;
+		return false;
+	}
+	if (p->count == p->limit) {
+		p->more = true;
+		return false;
+	}
+	p->count++;
+	return true;
+}
+
+static void telemetry_page_dump(struct blob_buf *b, const char *name,
+	const struct telemetry_page *p)
+{
+	void *t = blobmsg_open_table(b, name);
+	blobmsg_add_u32(b, "offset", p->offset);
+	blobmsg_add_u32(b, "returned", p->count);
+	blobmsg_add_u8(b, "has_more", p->more);
+	if (p->more)
+		blobmsg_add_u64(b, "next_offset", (uint64_t)p->offset + p->count);
+	blobmsg_close_table(b, t);
+}
+
+static bool telemetry_query_match(const struct usteer_telemetry_query *q,
+	const uint8_t mac[6], const uint8_t bssid[6])
+{
+	return (!q->filter_mac || !memcmp(q->mac, mac, 6)) &&
+		(!q->filter_bssid || !memcmp(q->bssid, bssid, 6));
+}
+
+static void telemetry_request_dump(struct blob_buf *b, uint64_t now,
+	const struct usteer_telemetry_query *q, struct telemetry_page *page)
 {
 	const struct usteer_measurement_request *r;
 	void *table, *a, *t;
@@ -521,6 +566,13 @@ static void telemetry_request_dump(struct blob_buf *b, uint64_t now)
 	a = blobmsg_open_array(b, "requests");
 	for (i = 0; i < usteer_request_count(); i++) {
 		r = usteer_request_at(i);
+		if (!telemetry_query_match(q, r->mac, r->receiver))
+			continue;
+		if (!telemetry_page_take(page)) {
+			if (page->more)
+				break;
+			continue;
+		}
 		t = blobmsg_open_table(b, NULL);
 		blobmsg_add_u64(b, "id", r->id);
 		blobmsg_add_u64(b, "sent_ms", r->sent_ms);
@@ -561,12 +613,21 @@ static void telemetry_request_dump(struct blob_buf *b, uint64_t now)
 	blobmsg_close_table(b, table);
 }
 
-void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
+void usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
+	const struct usteer_telemetry_query *query)
 {
 	struct usteer_measurement_report *mr;
 	struct usteer_node *node;
 	struct sta_info *si;
 	void *a, *t;
+	struct usteer_telemetry_query q = *query;
+	struct telemetry_page up, down, requests;
+	unsigned int source;
+	if (!q.limit || q.limit > USTEER_TELEMETRY_MAX_LIMIT)
+		q.limit = USTEER_TELEMETRY_DEFAULT_LIMIT;
+	up = telemetry_page_init(q.uplink_offset, q.limit);
+	down = telemetry_page_init(q.downlink_offset, q.limit);
+	requests = telemetry_page_init(q.request_offset, q.limit);
 
 	blobmsg_add_u32(b, "schema_version", 1);
 	blobmsg_add_u64(b, "monotonic_ms", now);
@@ -577,12 +638,18 @@ void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
 	blobmsg_add_u8(b, "target_measurement_enabled", config.target_measurement_enabled);
 	blobmsg_add_u32(b, "target_measurement_global_interval_ms", USTEER_TARGET_INTERVAL_MS);
 	blobmsg_add_string(b, "target_measurement_trigger", "manual_only");
-	telemetry_request_dump(b, now);
+	telemetry_request_dump(b, now, &q, &requests);
 	a = blobmsg_open_array(b, "uplink");
 	for_each_local_node(node) {
 		list_for_each_entry(si, &node->sta_info, node_list) {
-			if (si->connected != STA_CONNECTED)
+			if (si->connected != STA_CONNECTED ||
+			    !telemetry_query_match(&q, si->sta->addr, node->bssid))
 				continue;
+			if (!telemetry_page_take(&up)) {
+				if (up.more)
+					break;
+				continue;
+			}
 			t = blobmsg_open_table(b, NULL);
 			blobmsg_printf(b, "mac", MAC_ADDR_FMT, MAC_ADDR_DATA(si->sta->addr));
 			blobmsg_add_string(b, "direction", "uplink");
@@ -614,14 +681,42 @@ void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
 			blobmsg_add_u8(b, "steering_eligible", false);
 			blobmsg_close_table(b, t);
 		}
+		if (up.more)
+			break;
 	}
 	blobmsg_close_array(b, a);
 	a = blobmsg_open_array(b, "downlink");
 	list_for_each_entry(mr, &measurements, list) {
-		telemetry_sample_dump(b, mr, MEAS_SOURCE_BEACON, now);
-		telemetry_sample_dump(b, mr, MEAS_SOURCE_LINK, now);
+		for (source = 0; source < MEAS_SOURCE_COUNT; source++) {
+			const struct usteer_telemetry_sample *s = &mr->samples[source];
+			if (!s->present || !telemetry_query_match(&q, mr->sta->addr, s->target_bssid))
+				continue;
+			if (!telemetry_page_take(&down)) {
+				if (down.more)
+					break;
+				continue;
+			}
+			telemetry_sample_dump(b, mr, source, now);
+		}
+		if (down.more)
+			break;
 	}
 	blobmsg_close_array(b, a);
+	t = blobmsg_open_table(b, "pagination");
+	blobmsg_add_u32(b, "limit_per_array", q.limit);
+	blobmsg_add_u32(b, "max_limit_per_array", USTEER_TELEMETRY_MAX_LIMIT);
+	blobmsg_add_string(b, "consistency", "live_best_effort");
+	blobmsg_add_string(b, "bssid_filter_scope", "uplink_ap_downlink_target_request_receiver");
+	telemetry_page_dump(b, "uplink", &up);
+	telemetry_page_dump(b, "downlink", &down);
+	telemetry_page_dump(b, "requests", &requests);
+	blobmsg_close_table(b, t);
+}
+
+void usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
+{
+	const struct usteer_telemetry_query q = { .limit = USTEER_TELEMETRY_DEFAULT_LIMIT };
+	usteer_telemetry_dump_query(b, now, &q);
 }
 
 void

@@ -27,6 +27,15 @@ static inline bool usteer_report_has(const struct usteer_report_metadata *m,
 	return !!(m->present & (1U << field));
 }
 
+/* Per-array serialization limits; pagination is a best-effort live view. */
+#define USTEER_TELEMETRY_DEFAULT_LIMIT 16U
+#define USTEER_TELEMETRY_MAX_LIMIT 32U
+struct usteer_telemetry_query {
+	uint32_t limit, uplink_offset, downlink_offset, request_offset;
+	bool filter_mac, filter_bssid;
+	uint8_t mac[6], bssid[6];
+};
+
 #define USTEER_REQUEST_CAPACITY 128
 #define USTEER_TARGET_INTERVAL_MS 60000U
 #define USTEER_LINK_WINDOW_MS 5000U
