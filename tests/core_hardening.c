@@ -53,6 +53,48 @@ static void caps(struct sta_info *si, int kind)
 	}
 	blob_buf_free(&msg);
 }
+/* Deterministic structured mutations, with an exact allocated input extent.
+ * The outer blob stays well-formed for dispatcher tests; the inner fields
+ * may be truncated, invalid, duplicated or arbitrary. Not exhaustive fuzzing. */
+static void mutation_tests(struct usteer_local_node *ln)
+{
+	static const struct blobmsg_policy policy[] = {
+		{ "address", BLOBMSG_TYPE_STRING }, { "freq", BLOBMSG_TYPE_INT32 },
+	};
+	struct blob_buf seed = {}, message = {};
+	struct blob_attr *tb[2];
+	uint32_t state = 0x5a6f1234;
+	unsigned int i, j, len, used;
+	uint8_t *buf;
+	blob_buf_init(&seed, 0);
+	blobmsg_add_string(&seed, "address", "02:00:00:00:00:01");
+	blobmsg_add_u32(&seed, "freq", 2462);
+	len = blob_len(seed.head);
+	for (i = 0; i < 4096; i++) {
+		used = i % 4 == 0 ? i % (len + 1) : len;
+		buf = malloc(used ? used : 1);
+		assert(buf);
+		memcpy(buf, blob_data(seed.head), used);
+		for (j = 0; used && j < 1 + i % 4; j++) {
+			state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+			buf[state % used] ^= (uint8_t)(state >> 8);
+		}
+		(void)usteer_parse_fields(policy, 2, tb, buf, used);
+		/* Use a valid parent header with an exact padded child extent. */
+		if (used && used % 4 == 0) {
+			blob_buf_init(&message, 0);
+			assert(blob_put_raw(&message, buf, used));
+			(void)usteer_handle_event(NULL, &ln->ev.obj, NULL,
+				i % 3 == 0 ? "probe" : i % 3 == 1 ? "beacon-report" : "link-measurement-report",
+				message.head);
+			usteer_sta_node_cleanup(&ln->node);
+		}
+		free(buf);
+	}
+	blob_buf_free(&message);
+	blob_buf_free(&seed);
+	puts("PASS: 4096 bounded deterministic malformed-field mutations and notification dispatch");
+}
 int main(void)
 {
 	struct usteer_local_node ln = {};
@@ -138,6 +180,12 @@ int main(void)
 	blob_buf_free(&msg);
 	usteer_sta_node_cleanup(&ln.node);
 	assert(!usteer_sta_get(mac, false));
+	/* IDLE does not imply there is no scheduled start callback. */
+	ln.req_timer.cb = usteer_local_node_state_next;
+	assert(!uloop_timeout_set(&ln.req_timer, 1000));
+	usteer_local_node_state_reset(&ln);
+	assert(!ln.req_timer.pending);
+	mutation_tests(&ln);
 	uloop_done();
 	puts("PASS: real station lifecycle, allocation failure, invalid event, capability reset, BTM queue bound and duplicate rejection");
 	return 0;

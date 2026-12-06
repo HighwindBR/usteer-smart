@@ -96,10 +96,25 @@ netifd_status_cb(struct ubus_request *req, int type, struct blob_attr *msg)
 	int rem;
 
 	ln = container_of(req, struct usteer_local_node, netifd.req);
-	ln->netifd.req_pending = false;
-
+	/* DATA is not terminal: STATUS may arrive much later. */
+	if (!msg)
+		return;
 	blobmsg_for_each_attr(cur, msg, rem)
 		netifd_parse_radio(ln, cur);
+}
+
+static void netifd_complete_cb(struct ubus_request *req, int ret)
+{
+	struct usteer_local_node *ln = container_of(req, struct usteer_local_node, netifd.req);
+	ln->netifd.req_pending = false;
+}
+
+static void netifd_cancel(struct usteer_local_node *ln)
+{
+	if (!ln->netifd.req_pending)
+		return;
+	ubus_abort_request(ubus_ctx, &ln->netifd.req);
+	ln->netifd.req_pending = false;
 }
 
 static void netifd_update_node(struct usteer_node *node)
@@ -111,17 +126,18 @@ static void netifd_update_node(struct usteer_node *node)
 	if (ln->netifd.status_complete)
 		return;
 
-	if (ln->netifd.req_pending)
-		ubus_abort_request(ubus_ctx, &ln->netifd.req);
+	netifd_cancel(ln);
 
 	if (ubus_lookup_id(ubus_ctx, "network.wireless", &id))
 		return;
 
 	blob_buf_init(&b, 0);
-	ubus_invoke_async(ubus_ctx, id, "status", b.head, &ln->netifd.req);
+	if (ubus_invoke_async(ubus_ctx, id, "status", b.head, &ln->netifd.req))
+		return;
 	ln->netifd.req.data_cb = netifd_status_cb;
-	ubus_complete_request_async(ubus_ctx, &ln->netifd.req);
+	ln->netifd.req.complete_cb = netifd_complete_cb;
 	ln->netifd.req_pending = true;
+	ubus_complete_request_async(ubus_ctx, &ln->netifd.req);
 }
 
 static void netifd_init_node(struct usteer_node *node)
@@ -138,8 +154,7 @@ static void netifd_free_node(struct usteer_node *node)
 	struct usteer_local_node *ln;
 
 	ln = container_of(node, struct usteer_local_node, node);
-	if (ln->netifd.req_pending)
-		ubus_abort_request(ubus_ctx, &ln->netifd.req);
+	netifd_cancel(ln);
 }
 
 static struct usteer_node_handler netifd_handler = {

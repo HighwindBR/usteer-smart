@@ -100,6 +100,17 @@ cc "${core_flags[@]}" -no-pie "$repo/tests/core_hardening.c" "$work/core-main.o"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
     "$work/core-hardening" | tee "$out/core-hardening-test.log"
 
+# Same instrumented native daemon sources, with netifd included by the fixture.
+reentrant_sources=()
+for src in "${core_sources[@]}"; do
+    [[ "$src" == "$repo/netifd.c" ]] || reentrant_sources+=("$src")
+done
+cc "${core_flags[@]}" -no-pie "$repo/tests/ubus_reentrancy.c" "$work/core-main.o" \
+    "$repo/local_node.c" "${reentrant_sources[@]}" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--gc-sections \
+    -lubus -lubox -lblobmsg_json -ljson-c -o "$work/ubus-reentrancy"
+sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/tests/reentrancy_lab.py" "$work" "$out"
+
 # ubusd ACL authorization expects uid 0 for unrestricted configuration calls.
 # Private socket, empty ACL directory, no hostapd, no connection to a live OpenWrt.
 sudo env LD_LIBRARY_PATH="$prefix/lib" UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \

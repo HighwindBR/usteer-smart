@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=usteer-ng
 # Lab package version, not an upstream release tag.
 PKG_VERSION:=0.2.0
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 PKG_LICENSE:=GPL-2.0-only
 PKG_BUILD_DEPENDS:=libpcap
 PKG_BUILD_PARALLEL:=1

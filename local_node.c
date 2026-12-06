@@ -42,11 +42,10 @@ static char *node_up_script;
 static void
 usteer_local_node_state_reset(struct usteer_local_node *ln)
 {
-	if (ln->req_state == REQ_IDLE)
-		return;
-
-	ubus_abort_request(ubus_ctx, &ln->req);
+	/* A start timer may be pending while req_state is still IDLE. */
 	uloop_timeout_cancel(&ln->req_timer);
+	if (ln->req_state != REQ_IDLE)
+		ubus_abort_request(ubus_ctx, &ln->req);
 	ln->req_state = REQ_IDLE;
 }
 
@@ -448,6 +447,14 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 	int n_assoc = 0;
 	int rem;
 
+	/* Reject a malformed client snapshot before marking existing stations. */
+	blobmsg_for_each_attr(cur, cl, rem) {
+		if (!blobmsg_check_attr_len(cur, true, rem) ||
+		    blobmsg_type(cur) != BLOBMSG_TYPE_TABLE)
+			return;
+	}
+	if (rem)
+		return;
 	usteer_update_time();
 
 	list_for_each_entry(si, &node->sta_info, node_list) {
@@ -645,8 +652,11 @@ static void
 usteer_local_node_state_next(struct uloop_timeout *timeout)
 {
 	struct usteer_local_node *ln;
+	int ret;
 
 	ln = container_of(timeout, struct usteer_local_node, req_timer);
+	if (ln->node.disabled)
+		return;
 
 	ln->req_state++;
 	if (ln->req_state >= __REQ_MAX) {
@@ -657,24 +667,28 @@ usteer_local_node_state_next(struct uloop_timeout *timeout)
 	blob_buf_init(&b, 0);
 	switch (ln->req_state) {
 	case REQ_CLIENTS:
-		ubus_invoke_async(ubus_ctx, ln->obj_id, "get_clients", b.head, &ln->req);
+		ret = ubus_invoke_async(ubus_ctx, ln->obj_id, "get_clients", b.head, &ln->req);
 		ln->req.data_cb = usteer_local_node_list_cb;
 		break;
 	case REQ_STATUS:
-		ubus_invoke_async(ubus_ctx, ln->obj_id, "get_status", b.head, &ln->req);
+		ret = ubus_invoke_async(ubus_ctx, ln->obj_id, "get_status", b.head, &ln->req);
 		ln->req.data_cb = usteer_local_node_status_cb;
 		break;
 	case REQ_RRM_SET_LIST:
 		usteer_local_node_prepare_rrm_set(ln);
-		ubus_invoke_async(ubus_ctx, ln->obj_id, "rrm_nr_set", b.head, &ln->req);
+		ret = ubus_invoke_async(ubus_ctx, ln->obj_id, "rrm_nr_set", b.head, &ln->req);
 		ln->req.data_cb = NULL;
 		break;
 	case REQ_RRM_GET_OWN:
-		ubus_invoke_async(ubus_ctx, ln->obj_id, "rrm_nr_get_own", b.head, &ln->req);
+		ret = ubus_invoke_async(ubus_ctx, ln->obj_id, "rrm_nr_get_own", b.head, &ln->req);
 		ln->req.data_cb = usteer_local_node_rrm_nr_cb;
 		break;
 	default:
-		break;
+		return;
+	}
+	if (ret) {
+		ln->req_state = REQ_IDLE;
+		return;
 	}
 	ln->req.complete_cb = usteer_local_node_req_cb;
 	ubus_complete_request_async(ubus_ctx, &ln->req);
@@ -836,6 +850,8 @@ usteer_check_node_enabled(struct usteer_local_node *ln)
 	if (ssid_disabled) {
 		MSG(INFO, "Disconnecting from local node %s\n", usteer_node_name(&ln->node));
 		usteer_local_node_state_reset(ln);
+		uloop_timeout_cancel(&ln->bss_tm_queries_timeout);
+		usteer_local_node_pending_bss_tm_free(ln);
 		usteer_sta_node_cleanup(&ln->node);
 		usteer_measurement_report_node_cleanup(&ln->node);
 		uloop_timeout_cancel(&ln->update);
