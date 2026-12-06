@@ -188,6 +188,46 @@ static bool telemetry_possible_repeat(const struct usteer_telemetry_sample *s,
 		s->rcpi == rcpi && s->rsni == rsni;
 }
 
+/* Keep a short exact-signature history independent of AP context. A delayed
+ * old signature must not acquire the newer AP/association generation. */
+static void telemetry_remember_beacon(struct usteer_measurement_report *mr,
+	const struct usteer_telemetry_sample *s)
+{
+	struct usteer_beacon_signature *p;
+	if (!s->present || s->metadata.malformed ||
+	    !usteer_report_has(&s->metadata, REPORT_START_TIME) ||
+	    !s->metadata.value[REPORT_START_TIME] ||
+	    !usteer_report_has(&s->metadata, REPORT_CHANNEL) ||
+	    !usteer_report_has(&s->metadata, REPORT_DURATION))
+		return;
+	p = &mr->previous_beacon[mr->previous_beacon_next];
+	*p = (struct usteer_beacon_signature){
+		.present = true, .metadata = s->metadata, .rcpi = s->rcpi, .rsni = s->rsni
+	};
+	memcpy(p->receiver_bssid, s->receiver_bssid, 6);
+	memcpy(p->target_bssid, s->target_bssid, 6);
+	mr->previous_beacon_next = (mr->previous_beacon_next + 1) % USTEER_BEACON_PREVIOUS_CAPACITY;
+}
+
+static bool telemetry_displaced_repeat(const struct usteer_measurement_report *mr,
+	const struct usteer_report_metadata *m, const struct usteer_node *receiver,
+	const struct usteer_node *target, uint16_t rcpi, uint16_t rsni)
+{
+	unsigned int i;
+	if (!m || m->malformed)
+		return false;
+	for (i = 0; i < USTEER_BEACON_PREVIOUS_CAPACITY; i++) {
+		const struct usteer_beacon_signature *p = &mr->previous_beacon[i];
+		if (p->present && p->rcpi == rcpi && p->rsni == rsni &&
+		    p->metadata.present == m->present &&
+		    !memcmp(p->metadata.value, m->value, sizeof(m->value)) &&
+		    !memcmp(p->receiver_bssid, receiver->bssid, 6) &&
+		    !memcmp(p->target_bssid, target->bssid, 6))
+			return true;
+	}
+	return false;
+}
+
 /* IDs are unique across observed node lifetimes within this daemon. On
  * exhaustion fail closed (zero), rather than reuse an old generation. */
 static uint64_t context_sequence;
@@ -292,6 +332,16 @@ usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 			s->last_received_ms = timestamp;
 		return mr;
 	}
+	if (source == MEAS_SOURCE_BEACON) {
+		if (telemetry_displaced_repeat(mr, metadata, receiver, target, rcpi, rsni)) {
+			if (mr->displaced_repeat_count != UINT32_MAX)
+				mr->displaced_repeat_count++;
+			if (timestamp > mr->last_displaced_repeat_ms)
+				mr->last_displaced_repeat_ms = timestamp;
+			return mr;
+		}
+		telemetry_remember_beacon(mr, s);
+	}
 	s->possible_repeat = false;
 	s->possible_repeat_count = 0;
 	if (metadata)
@@ -348,6 +398,7 @@ static void telemetry_quality_dump(struct blob_buf *b, struct usteer_measurement
 		{ QUALITY_RCPI_CENSORED, "censored_rcpi" },
 		{ QUALITY_RSNI_ZERO, "rsni_zero_ambiguous" },
 		{ QUALITY_RSNI_UNAVAILABLE, "rsni_unavailable" },
+		{ QUALITY_RSNI_CENSORED, "censored_rsni" },
 		{ QUALITY_METADATA, "insufficient_or_malformed_metadata" },
 		{ QUALITY_REPORT_FLAGS, "nonzero_report_mode" },
 		{ QUALITY_REPEAT, "possible_repeat" },
@@ -443,6 +494,12 @@ static void telemetry_sample_dump(struct blob_buf *b, struct usteer_measurement_
 	if (now >= s->last_received_ms)
 		blobmsg_add_u64(b, "last_receive_age_ms", now - s->last_received_ms);
 	blobmsg_add_u32(b, "possible_repeat_count", s->possible_repeat_count);
+	if (source == MEAS_SOURCE_BEACON) {
+		blobmsg_add_u32(b, "previous_beacon_capacity", USTEER_BEACON_PREVIOUS_CAPACITY);
+		blobmsg_add_u32(b, "displaced_possible_repeat_count", mr->displaced_repeat_count);
+		if (mr->displaced_repeat_count)
+			blobmsg_add_u64(b, "last_displaced_possible_repeat_ms", mr->last_displaced_repeat_ms);
+	}
 	/* Reception timestamp is not the measurement timestamp (table cache, etc.). */
 	blobmsg_add_u8(b, "receive_time_valid", now >= s->received_ms);
 	if (now >= s->received_ms)

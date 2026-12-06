@@ -105,6 +105,15 @@ struct usteer_telemetry_sample {
 	struct usteer_correlation correlation;
 };
 
+/* Two displaced beacon signatures per existing STA/target. Exact metadata
+ * equality is only a possible repeat, not a frame identity. No allocations. */
+#define USTEER_BEACON_PREVIOUS_CAPACITY 2U
+struct usteer_beacon_signature {
+	struct usteer_report_metadata metadata;
+	uint8_t receiver_bssid[6], target_bssid[6], rcpi, rsni;
+	bool present;
+};
+
 /* Quality dimensions, not an additive confidence score. */
 enum usteer_quality_flag {
 	QUALITY_STALE = 1U << 0,
@@ -121,7 +130,8 @@ enum usteer_quality_flag {
 	QUALITY_TARGET = 1U << 11,
 	QUALITY_SOURCE = 1U << 12,
 	QUALITY_REPORT_FREQUENCY = 1U << 13,
-	QUALITY_RECEIVER_CONTEXT = 1U << 14
+	QUALITY_RECEIVER_CONTEXT = 1U << 14,
+	QUALITY_RSNI_CENSORED = 1U << 15
 };
 /* Only unambiguous global 20 MHz classes in the initial supported scope.
  * Do not guess primary frequencies from 80/160 MHz center-channel classes

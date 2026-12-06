@@ -250,6 +250,35 @@ int main(void)
 	usteer_telemetry_dump_query(&b, current_time + 30200, &q);
 	json = blobmsg_format_json(b.head, true);
 	assert(json); puts(json); free(json); blob_buf_free(&b);
+	/* A->B->A must not replace B, refresh its age or count a new request
+	 * observation. A's previous signature survives an AP generation change. */
+	struct usteer_report_metadata a_meta = beacon_meta;
+	beacon_meta.value[REPORT_START_TIME]++;
+	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
+		139, 0, current_time + 30201, &beacon_meta) == mr);
+	usteer_telemetry_context_changed(&target);
+	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
+		138, 0, current_time + 30202, &a_meta) == mr);
+	assert(mr->samples[MEAS_SOURCE_BEACON].rcpi == 139);
+	assert(mr->samples[MEAS_SOURCE_BEACON].received_ms == current_time + 30201);
+	assert(mr->samples[MEAS_SOURCE_BEACON].target_context != target.telemetry_context);
+	assert(mr->displaced_repeat_count == 1 && mr->last_displaced_repeat_ms == current_time + 30202);
+	assert(mr->rcpi == 138); /* Legacy projection still accepts the notification. */
+	blob_buf_init(&b, 0);
+	usteer_telemetry_dump(&b, current_time + 30203);
+	json = blobmsg_format_json(b.head, true);
+	assert(json); puts(json); free(json); blob_buf_free(&b);
+	/* A signature older than the two displaced slots is not detectable. */
+	beacon_meta.value[REPORT_START_TIME]++;
+	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
+		140, 0, current_time + 30204, &beacon_meta) == mr);
+	beacon_meta.value[REPORT_START_TIME]++;
+	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
+		141, 0, current_time + 30205, &beacon_meta) == mr);
+	assert(usteer_telemetry_add(&sta, &target, &target, MEAS_SOURCE_BEACON,
+		138, 0, current_time + 30206, &a_meta) == mr);
+	assert(mr->samples[MEAS_SOURCE_BEACON].rcpi == 138);
+	assert(mr->displaced_repeat_count == 1);
 	usteer_measurement_report_node_cleanup(&target);
 	assert(list_empty(&sta.measurements) && list_empty(&target.measurements));
 	uloop_done();

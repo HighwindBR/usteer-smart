@@ -55,6 +55,9 @@ int main(void)
 	assert(usteer_quality_flags(&temp, MEAS_SOURCE_BEACON, 13000, 120000, true, true) & QUALITY_RCPI_CENSORED);
 	temp.rcpi = 220;
 	assert(usteer_quality_flags(&temp, MEAS_SOURCE_BEACON, 13000, 120000, true, true) & QUALITY_RCPI_CENSORED);
+	temp = l; temp.rsni = 254;
+	assert(usteer_quality_flags(&temp, MEAS_SOURCE_LINK, 13000, 120000, true, true) == QUALITY_RSNI_CENSORED);
+	assert(!usteer_calibration_compare(&b, &temp, bf, 0).comparable);
 	temp = b; temp.rsni = 255;
 	assert(usteer_quality_flags(&temp, MEAS_SOURCE_BEACON, 13000, 120000, true, true) & QUALITY_RSNI_UNAVAILABLE);
 	temp = b; temp.metadata.malformed = true;

@@ -23,6 +23,8 @@ uint32_t usteer_quality_flags(const struct usteer_telemetry_sample *s,
 		flags |= QUALITY_RSNI_ZERO;
 	else if (s->rsni == 255)
 		flags |= QUALITY_RSNI_UNAVAILABLE;
+	else if (s->rsni == 254)
+		flags |= QUALITY_RSNI_CENSORED;
 	if (m->malformed)
 		flags |= QUALITY_METADATA;
 	if (source == MEAS_SOURCE_BEACON) {
@@ -70,7 +72,7 @@ struct usteer_calibration_evidence usteer_calibration_compare(
 	/* Only ambiguity of RSNI=0 is permitted for the beacon under study. */
 	if (!beacon->present || !link->present ||
 	    beacon_flags != QUALITY_RSNI_ZERO || link_flags ||
-	    beacon->rsni != 0 || !link->rsni || link->rsni == 255 ||
+	    beacon->rsni != 0 || !link->rsni || link->rsni >= 254 ||
 	    beacon->rcpi == 0 || beacon->rcpi >= 220 ||
 	    link->rcpi == 0 || link->rcpi >= 220 ||
 	    memcmp(beacon->receiver_bssid, beacon->target_bssid, 6) ||

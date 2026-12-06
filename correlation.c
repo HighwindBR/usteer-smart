@@ -110,7 +110,8 @@ void usteer_request_observe(uint64_t id, bool flagged)
 	uint32_t i;
 	for (i = 0; i < count; i++) {
 		struct usteer_measurement_request *r = &history[(next + USTEER_REQUEST_CAPACITY - count + i) % USTEER_REQUEST_CAPACITY];
-		if (r->id != id || !r->directed || r->invalidated || r->ap_context_invalidated)
+		if (r->id != id || !r->directed || !r->rpc_complete || r->rpc_status ||
+		    r->invalidated || r->ap_context_invalidated)
 			continue;
 		if (r->compatible_reports != UINT32_MAX)
 			r->compatible_reports++;

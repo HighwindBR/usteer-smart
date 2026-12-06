@@ -2,7 +2,7 @@ import json
 import sys
 with open(sys.argv[1]) as f:
     values = [json.loads(line) for line in f if line.startswith("{")]
-assert len(values) == 12
+assert len(values) == 13
 d = values[0]
 assert d["schema_version"] == 1 and d["mode"] == "observation_only"
 assert d["uplink_collection_ttl_ms"] == 3000
@@ -113,7 +113,7 @@ def assert_page(d, key, offset, count, more):
     assert p['offset'] == offset and p['returned'] == count and p['has_more'] == more
     assert (p.get('next_offset') == offset + count) if more else ('next_offset' not in p)
 
-first, second, filtered, absent, full, end = values[6:]
+first, second, filtered, absent, full, end = values[6:12]
 assert first['pagination']['limit_per_array'] == 1
 assert first['pagination']['consistency'] == 'live_best_effort'
 for k in ('uplink', 'downlink', 'requests'):
@@ -137,3 +137,12 @@ assert end['request_history']['requests'][-1]['id'] == 132
 assert_page(end, 'uplink', 100, 0, False)
 assert_page(end, 'downlink', 100, 0, False)
 print('PASS: independent bounded pages, matching filters, ring limits and empty tails')
+
+replay = next(s for s in values[12]['downlink'] if s['source'] == 'beacon_report')
+assert replay['rcpi_raw'] == 139 and replay['receive_age_ms'] == 2
+assert replay['previous_beacon_capacity'] == 2
+assert replay['displaced_possible_repeat_count'] == 1
+assert replay['last_displaced_possible_repeat_ms'] == 1030202
+assert replay['target_context_at_receive'] != replay['target_context_current']
+assert not replay['steering_eligible']
+print('PASS: displaced beacon repeat retains newer evidence and observed context')

@@ -91,7 +91,7 @@ def candidate_tests():
             and c["roam_scan_snr"] == 0, "candidate safe defaults", config=c)
     before = seed()
     d = rpc("get_diagnostics")
-    require(d["version"] == "0.2.0-r12" and d["schema_version"] == 1
+    require(d["version"] == "0.2.0-r13" and d["schema_version"] == 1
             and d["history_capacity"] == 128 and d["history"] == []
             and d["clients"] == [] and all(v == 0 for v in d["counters"].values()),
             "diagnostic schema and empty state", diagnostics=d)
@@ -145,7 +145,7 @@ def candidate_tests():
     rpc("set_config", {"local_mode": True, "ssid_list": ["bad"], "aggressiveness": 99}, expect_ok=False)
     require(cfg() == expected, "invalid full reset does not mutate existing config")
     p = subprocess.run([str(work / "duplicate"), str(socket)], capture_output=True, text=True, timeout=5)
-    require(p.returncode == 0, "binary duplicate RPC rejected", stdout=p.stdout, stderr=p.stderr)
+    require(p.returncode == 0, "binary duplicate config and telemetry RPCs rejected", stdout=p.stdout, stderr=p.stderr)
     require(cfg() == expected, "duplicate rejection leaves config unchanged")
     rpc("update_config", {"ssid_list": [], "aggressiveness_mac_list": [], "event_log_types": []})
     after = cfg()

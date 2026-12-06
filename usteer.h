@@ -344,6 +344,9 @@ struct usteer_measurement_report {
 	uint8_t rsni;
 	/* Separate fixed slots; legacy fields above retain their original semantics. */
 	struct usteer_telemetry_sample samples[MEAS_SOURCE_COUNT];
+	struct usteer_beacon_signature previous_beacon[USTEER_BEACON_PREVIOUS_CAPACITY];
+	uint32_t previous_beacon_next, displaced_repeat_count;
+	uint64_t last_displaced_repeat_ms;
 };
 
 extern struct ubus_context *ubus_ctx;
