@@ -389,10 +389,18 @@ static void test_local_mode_transition(void)
     assert(reload_timer.pending);
     /* The timer must really dispatch, without another config reload.
      * Shorten its deadline only in the loopback-only lab. */
+    fail_socket = true;
     assert(!uloop_timeout_set(&reload_timer, 1));
     uloop_run_timeout(100);
-    assert(socket_calls == 2 && remote_fd.fd >= 0 && remote_fd.registered);
+    assert(socket_calls == 2 && !fail_socket && remote_fd.fd == -1);
+    assert(!remote_fd.registered && reload_timer.pending);
+    assert(!uloop_timeout_set(&reload_timer, 1));
+    uloop_run_timeout(100);
+    assert(socket_calls == 3 && remote_fd.fd >= 0 && remote_fd.registered);
     assert(remote_timer.pending && !reload_timer.pending);
+    puts("PASS: repeated bind failure and autonomous retry recover transport");
+    assert(!usteer_interface_init());
+    assert(socket_calls == 4 && remote_fd.registered && !reload_timer.pending);
     assert(list_empty(&remote_nodes) && avl_is_empty(&remote_hosts));
     seq = msg_seq;
     usteer_send_sta_update(&si);
@@ -411,6 +419,17 @@ static void test_local_mode_transition(void)
     assert(remote_fd.fd == -1 && !remote_timer.pending);
     interface_recv_msg(&iface, "127.0.0.1", packet.head, blob_pad_len(packet.head));
     assert(list_empty(&remote_nodes) && avl_is_empty(&remote_hosts));
+    /* Local mode must cancel a retry which is still pending. */
+    config.local_mode = false;
+    fail_socket = true;
+    assert(!usteer_interface_init());
+    assert(socket_calls == 5 && reload_timer.pending && remote_fd.fd == -1);
+    config.local_mode = true;
+    assert(!usteer_interface_init());
+    assert(!reload_timer.pending && !remote_timer.pending && remote_fd.fd == -1);
+    uloop_run_timeout(20);
+    assert(socket_calls == 5 && !remote_fd.registered);
+    puts("PASS: local mode cancels remote retry without reopening transport");
     local_id = id;
     blob_buf_free(&packet);
     blob_buf_free(&announcement);

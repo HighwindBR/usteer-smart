@@ -38,6 +38,7 @@ static uint32_t local_id;
 static struct uloop_fd remote_fd = { .fd = -1 };
 static struct uloop_timeout remote_timer;
 static struct uloop_timeout reload_timer;
+#define REMOTE_BIND_RETRY_MS 30000
 
 static struct blob_buf buf;
 static uint32_t msg_seq;
@@ -851,11 +852,18 @@ static void usteer_reload_timer(struct uloop_timeout *t) {
 		remote_fd.cb = interface_recv_v4;
 	}
 
-	if (remote_fd.fd < 0)
-		return;
-
-	if (uloop_fd_add(&remote_fd, ULOOP_READ))
+	if (remote_fd.fd >= 0) {
+		if (!uloop_fd_add(&remote_fd, ULOOP_READ))
+			return;
 		remote_transport_close();
+	}
+
+	/* Keep one bounded retry pending after a transient bind/register
+	 * failure. Interface changes can expedite it; local mode and
+	 * explicit configuration reload cancel it before reinitialization. */
+	fprintf(stderr, "usteer: remote transport unavailable; retry in %d ms\n",
+		REMOTE_BIND_RETRY_MS);
+	uloop_timeout_set(&reload_timer, REMOTE_BIND_RETRY_MS);
 }
 
 int usteer_interface_init(void)
