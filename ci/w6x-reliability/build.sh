@@ -92,3 +92,35 @@ python3 "$repo/tools/w6x/rc2-artifact-gate.py" capture "$out" --commit "$base" -
 python3 "$repo/tools/w6x/rc2-artifact-gate.py" verify "$out" --commit "$base" --version "$version"
 # The only package swaps are in a newly created scratch root under /tmp.
 bash "$repo/tools/w6x/rc2-sandbox-transaction.sh" "$apk_bin" "$candidate_pkg" "$out"
+
+# RC2.18: rebuild original 0.0.1-r1 from pinned source in the same SDK.
+old_source=081a655bbcb97964481c593eb461ece6e7823e1e
+git -C "$repo" cat-file -e "$old_source^{commit}"
+git -C "$repo" archive --format=tar "$old_source" > "$work/reference.tar"
+mkdir -p "$out/rc218-old"
+printf '%s\n' "$old_source" > "$out/rc218-old/source-commit.txt"
+cd "$work/sdk"
+make package/usteer-ng/clean V=s > "$out/rc218-old/clean.log" 2>&1
+rm -rf package/usteer-ng/src
+mkdir package/usteer-ng/src
+cp "$repo/ci/w6x/Makefile" package/usteer-ng/Makefile
+tar -xf "$work/reference.tar" -C package/usteer-ng/src
+make defconfig > "$out/rc218-old/defconfig.log" 2>&1
+make -j2 package/usteer-ng/compile V=s > "$out/rc218-old/compile.log" 2>&1
+test "$(find bin -type f -name 'usteer-ng-0.0.1-r1.apk' | wc -l)" -eq 1
+old_ref="$(find bin -type f -name 'usteer-ng-0.0.1-r1.apk' -print -quit)"
+old_apk="$out/rc218-old/usteer-ng-0.0.1-r1.apk"
+cp "$old_ref" "$old_apk"
+sha256sum "$old_apk" > "$out/rc218-old/apk.sha256"
+old_elf="$(find build_dir -type f -path '*/usteer-ng-0.0.1/.pkgdir/usteer-ng/sbin/usteerd' -print -quit)"
+if [ -z "$old_elf" ]; then
+    old_elf="$(find build_dir -type f -path '*/usteer-ng-0.0.1/usteerd' -print -quit)"
+fi
+test -f "$old_elf"
+sha256sum "$old_elf" > "$out/rc218-old/elf.sha256"
+printf '%s  %s\n' \
+  '9cae5d8dcc9e06f5330732c78a73f077363386c8852fcd8a4db70919705561ec' \
+  "$old_elf" | sha256sum -c -
+echo 'PASS: rebuilt old reference daemon matches read-only W6x ELF SHA-256'
+bash "$repo/tools/w6x/rc218-same-name-lab.sh" \
+  "$apk_bin" "$old_apk" "$out/usteer-ng-0.2.0-r21.apk" "$out"

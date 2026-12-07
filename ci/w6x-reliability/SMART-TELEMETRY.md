@@ -149,3 +149,7 @@ Add HMAC-SHA256 authenticated v2 journal records checked on every supervisor CLI
 ## RC2.17 — real build ABI evidence gate and privacy-minimized inventory (r21 unchanged)
 
 RC2.16 workflow #37 succeeded. Add offline ELF/APK consistency gate for seven SONAMEs, six direct declared dependencies and the pinned OpenWrt libc to libgcc1 transitive expectation, with strict negative fixtures and hashed report inclusion in the unsigned lab manifest. Provide optional manually run read-only OpenWrt inventory script, syntax-checked in CI but never executed on the router by this workflow. Existing lab rollback uses synthetic old APK and ABI stubs; full target package and physical validation, independent audit and authorization remain pending.
+
+## RC2.18 — read-only device inventory drives real-source same-name model
+
+The real W6x already runs usteer-ng-0.0.1-r1, not official usteer. It has virtual usteer and package-identity-pinned usteer-ng world entries, and a LuCI reverse dependency. Rebuild original source 0.0.1-r1 using pinned SDK, verify its ELF hash against live read-only inventory, and rehearse a same-package-name 0.0.1-r1 to 0.2.0-r21 solver operation in a disposable scratch root containing six synthetic ABI providers and a synthetic LuCI dependent. Compare original package set, files and world after rollback if solver permits, or preserve a precise BLOCKED conclusion if it refuses. The authentic original on-device APK bytes and full database are NOT obtained. No production changes.
