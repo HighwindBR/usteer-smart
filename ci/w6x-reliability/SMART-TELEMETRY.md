@@ -113,3 +113,7 @@ RC2.12 workflow 47737359677 passed integration and built the ARM candidate, but 
 ## RC2.12.2 — apk command-option separation
 
 Workflow 47737860230 passed integration and compiled the ARM candidate but the scratch-root script failed because apk info does not accept --no-scripts/--no-commit-hooks as global flags. Restrict these flags to add transactions through a txn helper; keep read-only info calls separate. The sandbox still uses --root, --no-network and usermode. Repeat CI; not an authorization to install on hardware.
+
+## RC2.12.3 — normal resolver against six synthetic dependency packages
+
+RC2.12.2 workflow 47738528324 compiled the ARM APK, but its forced-broken-world scratch test only purged the synthetic older package, leaving the candidate absent. Improve the fixture to add separately packaged synthetic stubs for six precise dependency names recorded by the real APK (libc, libubox20260213, libubus20251202, libblobmsg-json20260213, libjson-c5, libnl-tiny1). Remove all --force-broken-world flags: both install and rollback must be selected by the normal offline APK resolver in the disposable usermode root. Package-set expectations include the six synthetic dependencies and unrelated keeper; no physical router tests or actual library compatibility claimed.
