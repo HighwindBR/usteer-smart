@@ -7,6 +7,29 @@
 #include <fcntl.h>
 
 static bool fail_calloc, fail_strdup;
+static bool fail_socket;
+static unsigned int socket_calls;
+
+/* Use a real UDP descriptor bound exclusively to loopback, with an
+ * ephemeral port. Never open the daemon's wildcard network listener. */
+int __wrap_usock(int type, const char *host, const char *service)
+{
+    struct sockaddr_in addr = { .sin_family = AF_INET,
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    int fd;
+    (void)host; (void)service;
+    assert(type & USOCK_IPV4ONLY);
+    socket_calls++;
+    if (fail_socket) {
+        fail_socket = false;
+        errno = EADDRINUSE;
+        return -1;
+    }
+    fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    assert(fd >= 0);
+    assert(!bind(fd, (struct sockaddr *)&addr, sizeof(addr)));
+    return fd;
+}
 static unsigned int realloc_calls, fail_realloc_at;
 void *__real_calloc(size_t n, size_t size);
 void *__wrap_calloc(size_t n, size_t size)
@@ -352,6 +375,41 @@ static void test_local_mode_transition(void)
     blob_buf_free(&buf);
     puts("PASS: local mode purges remote nodes and empty hosts; repeated shutdown is idle");
     puts("PASS: local mode transition closes transport and cancels timers");
+
+    /* Reactivate via actual init/reload code; only socket binding replaced. */
+    config.ipv6 = false;
+    config.local_mode = false;
+    fail_socket = true;
+    (void)usteer_interface_init();
+    assert(socket_calls == 1 && !fail_socket && remote_fd.fd == -1);
+    assert(!remote_fd.registered);
+    assert(remote_timer.pending);
+    assert(!usteer_interface_init());
+    assert(socket_calls == 2 && remote_fd.fd >= 0 && remote_fd.registered);
+    assert(remote_timer.pending && !reload_timer.pending);
+    assert(list_empty(&remote_nodes) && avl_is_empty(&remote_hosts));
+    seq = msg_seq;
+    usteer_send_sta_update(&si);
+    assert(msg_seq == seq + 1);
+    /* Valid synthetic announcement is accepted only after reactivation. */
+    struct interface iface = {};
+    iface.node.avl.key = "lab-loopback";
+    announcement = make_node(1, false);
+    struct blob_buf packet = make_packet(&announcement);
+    uint32_t id = local_id;
+    local_id = 8; /* packet sender is 7; avoid random self-ID collision */
+    interface_recv_msg(&iface, "127.0.0.1", packet.head, blob_pad_len(packet.head));
+    assert(!list_empty(&remote_nodes));
+    config.local_mode = true;
+    assert(!usteer_interface_init());
+    assert(remote_fd.fd == -1 && !remote_timer.pending);
+    interface_recv_msg(&iface, "127.0.0.1", packet.head, blob_pad_len(packet.head));
+    assert(list_empty(&remote_nodes) && avl_is_empty(&remote_hosts));
+    local_id = id;
+    blob_buf_free(&packet);
+    blob_buf_free(&announcement);
+    blob_buf_free(&buf);
+    puts("PASS: remote init failure, explicit recovery, active receive and local receive suppression");
 }
 
 int main(void)

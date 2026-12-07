@@ -9,6 +9,8 @@ static bool fail_alloc, fail_realloc;
 static unsigned int btm_reply_calls;
 static uint8_t btm_reply_token;
 static unsigned int kick_calls, link_calls, band_calls;
+static unsigned int directed_calls, directed_change;
+static struct usteer_node *expected_target;
 void __wrap_usteer_ubus_kick_client(struct sta_info *si, uint32_t reason)
 {
 	(void)si; (void)reason;
@@ -38,6 +40,21 @@ int __wrap_usteer_ubus_bss_transition_request(struct sta_info *si,
 		uint8_t validity_period, struct usteer_node *target_node)
 {
 	assert(si && si->connected == STA_CONNECTED);
+	if (target_node) {
+		assert(target_node == expected_target && dialog_token == 1);
+		assert(abridged && validity_period);
+		assert(disassoc_imminent == (si->sta->aggressiveness >= 2));
+		assert((disassoc_timer != 0) == (si->sta->aggressiveness >= 3));
+		directed_calls++;
+		if (directed_change == 1)
+			si->sta->aggressiveness = 4;
+		else if (directed_change == 2)
+			usteer_policy_config_generation += 2;
+		else if (directed_change == 3)
+			config.roam_scan_snr = config.roam_trigger_snr = 0;
+		directed_change = 0;
+		return 0;
+	}
 	assert(!disassoc_imminent && !disassoc_timer && abridged);
 	assert(validity_period && !target_node);
 	btm_reply_calls++;
@@ -775,6 +792,49 @@ int main(void)
 		assert(kick_calls == 1);
 		si->kick_time = 0;
 		puts("PASS: kick cancellation respects effective level and preserves fresh active policy");
+
+		/* Directed roaming reaches actual policy state machine with a
+		 * synthetic eligible candidate; final hostapd helper intercepted. */
+		struct usteer_node target = { .freq = 5745, .noise = -95 };
+		struct sta_info candidate = { .sta = sta, .node = &target, .signal = -50 };
+		target.avl.key = "hostapd.directed-lab";
+		strcpy(target.ssid, ln.node.ssid);
+		target.rrm_nr = overrides.head; /* non-NULL; mock never reads payload */
+		expected_target = &target;
+		list_add_tail(&candidate.list, &sta->nodes);
+		config.band_steering_min_snr = -60;
+		config.signal_diff_threshold = 8;
+		config.seen_policy_timeout = 30000;
+		config.roam_scan_interval = 20000;
+		config.roam_trigger_interval = 0;
+		config.roam_kick_delay = 10000;
+		si->signal = -85;
+		si->roam_kick = 0;
+		si->bss_transition_response.timestamp = 0;
+		usteer_update_time();
+		si->connected_since = current_time - 100000;
+		directed_calls = 0;
+		for (unsigned int mode = 1; mode <= 4; mode++) {
+			config.roam_scan_snr = -70;
+			config.roam_trigger_snr = -75;
+			sta->aggressiveness = mode == 1 ? 1 : 4;
+			si->roam_transition_request_validity_end = 0;
+			si->roam_transition_start = 0;
+			si->roam_state = ROAM_TRIGGER_SCAN_DONE;
+			usteer_update_time();
+			si->roam_scan_start = current_time - 1000;
+			candidate.seen = current_time;
+			directed_change = mode == 4 ? 0 : mode;
+			usteer_local_node_kick(&ln);
+			assert(directed_calls == mode);
+			assert((si->kick_time != 0) == (mode == 4));
+			assert(si->roam_transition_request_validity_end > current_time);
+			assert(si->roam_state == ROAM_TRIGGER_IDLE);
+		}
+		si->kick_time = 0;
+		list_del(&candidate.list);
+		expected_target = NULL;
+		puts("PASS: directed roaming policy change guards and unchanged active control");
 		blob_buf_free(&overrides);
 		config = saved;
 		usteer_sta_load_each_aggressiveness();
