@@ -142,6 +142,145 @@ static void test_wire_bounds(void)
     puts("PASS: 4096 bounded remote wire mutations and short receive");
 }
 
+/* Exercise the same native serializer used for real multicast updates.
+ * No sockets: a local sender emits a packet and the hardened reader parses
+ * it, including host/node metadata, an RRM array and a station. */
+static void test_sender_roundtrip(void)
+{
+    struct usteer_node node = {};
+    struct sta sta = {};
+    struct sta_info si = {};
+    struct apmsg packet = {};
+    struct apmsg_node peer = {};
+    struct apmsg_sta station = {};
+    struct blob_buf host = {}, info = {}, rrm = {};
+    struct blob_attr *child, *item;
+    unsigned int nodes = 0, stations = 0;
+    int rem, station_rem;
+    void *end, *array, *nested;
+    const uint32_t test_id = 0x10203040;
+    uint32_t prior_id = local_id;
+    struct blob_attr *prior_host = host_info_blob;
+
+    assert(!blob_buf_init(&host, 0));
+    assert(!blobmsg_add_string(&host, "site", "test-lab"));
+    host_info_blob = host.head;
+    assert(!blob_buf_init(&info, 0));
+    assert(!blobmsg_add_u32(&info, "revision", 7));
+    nested = blobmsg_open_table(&info, "extra");
+    assert(nested);
+    assert(!blobmsg_add_string(&info, "label", "nested"));
+    blobmsg_close_table(&info, nested);
+    assert(!blob_buf_init(&rrm, 0));
+    array = blobmsg_open_array(&rrm, "value");
+    assert(array);
+    assert(!blobmsg_add_string(&rrm, NULL, "neighbor-data"));
+    blobmsg_close_array(&rrm, array);
+    node.avl.key = "hostapd.real-serializer-test";
+    strcpy(node.ssid, "compatibility-lab");
+    node.type = NODE_TYPE_LOCAL;
+    node.bssid[0] = 2; node.bssid[5] = 0x66;
+    node.freq = 5745; node.channel = 149; node.op_class = 124;
+    node.noise = -90; node.n_assoc = 1; node.max_assoc = 100;
+    node.rrm_nr = blob_data(rrm.head);
+    node.node_info = info.head;
+    INIT_LIST_HEAD(&node.sta_info);
+    INIT_LIST_HEAD(&node.measurements);
+    sta.addr[0] = 2; sta.addr[5] = 0x77;
+    sta.seen_2ghz = true; sta.seen_5ghz = true;
+    si.sta = &sta; si.node = &node;
+    si.connected = STA_CONNECTED;
+    si.signal = -61;
+    si.seen = current_time - 100;
+    si.last_connected = current_time - 100;
+    list_add_tail(&si.node_list, &node.sta_info);
+
+    local_id = test_id;
+    end = usteer_update_init();
+    assert(end);
+    usteer_send_node(&node, NULL);
+    blob_nest_end(&buf, end);
+    assert(usteer_apmsg_validate(buf.head, blob_pad_len(buf.head)));
+    assert(parse_apmsg(&packet, buf.head));
+    assert(packet.id == test_id && packet.host_info);
+    blob_for_each_attr(child, packet.nodes, rem) {
+        nodes++;
+        assert(parse_apmsg_node(&peer, child));
+        assert(!strcmp(peer.name, "hostapd.real-serializer-test"));
+        assert(!strcmp(peer.ssid, "compatibility-lab"));
+        assert(peer.rrm_nr && peer.node_info);
+        assert(peer.freq == 5745 && peer.channel == 149 && peer.op_class == 124);
+        assert(!memcmp(peer.bssid, node.bssid, sizeof(node.bssid)));
+        blob_for_each_attr(item, peer.stations, station_rem) {
+            stations++;
+            assert(parse_apmsg_sta(&station, item));
+            assert(!memcmp(station.addr, sta.addr, sizeof(sta.addr)));
+            assert(station.signal == -61 && station.connected);
+            assert(station.seen == 100);
+        }
+        assert(station_rem == 0);
+    }
+    assert(rem == 0 && nodes == 1 && stations == 1);
+    list_del(&si.node_list);
+    blob_buf_free(&buf);
+    local_id = prior_id;
+    host_info_blob = prior_host;
+    blob_buf_free(&host);
+    blob_buf_free(&info);
+    blob_buf_free(&rrm);
+    puts("PASS: actual remote sender to hardened parser with node, station, RRM and metadata");
+}
+
+/* Legacy-compatible minimal native packet: newer optional channel,
+ * operating class, metadata and station fields may be absent. */
+static void test_legacy_packet(void)
+{
+    struct blob_buf b = {}, bad = {};
+    struct blob_attr *entry, *child;
+    struct apmsg msg = {};
+    struct apmsg_node peer = {};
+    uint8_t bssid[6] = { 2, 0, 0, 0, 0, 0xaa };
+    void *list, *node, *stations;
+    int rem;
+    unsigned int count = 0;
+    assert(!blob_buf_init(&b, 0));
+    assert(blob_put_int32(&b, APMSG_ID, 12));
+    assert(blob_put_int32(&b, APMSG_SEQ, 7));
+    list = blob_nest_start(&b, APMSG_NODES); assert(list);
+    node = blob_nest_start(&b, 0); assert(node);
+    assert(blob_put_string(&b, APMSG_NODE_NAME, "hostapd.legacy"));
+    assert(blob_put_string(&b, APMSG_NODE_SSID, "lab"));
+    assert(blob_put_int32(&b, APMSG_NODE_FREQ, 2462));
+    assert(blob_put_int32(&b, APMSG_NODE_N_ASSOC, 0));
+    assert(blob_put(&b, APMSG_NODE_BSSID, bssid, 6));
+    stations = blob_nest_start(&b, APMSG_NODE_STATIONS); assert(stations);
+    blob_nest_end(&b, stations);
+    /* Unknown native attributes remain ignorable for future peers. */
+    assert(blob_put_int32(&b, 28, 1234));
+    blob_nest_end(&b, node);
+    blob_nest_end(&b, list);
+    assert(usteer_apmsg_validate(b.head, blob_pad_len(b.head)));
+    assert(parse_apmsg(&msg, b.head) && msg.id == 12);
+    blob_for_each_attr(entry, msg.nodes, rem) {
+        count++;
+        assert(parse_apmsg_node(&peer, entry));
+        assert(!strcmp(peer.ssid, "lab") && peer.channel == 0 && peer.op_class == 0);
+    }
+    assert(count == 1 && rem == 0);
+
+    /* Duplicate known fields cannot silently override the first value. */
+    assert(!blob_buf_init(&bad, 0));
+    assert(blob_put_int32(&bad, APMSG_ID, 1));
+    assert(blob_put_int32(&bad, APMSG_ID, 2));
+    assert(blob_put_int32(&bad, APMSG_SEQ, 3));
+    list = blob_nest_start(&bad, APMSG_NODES); assert(list);
+    blob_nest_end(&bad, list);
+    assert(!usteer_apmsg_validate(bad.head, blob_pad_len(bad.head)));
+    blob_buf_free(&bad);
+    blob_buf_free(&b);
+    puts("PASS: synthetic legacy optional fields, unknown extension and duplicate rejection");
+}
+
 int main(void)
 {
     struct usteer_remote_host *host;
@@ -156,6 +295,8 @@ int main(void)
     usteer_init_defaults();
     current_time = 1000000;
     test_wire_bounds();
+    test_sender_roundtrip();
+    test_legacy_packet();
     config.local_mode = true;
     assert(list_empty(&remote_nodes) && avl_is_empty(&remote_hosts));
 
