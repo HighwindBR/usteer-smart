@@ -227,11 +227,68 @@ fault_case after_old_removed
 fault_case after_new_installed
 fault_case after_new_removed
 printf 'PASS: fail-closed backup integrity and repeatable scratch-root rollback\n'
+# RC2.14: the separate watcher only DECIDES; the surviving CI harness
+# performs package recovery in the disposable root after observing expiry.
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
+WATCHDIR="$WORK/rc214-watch"
+mkdir -m 700 "$WATCHDIR"
+TOKENFILE="$WORK/rc214-token"
+(umask 077; head -c 32 /dev/urandom > "$TOKENFILE")
+MONITOR="$REPO_ROOT/tools/w6x/rc2-lab-supervisor.py"
+arm_rc=0
+python3 "$MONITOR" arm "$WATCHDIR" --timeout-ms 250 \
+    --token-file "$TOKENFILE" > "$OUT/sandbox-watch-arm.log" 2>&1 || arm_rc=$?
+[[ "$arm_rc" -eq 10 ]] || { echo "FAIL: lab watchdog did not arm" >&2; exit 1; }
+python3 "$MONITOR" watch "$WATCHDIR" --poll-ms 10 \
+    > "$OUT/sandbox-watch-decision.log" 2>&1 &
+watch_pid=$!
+if (
+    txdel usteer > "$OUT/sandbox-watch-worker.log" 2>&1
+    kill -KILL "$BASHPID"
+) 2>>"$OUT/sandbox-watch-worker.log"; then
+    echo "FAIL: expected worker SIGKILL" >&2; exit 1
+else
+    worker_rc=$?
+fi
+[[ "$worker_rc" -eq 137 ]] || { echo "FAIL: SIGKILL rc=$worker_rc" >&2; exit 1; }
+if wait "$watch_pid"; then
+    echo "FAIL: expired watchdog returned confirmed" >&2; exit 1
+else
+    watch_rc=$?
+fi
+[[ "$watch_rc" -eq 20 ]] || { echo "FAIL: watchdog code=$watch_rc" >&2; exit 1; }
+if python3 "$MONITOR" check "$WATCHDIR" > "$OUT/sandbox-watch-restart.log" 2>&1; then
+    echo "FAIL: persisted timeout returned confirmed" >&2; exit 1
+else
+    recheck_rc=$?
+fi
+[[ "$recheck_rc" -eq 20 ]] || exit 1
+restore_after_fault
+assert_restored "$OUT/sandbox-watch-restored.txt"
+grep -Fx 'LAB supervisor state=rollback_required' "$OUT/sandbox-watch-decision.log"
+echo "PASS: separate watchdog persisted timeout after killed worker"
+echo "PASS: surviving test harness restored synthetic baseline after deadline"
+# Valid confirmation must short-circuit future watch decisions.
+WATCHOK="$WORK/rc214-confirm"
+mkdir -m 700 "$WATCHOK"
+confirm_arm_rc=0
+python3 "$MONITOR" arm "$WATCHOK" --timeout-ms 1500 \
+    --token-file "$TOKENFILE" > "$OUT/sandbox-confirm-arm.log" 2>&1 || confirm_arm_rc=$?
+[[ "$confirm_arm_rc" -eq 10 ]] || exit 1
+python3 "$MONITOR" confirm "$WATCHOK" --token-file "$TOKENFILE" \
+    > "$OUT/sandbox-confirm-result.log" 2>&1
+python3 "$MONITOR" watch "$WATCHOK" --poll-ms 10 \
+    >> "$OUT/sandbox-confirm-result.log" 2>&1
+assert_restored "$OUT/sandbox-watch-confirm-no-mutation.txt"
+echo "PASS: correct confirmation did not trigger package rollback"
+
 
 cat > "$OUT/sandbox-scope.txt" <<'EOF'
 PASS: scratch-root two-phase APK package switching and restoration.
 PASS: three controlled worker SIGKILL checkpoints with parent recovery.
 PASS: corrupted backup rejected; repeated recovery idempotent.
+PASS: separate watchdog persisted timeout and prompted harness-only recovery.
+PASS: early confirmation did not trigger package rollback.
 LIMITED: TWO SEPARATE remove/install operations, NOT atomic or crash-safe.
 LIMITED: candidate is a real W6x ARM APK; previous package is synthetic.
 LIMITED: the APK resolved six ABI-named dependencies using synthetic stubs;

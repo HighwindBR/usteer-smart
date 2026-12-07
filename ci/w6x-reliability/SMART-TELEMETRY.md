@@ -133,3 +133,7 @@ RC2.12.5's non-atomic scratch-root model contains overescaped grep ERE parenthes
 ## RC2.13 — controlled crash recovery laboratory (package remains 0.2.0-r21)
 
 Extend the RC2.12.6 model that workflow 47740528724 passed: three child-process SIGKILL cases at the two-phase APK migration boundaries, with separate surviving parent recovery coordinated from the *actual* scratch-root package set. Restore synthetic baseline and unchanged keeper/dependency set, reject corrupted backup before touching packages, and verify idempotent second recovery. No physical router, power outage, service lifecycle, real dependency ABI or independent watchdog tests are claimed. The deployment gate remains blocked.
+
+## RC2.14 — standalone journal-based timeout/confirmation watchdog laboratory (r21 unchanged)
+
+On successful RC2.13 CI workflow 47742960090, add a fail-closed journal decision supervisor (tools/w6x/rc2-lab-supervisor.py) with atomic fsynced JSON transitions, advisory lock, boot-scoped CLOCK_BOOTTIME deadline and token-gated confirmation. Verify restart/expiry, malformed state, symlinks and mismatched boot ID through separate CLI-process tests. The APK scratch fixture kills a worker while the watcher runs independently; after the watcher persists rollback_required, the surviving CI harness (not the watcher itself) restores the synthetic baseline and validates all package/file invariants. This is not crash-safe autonomous recovery; all physical deployment/WSL/signature/ABI gates stay blocked.
