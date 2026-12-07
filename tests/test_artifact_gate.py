@@ -36,6 +36,7 @@ class GateTests(unittest.TestCase):
             "usteerd-elf.txt": "Machine: AArch64\ninterpreter ld-musl-aarch64.so.1",
             "apk-metadata.txt": "name:usteer-ng\nversion:0.2.0-r21",
             "build-environment.txt": "test runner",
+            "RC2-ABI-REPORT.json": "synthetic gate report",
         }.items():
             (self.folder / name).write_text(value)
         (self.folder / "SHA256SUMS").write_text(

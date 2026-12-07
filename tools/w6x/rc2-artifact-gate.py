@@ -12,7 +12,8 @@ PACKAGES = "093d551675b1119a06ef224d419905e8d6b2af1a"
 FILES = ("SHA256SUMS", "source-commit.txt", "build-commit.txt",
          "source-tree.txt", "source.sha256", "base-feed-commit.txt",
          "packages-feed-commit.txt", "feeds.buildinfo", "feeds.conf",
-         "usteerd-elf.txt", "apk-metadata.txt", "build-environment.txt")
+         "usteerd-elf.txt", "apk-metadata.txt", "build-environment.txt",
+         "RC2-ABI-REPORT.json")
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 SHA64 = re.compile(r"[0-9a-f]{64}\Z")
 VERSION = re.compile(r"0\.2\.0-r[1-9][0-9]*\Z")

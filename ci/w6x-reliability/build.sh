@@ -86,6 +86,8 @@ cd "$out"
 sha256sum ./*.apk > SHA256SUMS
 # Unsigned internal-consistency evidence, never a deployment/signature gate.
 version="$(awk -F':=' '/^PKG_VERSION:=/{v=$2} /^PKG_RELEASE:=/{r=$2} END{print v "-r" r}' "$repo/ci/w6x-reliability/Makefile")"
+python3 "$repo/tools/w6x/rc2-abi-gate.py" capture "$out"
+python3 "$repo/tools/w6x/rc2-abi-gate.py" verify "$out"
 python3 "$repo/tools/w6x/rc2-artifact-gate.py" capture "$out" --commit "$base" --version "$version"
 python3 "$repo/tools/w6x/rc2-artifact-gate.py" verify "$out" --commit "$base" --version "$version"
 # The only package swaps are in a newly created scratch root under /tmp.
