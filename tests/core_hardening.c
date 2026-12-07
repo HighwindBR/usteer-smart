@@ -265,6 +265,28 @@ int main(void)
 	}
 	assert(!si->rrm && !si->bss_transition && usteer_timeout_isset(&si->timeout));
 
+	/* Staging-only lifecycle regression: a delayed Beacon request belongs to
+	 * the association that queued it. Seed the real STA queue, then exercise
+	 * the real disconnect function. No RF or hostapd RPC is involved. */
+	{
+		struct usteer_beacon_request *pending = calloc(1, sizeof(*pending));
+		assert(pending);
+		ln.obj_id = 123;
+		pending->obj_id = ln.obj_id;
+		pending->channel = 11;
+		pending->op_class = 81;
+		strcpy(pending->ssid, "lab");
+		si->connected = STA_CONNECTED;
+		si->rrm = 0x71;
+		list_add_tail(&pending->list, &sta->beacon_requests);
+		sta->beacon_request_time = current_time + 2000;
+		usteer_sta_disconnected(si);
+		assert(list_empty(&sta->beacon_requests));
+		assert(sta->beacon_request_time == 0);
+		puts("PASS: disconnect clears delayed Beacon requests for the source association");
+	}
+
+
 	blob_buf_init(&msg, 0);
 	blobmsg_add_string(&msg, "address", "invalid");
 	blobmsg_add_u8(&msg, "dialog-token", 1);
