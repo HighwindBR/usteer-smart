@@ -26,6 +26,11 @@ int main(void)
 	assert(usteer_config_update_interval_valid(1000));
 	assert(usteer_config_update_interval_valid(INT32_MAX));
 	assert(!usteer_config_update_interval_valid(UINT32_MAX));
+	assert(usteer_config_beacon_interval_valid(0));
+	assert(usteer_config_beacon_interval_valid(1));
+	assert(usteer_config_beacon_interval_valid(INT32_MAX));
+	assert(!usteer_config_beacon_interval_valid((uint32_t)INT32_MAX + 1));
+	assert(!usteer_config_beacon_interval_valid(UINT32_MAX));
 	puts("PASS: configuration parser and scalar bounds");
 	return 0;
 }

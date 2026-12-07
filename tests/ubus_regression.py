@@ -107,7 +107,7 @@ def uci_profile_tests():
                 target_measurement_enabled=0, roam_beacon_req_interval=1500,
                 reassociation_delay=17)
 
-    def load(values):
+    def load(values, expect_ok=True):
         # Ubuntu /bin/sh is dash; pinned jshn uses [[, let and ${x//...}.
         # bash supports these ash extensions in the native lab.
         p = subprocess.run(["bash", str(fixture)], env={
@@ -120,6 +120,11 @@ def uci_profile_tests():
                 "init shell fixture interface and list serialization", payload=payload)
         for k, v in values.items():
             require(k in payload and payload[k] == v, "init shell scalar mapping " + k)
+        if not expect_ok:
+            before = cfg()
+            rpc("set_config", payload, expect_ok=False)
+            require(cfg() == before, "invalid UCI Beacon interval rejected atomically")
+            return before
         rpc("set_config", payload)
         actual = cfg()
         for k, v in values.items():
@@ -136,6 +141,8 @@ def uci_profile_tests():
     require(not actual["target_measurement_enabled"] and not actual["suppress_btm_query_replies"]
             and actual["roam_beacon_req_interval"] == 2000 and actual["reassociation_delay"] == 30,
             "omitted UCI fields restore daemon defaults")
+    for value in (-1, 2147483648, 4294967295):
+        load(dict(base, roam_beacon_req_interval=value), expect_ok=False)
     print("PASS: init shell UCI fixture to real jshn and private ubus round trip", flush=True)
 
 def candidate_tests():
@@ -220,7 +227,7 @@ def candidate_tests():
     rpc("set_config", {"local_mode": True, "ssid_list": ["bad"], "aggressiveness": 99}, expect_ok=False)
     require(cfg() == expected, "invalid full reset does not mutate existing config")
     p = subprocess.run([str(work / "duplicate"), str(socket)], capture_output=True, text=True, timeout=5)
-    require(p.returncode == 0, "binary duplicate config and telemetry RPCs rejected", stdout=p.stdout, stderr=p.stderr)
+    require(p.returncode == 0, "binary duplicate config, telemetry and invalid Beacon interval RPCs rejected", stdout=p.stdout, stderr=p.stderr)
     require(cfg() == expected, "duplicate rejection leaves config unchanged")
     rpc("update_config", {"ssid_list": [], "aggressiveness_mac_list": [], "event_log_types": []})
     after = cfg()

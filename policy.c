@@ -354,7 +354,7 @@ usteer_policy_schedule_beacon_requests(void)
 {
 	struct sta *sta;
 	uint64_t next_time = UINT64_MAX;
-	uint32_t delay;
+	uint64_t delay;
 
 	avl_for_each_element(&stations, sta, avl) {
 		if (list_empty(&sta->beacon_requests))
@@ -369,7 +369,8 @@ usteer_policy_schedule_beacon_requests(void)
 
 	usteer_update_time();
 	delay = next_time > current_time ? next_time - current_time : 0;
-	uloop_timeout_set(&beacon_requests_timeout, delay);
+	/* Keep the conversion safe even if an internal deadline is far ahead. */
+	uloop_timeout_set(&beacon_requests_timeout, delay > INT32_MAX ? INT32_MAX : (int)delay);
 }
 
 /* Resolve the current association instead of retaining a node/STA-info

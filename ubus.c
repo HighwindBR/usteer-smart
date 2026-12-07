@@ -308,6 +308,10 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 	if (tb[CFG_local_sta_update] &&
 	    !usteer_config_update_interval_valid(blobmsg_get_u32(tb[CFG_local_sta_update])))
 		return UBUS_STATUS_INVALID_ARGUMENT;
+	/* Beacon zero selects full scan; positive delays cross signed uloop. */
+	if (tb[CFG_roam_beacon_req_interval] &&
+	    !usteer_config_beacon_interval_valid(blobmsg_get_u32(tb[CFG_roam_beacon_req_interval])))
+		return UBUS_STATUS_INVALID_ARGUMENT;
 	/* These lifetimes cross an int-millisecond timeout API. Zero is not a disable value. */
 	if ((tb[CFG_local_sta_timeout] &&
 	     !usteer_config_update_interval_valid(blobmsg_get_u32(tb[CFG_local_sta_timeout]))) ||
