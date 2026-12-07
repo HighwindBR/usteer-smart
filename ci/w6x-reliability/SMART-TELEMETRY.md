@@ -153,3 +153,7 @@ RC2.16 workflow #37 succeeded. Add offline ELF/APK consistency gate for seven SO
 ## RC2.18 — read-only device inventory drives real-source same-name model
 
 The real W6x already runs usteer-ng-0.0.1-r1, not official usteer. It has virtual usteer and package-identity-pinned usteer-ng world entries, and a LuCI reverse dependency. Rebuild original source 0.0.1-r1 using pinned SDK, verify its ELF hash against live read-only inventory, and rehearse a same-package-name 0.0.1-r1 to 0.2.0-r21 solver operation in a disposable scratch root containing six synthetic ABI providers and a synthetic LuCI dependent. Compare original package set, files and world after rollback if solver permits, or preserve a precise BLOCKED conclusion if it refuses. The authentic original on-device APK bytes and full database are NOT obtained. No production changes.
+
+### RC2.18.1 — correct installed-reference comparison
+
+The rebuilt reference APK digest matched the historical baseline installer SHA (bfb4a9e6...), while its .pkgdir intermediate ELF differed from the observed device binary hash. Compare the downloaded, packaged 0.0.1-r1 APK hash to the pinned baseline package digest and compare the ELF installed into the disposable root (not intermediate ELF) to the observed W6x daemon digest. The lab installation gate stays closed pending a clean CI result.

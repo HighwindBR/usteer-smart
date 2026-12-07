@@ -22,6 +22,13 @@ done
 "$APK" mkpkg --info name:luci-app-usteer --info version:26.337.61283-r1 --info arch:aarch64_cortex-a53 --info license:MIT --info depends:usteer --files "$W/luci" --output "$W/luci.apk"
 # Intentional splitting: each package path was generated inside private mktemp.
 add --initdb --usermode $packages "$OLD" "$W/luci.apk" > "$OUT/rc218-seed.log" 2>&1
+# The hash of the INSTALLED APK payload, not an intermediate .pkgdir ELF,
+# is the correct comparison against the read-only device binary evidence.
+sha256sum "$R/sbin/usteerd" > "$OUT/rc218-installed-old-elf.sha256"
+printf '%s  %s\n' \
+  '9cae5d8dcc9e06f5330732c78a73f077363386c8852fcd8a4db70919705561ec' \
+  "$R/sbin/usteerd" | sha256sum -c -
+echo 'PASS: reference APK installed ELF matches observed W6x binary'
 a info -v | sort > "$OUT/rc218-before.txt"
 grep -Eq '^usteer-ng><' "$R/etc/apk/world"
 grep -qx usteer "$R/etc/apk/world" || echo usteer >> "$R/etc/apk/world"

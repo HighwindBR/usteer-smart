@@ -118,9 +118,12 @@ if [ -z "$old_elf" ]; then
 fi
 test -f "$old_elf"
 sha256sum "$old_elf" > "$out/rc218-old/elf.sha256"
+# The intermediate .pkgdir ELF is not necessarily the stripped packaged ELF.
+# The reconstructed APK SHA-256 MUST equal the original baseline artifact
+# checksum pinned in the user's prior baseline installer.
 printf '%s  %s\n' \
-  '9cae5d8dcc9e06f5330732c78a73f077363386c8852fcd8a4db70919705561ec' \
-  "$old_elf" | sha256sum -c -
-echo 'PASS: rebuilt old reference daemon matches read-only W6x ELF SHA-256'
+  'bfb4a9e64ae769dad1ca0ba934eacc128a860528294e4e5a1b472ea59131549c' \
+  "$old_apk" | sha256sum -c -
+echo 'PASS: recompiled old reference APK matches original pinned APK hash'
 bash "$repo/tools/w6x/rc218-same-name-lab.sh" \
   "$apk_bin" "$old_apk" "$out/usteer-ng-0.2.0-r21.apk" "$out"
