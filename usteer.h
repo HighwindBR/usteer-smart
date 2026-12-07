@@ -397,6 +397,7 @@ void usteer_policy_trigger_client_scan(struct sta_info *si);
 void usteer_policy_sta_cleanup(struct sta *sta);
 void usteer_policy_cancel_beacon_requests(struct sta_info *si);
 void usteer_policy_invalidate_beacon_requests(void);
+extern uint64_t usteer_policy_config_generation;
 
 void usteer_band_steering_perform_steer(struct usteer_local_node *ln);
 void usteer_band_steering_sta_update(struct sta_info *si);

@@ -352,7 +352,9 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 	}
 
 	/* Only after the complete config has been accepted and applied.
-	 * Invalidation is generation-based, not a reentrant list free. */
+	 * Invalidation is generation-based, not a reentrant list free.
+	 * Even an accepted no-op conservatively invalidates in-flight decisions. */
+	usteer_policy_config_generation++;
 	if (!was_btm_suppressed && config.suppress_btm_query_replies)
 		usteer_local_node_invalidate_btm_queries();
 	if (was_roam_enabled && !config.roam_scan_snr && !config.roam_trigger_snr)

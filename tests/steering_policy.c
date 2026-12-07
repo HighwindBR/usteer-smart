@@ -18,7 +18,7 @@ static struct sta_info *change_during_rpc;
 static bool reconnect_during_rpc, kick_rpc;
 static struct sta *policy_change_during_rpc;
 static unsigned int new_aggressiveness;
-static bool disable_band_during_rpc;
+static bool disable_band_during_rpc, revise_policy_during_rpc;
 static uint32_t last_timer, last_validity;
 static struct uevent last_event;
 
@@ -102,6 +102,12 @@ int ubus_invoke_fd(struct ubus_context *ctx, uint32_t obj, const char *method,
 	if (disable_band_during_rpc) {
 		config.band_steering_interval = 0;
 		disable_band_during_rpc = false;
+	}
+	if (revise_policy_during_rpc) {
+		/* Model accepted config transitions whose final values match
+		 * the original policy, e.g. disable then re-enable. */
+		usteer_policy_config_generation += 2;
+		revise_policy_during_rpc = false;
 	}
 	return rpc_result;
 }
@@ -400,7 +406,20 @@ int main(void)
 	assert(calls == before + 1 && last_imminent && last_timer);
 	assert(!config.band_steering_interval);
 	assert(!si.kick_time);
+	config.band_steering_interval = 1000;
+	si.roam_transition_request_validity_end = 0;
+	revise_policy_during_rpc = true;
+	before = calls;
+	run_cycle(&src);
+	assert(calls == before + 1 && last_imminent && last_timer);
+	assert(!si.kick_time);
+	/* Unchanged level-four policy still arms a legitimate kick. */
+	si.roam_transition_request_validity_end = 0;
+	before = calls;
+	run_cycle(&src);
+	assert(calls == before + 1 && si.kick_time);
 	puts("PASS: obsolete BTM completion cannot arm delayed kick");
+	puts("PASS: unchanged active BTM policy preserves valid delayed kick");
 	blob_buf_free(&b1); blob_buf_free(&b2);
 	puts("PASS: real policy/BTM functions, candidate limits, levels 0-4, RPC failure and cooldown");
 	test_candidate_policy();

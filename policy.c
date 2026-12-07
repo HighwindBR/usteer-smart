@@ -336,6 +336,8 @@ usteer_roam_sm_start_scan(struct sta_info *si, struct uevent *ev)
 /* A disable/re-enable cycle must not resurrect a scan queued under
  * the previous configuration. No list mutation in the config callback. */
 static uint64_t beacon_config_generation;
+/* Process-local revision of accepted config transactions. */
+uint64_t usteer_policy_config_generation;
 
 void usteer_policy_invalidate_beacon_requests(void)
 {
@@ -683,8 +685,12 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 		/* An async client snapshot may change association during RPC. */
 		{
 			uint64_t epoch = si->association_epoch;
+			uint64_t generation = usteer_policy_config_generation;
 			usteer_policy_trigger_client_scan(si);
-			if (usteer_assoc_unchanged(si, epoch))
+			if (usteer_assoc_unchanged(si, epoch) &&
+			    generation == usteer_policy_config_generation &&
+			    si->sta->aggressiveness &&
+			    (config.roam_scan_snr || config.roam_trigger_snr))
 				usteer_roam_sm_start_scan(si, &ev);
 		}
 		break;
@@ -717,13 +723,15 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 
 		{
 			uint64_t epoch = si->association_epoch;
+			uint64_t generation = usteer_policy_config_generation;
 			uint64_t deadline = usteer_deadline(current_time, config.roam_kick_delay);
+			uint32_t aggression = si->sta->aggressiveness;
 			int interval = usteer_local_node_get_beacon_interval(ln);
-			bool imminent = si->sta->aggressiveness >= 2;
+			bool imminent = aggression >= 2;
 			int ret;
 
 			validity_period = usteer_btm_validity(interval);
-			disassoc_timer = si->sta->aggressiveness >= 3 ?
+			disassoc_timer = aggression >= 3 ?
 				usteer_btm_timer(current_time, deadline, interval) : 0;
 			ret = usteer_ubus_bss_transition_request(si, 1, imminent,
 				disassoc_timer, true, validity_period, candidate->node);
@@ -731,7 +739,12 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 				break;
 			si->diag_roam = ret ? DIAG_RPC_FAILED : DIAG_RPC_OK;
 			si->roam_transition_request_validity_end = usteer_deadline(current_time, 10000);
-			if (!ret && si->bss_transition && si->sta->aggressiveness >= 4)
+			/* The transmitted BTM, not a later policy, must authorize
+			 * a delayed local kick. Keep cooldown for actual RPCs. */
+			if (!ret && si->bss_transition && aggression == 4 &&
+			    si->sta->aggressiveness == aggression &&
+			    generation == usteer_policy_config_generation &&
+			    (config.roam_scan_snr || config.roam_trigger_snr))
 				si->kick_time = deadline;
 			si->roam_transition_start = 0;
 			usteer_roam_set_state(si, ROAM_TRIGGER_IDLE, &ev);

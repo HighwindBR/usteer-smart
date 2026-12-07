@@ -114,6 +114,8 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 
 	list_for_each_entry(si, &ln->node.sta_info, node_list) {
 		uint64_t remaining;
+		if (!config.band_steering_interval)
+			break;
 		si->diag_band_time = current_time;
 		/* Check if client supports 5Ghz */
 		if (!si->sta->seen_5ghz || si->signal == NO_SIGNAL) {
@@ -138,13 +140,15 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 
 		if (si->bss_transition) {
 			uint64_t epoch = si->association_epoch;
+			uint64_t generation = usteer_policy_config_generation;
 			uint64_t deadline = usteer_deadline(current_time, config.roam_kick_delay);
+			uint32_t aggression = si->sta->aggressiveness;
 			int interval = usteer_local_node_get_beacon_interval(ln);
-			bool imminent = si->sta->aggressiveness >= 2;
+			bool imminent = aggression >= 2;
 			int ret;
 
 			validity_period = usteer_btm_validity(interval);
-			disassoc_timer = si->sta->aggressiveness >= 3 ?
+			disassoc_timer = aggression >= 3 ?
 				usteer_btm_timer(current_time, deadline, interval) : 0;
 			ret = usteer_ubus_band_steering_request(si, 0, imminent,
 				disassoc_timer, true, validity_period);
@@ -153,7 +157,12 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 			si->diag_band = ret ? DIAG_RPC_FAILED : DIAG_RPC_OK;
 			/* Rate-limit failed requests too; never arm a kick on failure. */
 			si->roam_transition_request_validity_end = usteer_deadline(current_time, 10000);
-			if (!ret && si->bss_transition && si->sta->aggressiveness >= 4)
+			/* The transmitted BTM, not a later policy, must authorize
+			 * a delayed local kick. Keep cooldown for actual RPCs. */
+			if (!ret && si->bss_transition && aggression == 4 &&
+			    si->sta->aggressiveness == aggression &&
+			    generation == usteer_policy_config_generation &&
+			    config.band_steering_interval)
 				si->kick_time = deadline;
 		} else {
 			si->diag_band = DIAG_NO_BTM_SUPPORT;
