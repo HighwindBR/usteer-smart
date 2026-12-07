@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <fcntl.h>
 
 static bool fail_calloc, fail_strdup;
 static unsigned int realloc_calls, fail_realloc_at;
@@ -281,6 +282,60 @@ static void test_legacy_packet(void)
     puts("PASS: synthetic legacy optional fields, unknown extension and duplicate rejection");
 }
 
+/* Local-only transition uses an anonymous Unix socket pair, not an
+ * Internet socket or a network interface. No packet leaves the fixture. */
+static void test_local_mode_transition(void)
+{
+    struct usteer_node node = {};
+    struct sta station = {};
+    struct sta_info si = { .sta = &station, .node = &node };
+    uint32_t seq;
+    int pair[2];
+
+    node.type = NODE_TYPE_LOCAL;
+    node.avl.key = "hostapd.local-mode-lab";
+    strcpy(node.ssid, "lab");
+    station.addr[0] = 2;
+    si.signal = -55;
+    si.seen = current_time;
+    assert(avl_is_empty(&interfaces.avl));
+    assert(!socketpair(AF_UNIX, SOCK_DGRAM, 0, pair));
+    remote_fd.fd = pair[0];
+    remote_fd.cb = interface_recv_v4;
+    assert(!uloop_fd_add(&remote_fd, ULOOP_READ));
+    remote_timer.cb = usteer_send_update_timer;
+    reload_timer.cb = usteer_reload_timer;
+    assert(!uloop_timeout_set(&remote_timer, 10000));
+    assert(!uloop_timeout_set(&reload_timer, 10000));
+
+    /* Positive control: event-driven announcement uses the serializer
+     * while remote mode is enabled (there are no configured interfaces). */
+    config.local_mode = false;
+    seq = msg_seq;
+    usteer_send_sta_update(&si);
+    assert(msg_seq == seq + 1);
+    puts("PASS: active event-driven remote announcement positive control");
+    fflush(stdout);
+
+    /* RED: local-only mode must suppress even event-driven serialization,
+     * independently of whether interface initialization has run yet. */
+    config.local_mode = true;
+    seq = msg_seq;
+    usteer_send_sta_update(&si);
+    assert(msg_seq == seq);
+    puts("PASS: local mode suppresses event-driven remote announcement");
+
+    /* A live configuration transition must retire the previous transport
+     * and pending timers immediately, not merely ignore received data. */
+    (void)usteer_interface_init();
+    assert(!remote_fd.registered && !remote_timer.pending && !reload_timer.pending);
+    errno = 0;
+    assert(fcntl(pair[0], F_GETFD) == -1 && errno == EBADF);
+    close(pair[1]);
+    blob_buf_free(&buf);
+    puts("PASS: local mode transition closes transport and cancels timers");
+}
+
 int main(void)
 {
     struct usteer_remote_host *host;
@@ -359,7 +414,8 @@ int main(void)
     blob_buf_free(&newer);
     remote_node_free(node);
     assert(list_empty(&remote_nodes) && avl_is_empty(&remote_hosts));
-    uloop_done();
     puts("PASS: remote A04 OOM staging, host allocation, partial channel and recovery");
+    test_local_mode_transition();
+    uloop_done();
     return 0;
 }
