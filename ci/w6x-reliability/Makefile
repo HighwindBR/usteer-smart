@@ -32,7 +32,8 @@ endef
 
 define Package/usteer-ng/install
 	$(INSTALL_DIR) $(1)/sbin $(1)/etc/init.d $(1)/etc/config
-	$(CP) ./src/openwrt/usteer-ng/files/* $(1)/
+	$(INSTALL_DATA) ./src/openwrt/usteer-ng/files/etc/config/usteer $(1)/etc/config/usteer
+	$(INSTALL_BIN) ./src/openwrt/usteer-ng/files/etc/init.d/usteer $(1)/etc/init.d/usteer
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/usteerd $(1)/sbin/
 endef
 
