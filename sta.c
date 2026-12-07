@@ -51,6 +51,7 @@ usteer_sta_info_del(struct sta_info *si)
 	MSG(DEBUG, "Delete station " MAC_ADDR_FMT " entry for node %s\n",
 	    MAC_ADDR_DATA(sta->addr), usteer_node_name(si->node));
 
+	usteer_policy_cancel_beacon_requests(si);
 	usteer_request_invalidate(si->sta->addr, si->node->bssid);
 	usteer_telemetry_invalidate(si->sta, si->node->bssid);
 	usteer_timeout_cancel(&tq, &si->timeout);
@@ -198,6 +199,7 @@ void usteer_sta_disconnected(struct sta_info *si)
 {
 	si->association_epoch++;
 	si->connected = STA_NOT_CONNECTED;
+	usteer_policy_cancel_beacon_requests(si);
 	usteer_request_invalidate(si->sta->addr, si->node->bssid);
 	usteer_telemetry_invalidate(si->sta, si->node->bssid);
 	usteer_uplink_clear(&si->uplink);

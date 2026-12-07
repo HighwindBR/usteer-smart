@@ -504,6 +504,31 @@ usteer_policy_trigger_client_scan(struct sta_info *si)
 	}
 }
 
+/* A delayed request is sent through its original local hostapd object.
+ * Invalidate only that source; another BSS's pending work may still be valid.
+ * The global timer may wake once on an empty queue, but never sends from it. */
+void
+usteer_policy_cancel_beacon_requests(struct sta_info *si)
+{
+	struct usteer_beacon_request *request, *tmp;
+	struct usteer_local_node *ln;
+	struct sta *sta = si->sta;
+
+	if (si->node->type != NODE_TYPE_LOCAL)
+		return;
+
+	ln = container_of(si->node, struct usteer_local_node, node);
+	list_for_each_entry_safe(request, tmp, &sta->beacon_requests, list) {
+		if (request->obj_id != ln->obj_id)
+			continue;
+		list_del(&request->list);
+		free(request);
+	}
+
+	if (list_empty(&sta->beacon_requests))
+		sta->beacon_request_time = 0;
+}
+
 void
 usteer_policy_sta_cleanup(struct sta *sta)
 {

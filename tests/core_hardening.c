@@ -286,6 +286,51 @@ int main(void)
 		puts("PASS: disconnect clears delayed Beacon requests for the source association");
 	}
 
+	/* Check isolation across two local BSS records and cleanup when only
+	 * one STA-info entry is removed, not the entire station. */
+	{
+		struct usteer_local_node other = {};
+		struct sta_info *other_si;
+		struct usteer_beacon_request *first, *second;
+		uint64_t scheduled = current_time + 2000;
+
+		other.obj_id = 456;
+		other.node.avl.key = "hostapd.other";
+		other.node.freq = 5745;
+		other.node.bssid[5] = 2;
+		INIT_LIST_HEAD(&other.node.sta_info);
+		INIT_LIST_HEAD(&other.node.measurements);
+		other_si = usteer_sta_info_get(sta, &other.node, &create);
+		assert(other_si && create);
+		other_si->connected = STA_CONNECTED;
+		si->connected = STA_CONNECTED;
+		first = calloc(1, sizeof(*first));
+		second = calloc(1, sizeof(*second));
+		assert(first && second);
+		first->obj_id = ln.obj_id;
+		second->obj_id = other.obj_id;
+		list_add_tail(&first->list, &sta->beacon_requests);
+		list_add_tail(&second->list, &sta->beacon_requests);
+		sta->beacon_request_time = scheduled;
+
+		usteer_sta_disconnected(si);
+		assert(!list_empty(&sta->beacon_requests));
+		assert(sta->beacon_requests.next == &second->list);
+		assert(sta->beacon_requests.prev == &second->list);
+		assert(sta->beacon_request_time == scheduled);
+		/* Repeated disconnect must not affect the remaining source. */
+		usteer_sta_disconnected(si);
+		assert(sta->beacon_requests.next == &second->list);
+		assert(sta->beacon_request_time == scheduled);
+
+		usteer_sta_node_cleanup(&other.node);
+		assert(usteer_sta_get(mac, false) == sta);
+		assert(list_empty(&sta->beacon_requests));
+		assert(!sta->beacon_request_time);
+		puts("PASS: source-specific Beacon cancellation and node cleanup");
+	}
+
+
 
 	blob_buf_init(&msg, 0);
 	blobmsg_add_string(&msg, "address", "invalid");
