@@ -8,6 +8,28 @@
 static bool fail_alloc, fail_realloc;
 static unsigned int btm_reply_calls;
 static uint8_t btm_reply_token;
+static unsigned int kick_calls, link_calls, band_calls;
+void __wrap_usteer_ubus_kick_client(struct sta_info *si, uint32_t reason)
+{
+	(void)si; (void)reason;
+	kick_calls++;
+}
+int __wrap_usteer_ubus_trigger_link_measurement(struct sta_info *si)
+{
+	(void)si;
+	link_calls++;
+	return 0;
+}
+int __wrap_usteer_ubus_band_steering_request(struct sta_info *si,
+		uint8_t dialog_token, bool disassoc_imminent, uint32_t disassoc_timer,
+		bool abridged, uint8_t validity_period)
+{
+	(void)si; (void)dialog_token; (void)disassoc_imminent;
+	(void)disassoc_timer; (void)abridged; (void)validity_period;
+	band_calls++;
+	return 0;
+}
+bool __real_usteer_check_request(struct sta_info *si, enum usteer_event_type type);
 
 /* Only intercept final BTM helper call; exercise real receive and dispatch. */
 int __wrap_usteer_ubus_bss_transition_request(struct sta_info *si,
@@ -661,6 +683,79 @@ int main(void)
 		sta->aggressiveness = saved_aggression;
 		usteer_sta_disconnected(si);
 		puts("PASS: strict observation profile suppresses queued and fresh BTM replies");
+	}
+
+	/* Real effective-aggression reload and policy cycle; only final action
+	 * helpers intercepted. No live ubus or RF. */
+	{
+		struct usteer_config saved = config;
+		struct blob_buf overrides = {};
+		static const struct blobmsg_policy array = {
+			.name = "overrides", .type = BLOBMSG_TYPE_ARRAY,
+		};
+		struct blob_attr *values = NULL;
+		void *a;
+		uint64_t request_id = 123;
+
+		config.aggressiveness_mac_list = NULL;
+		config.aggressiveness = 0;
+		config.probe_steering = config.assoc_steering = false;
+		config.min_snr = 0;
+		config.load_kick_enabled = false;
+		config.roam_scan_snr = config.roam_trigger_snr = 0;
+		config.band_steering_interval = config.link_measurement_interval = 0;
+		config.target_measurement_enabled = false;
+		config.local_mode = config.suppress_btm_query_replies = true;
+		config.local_sta_update = 1000;
+		si->connected = STA_CONNECTED;
+		si->signal = -85;
+		si->rrm = 0x71;
+		si->bss_transition = true;
+		si->below_min_snr = 100;
+		usteer_sta_info_update_timeout(si, 0);
+		usteer_sta_load_each_aggressiveness();
+		assert(!sta->aggressiveness);
+		assert(__real_usteer_check_request(si, EVENT_TYPE_PROBE));
+		assert(__real_usteer_check_request(si, EVENT_TYPE_ASSOC));
+		assert(__real_usteer_check_request(si, EVENT_TYPE_AUTH));
+		kick_calls = link_calls = band_calls = beacon_calls = btm_reply_calls = 0;
+		usteer_local_node_kick(&ln);
+		usteer_band_steering_perform_steer(&ln);
+		usteer_local_node_request_link_measurement(&ln);
+		assert(usteer_ubus_target_measurement(si, &ln.node, &request_id) ==
+		       UBUS_STATUS_PERMISSION_DENIED && !request_id);
+		assert(!kick_calls && !link_calls && !band_calls &&
+		       !beacon_calls && !btm_reply_calls);
+		puts("PASS: passive profile request and periodic action matrix");
+
+		/* Per-MAC override takes precedence over global zero. Clear it
+		 * using the real setter, then re-enable before any policy cycle. */
+		assert(!blob_buf_init(&overrides, 0));
+		a = blobmsg_open_array(&overrides, "overrides");
+		assert(a);
+		assert(!blobmsg_add_string(&overrides, NULL, "02:00:00:00:00:01,4"));
+		blobmsg_close_array(&overrides, a);
+		assert(!blobmsg_parse(&array, 1, &values, blob_data(overrides.head),
+				      blob_len(overrides.head)) && values);
+		config_set_aggressiveness_mac_list(values);
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 4);
+		usteer_update_time();
+		si->kick_time = current_time;
+		config_set_aggressiveness_mac_list(NULL);
+		usteer_sta_load_each_aggressiveness();
+		assert(!sta->aggressiveness);
+		config.aggressiveness = 4;
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 4);
+		usteer_local_node_kick(&ln);
+		fflush(stdout);
+		assert(!kick_calls && !si->kick_time);
+		puts("PASS: pending kick cannot resurrect across effective aggression changes");
+		blob_buf_free(&overrides);
+		config = saved;
+		usteer_sta_load_each_aggressiveness();
+		usteer_sta_disconnected(si);
 	}
 	usteer_sta_node_cleanup(&ln.node);
 	assert(!usteer_sta_get(mac, false));
