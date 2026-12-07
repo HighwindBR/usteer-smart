@@ -359,11 +359,54 @@ usteer_policy_schedule_beacon_requests(void)
 	uloop_timeout_set(&beacon_requests_timeout, delay);
 }
 
+/* Resolve the current association instead of retaining a node/STA-info
+ * pointer across the paced delay. Object IDs alone can be reused. */
+static bool
+usteer_policy_beacon_request_valid(struct sta *sta,
+				   const struct usteer_beacon_request *request)
+{
+	struct sta_info *si;
+
+	if (!request->source_context)
+		return false;
+
+	list_for_each_entry(si, &sta->nodes, list) {
+		struct usteer_local_node *ln;
+
+		if (si->node->type != NODE_TYPE_LOCAL)
+			continue;
+		ln = container_of(si->node, struct usteer_local_node, node);
+		if (ln->obj_id != request->obj_id ||
+		    si->node->telemetry_context != request->source_context)
+			continue;
+		return usteer_assoc_unchanged(si, request->association_epoch) &&
+		       !strcmp(si->node->ssid, request->ssid) &&
+		       usteer_sta_supports_beacon_measurement_mode(si, request->mode);
+	}
+	return false;
+}
+
+static void
+usteer_policy_prune_beacon_requests(struct sta *sta)
+{
+	struct usteer_beacon_request *request, *tmp;
+
+	list_for_each_entry_safe(request, tmp, &sta->beacon_requests, list) {
+		if (usteer_policy_beacon_request_valid(sta, request))
+			continue;
+		list_del(&request->list);
+		free(request);
+	}
+	if (list_empty(&sta->beacon_requests))
+		sta->beacon_request_time = 0;
+}
+
 static void
 usteer_policy_process_beacon_request(struct sta *sta)
 {
 	struct usteer_beacon_request *request;
 
+	usteer_policy_prune_beacon_requests(sta);
 	if (list_empty(&sta->beacon_requests))
 		return;
 
@@ -425,6 +468,8 @@ usteer_policy_add_beacon_request(struct sta_info *si, struct usteer_node *node,
 
 	ln = container_of(si->node, struct usteer_local_node, node);
 	request->obj_id = ln->obj_id;
+	request->source_context = si->node->telemetry_context;
+	request->association_epoch = si->association_epoch;
 	memcpy(request->ssid, node->ssid, sizeof(request->ssid));
 	request->channel = node->channel;
 	request->op_class = node->op_class;
@@ -447,14 +492,18 @@ void
 usteer_policy_trigger_client_scan(struct sta_info *si)
 {
 	struct usteer_beacon_request *request, *tmp;
-	struct usteer_beacon_request full_scan;
+	struct usteer_beacon_request full_scan = {};
 	struct usteer_local_node *ln;
 	struct usteer_remote_node *rn;
 	struct usteer_node *node;
 	enum usteer_beacon_measurement_mode mode;
 	LIST_HEAD(requests);
 
-	if (usteer_policy_beacon_request_pending(si->sta))
+	usteer_policy_prune_beacon_requests(si->sta);
+	if (si->node->type != NODE_TYPE_LOCAL ||
+	    !usteer_assoc_unchanged(si, si->association_epoch) ||
+	    !si->node->telemetry_context ||
+	    usteer_policy_beacon_request_pending(si->sta))
 		return;
 
 	usteer_update_time();
@@ -472,6 +521,8 @@ usteer_policy_trigger_client_scan(struct sta_info *si)
 		ln = container_of(si->node, struct usteer_local_node, node);
 		si->scan_band = !si->scan_band;
 		full_scan.obj_id = ln->obj_id;
+		full_scan.source_context = si->node->telemetry_context;
+		full_scan.association_epoch = si->association_epoch;
 		memcpy(full_scan.ssid, si->node->ssid, sizeof(full_scan.ssid));
 		full_scan.channel = 0;
 		full_scan.op_class = si->scan_band ? 1 : 12;

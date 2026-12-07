@@ -336,6 +336,8 @@ struct sta {
 struct usteer_beacon_request {
 	struct list_head list;
 	uint32_t obj_id;
+	uint64_t source_context;
+	uint64_t association_epoch;
 	char ssid[33];
 	int channel;
 	int op_class;

@@ -330,6 +330,73 @@ int main(void)
 		puts("PASS: source-specific Beacon cancellation and node cleanup");
 	}
 
+	/* Exercise the actual enqueue path (no hostapd RPC or timer dispatch).
+	 * A changed AP generation/capability must not block fresh scans. */
+	{
+		struct usteer_beacon_request *pending;
+		uint64_t old_context;
+		ln.node.channel = 11;
+		ln.node.op_class = 81;
+		strcpy(ln.node.ssid, "lab");
+		usteer_telemetry_context_changed(&ln.node);
+		assert(!avl_insert(&local_nodes, &ln.node.avl));
+		si->connected = STA_CONNECTED;
+		usteer_sta_info_update_timeout(si, 0);
+		si->rrm = 0x60;
+		config.roam_beacon_req_interval = 2000;
+
+		usteer_policy_trigger_client_scan(si);
+		assert(!list_empty(&sta->beacon_requests));
+		pending = list_first_entry(&sta->beacon_requests,
+					   struct usteer_beacon_request, list);
+		assert(pending->mode == BEACON_MEASUREMENT_ACTIVE);
+		assert(pending->association_epoch == si->association_epoch);
+		assert(pending->source_context == ln.node.telemetry_context);
+		old_context = pending->source_context;
+		usteer_policy_trigger_client_scan(si);
+		assert(sta->beacon_requests.next == &pending->list);
+		assert(sta->beacon_requests.prev == &pending->list);
+
+		/* Real status callback changes SSID but not hostapd object ID. */
+		blob_buf_init(&msg, 0);
+		blobmsg_add_string(&msg, "ssid", "lab-new");
+		usteer_local_node_status_cb(&ln.req, 0, msg.head);
+		blob_buf_free(&msg);
+		assert(ln.node.telemetry_context != old_context);
+		usteer_policy_trigger_client_scan(si);
+		assert(!list_empty(&sta->beacon_requests));
+		pending = list_first_entry(&sta->beacon_requests,
+					   struct usteer_beacon_request, list);
+		assert(pending->source_context == ln.node.telemetry_context);
+		assert(!strcmp(pending->ssid, "lab-new"));
+
+		/* Capability loss invalidates the active request; table fallback
+		 * may enqueue again without waiting for the obsolete deadline. */
+		si->rrm = 0x40;
+		usteer_policy_trigger_client_scan(si);
+		assert(!list_empty(&sta->beacon_requests));
+		pending = list_first_entry(&sta->beacon_requests,
+					   struct usteer_beacon_request, list);
+		assert(pending->mode == BEACON_MEASUREMENT_TABLE);
+
+		/* Model a changed observed association generation without eager
+		 * cancellation, verifying the independent pruning guard. */
+		si->association_epoch++;
+		usteer_policy_trigger_client_scan(si);
+		assert(!list_empty(&sta->beacon_requests));
+		pending = list_first_entry(&sta->beacon_requests,
+					   struct usteer_beacon_request, list);
+		assert(pending->association_epoch == si->association_epoch);
+		si->rrm = 0;
+		usteer_policy_trigger_client_scan(si);
+		assert(list_empty(&sta->beacon_requests));
+		assert(!sta->beacon_request_time);
+		avl_delete(&local_nodes, &ln.node.avl);
+		usteer_sta_disconnected(si);
+		puts("PASS: Beacon enqueue context, SSID, epoch and capability revalidation");
+	}
+
+
 
 
 	blob_buf_init(&msg, 0);

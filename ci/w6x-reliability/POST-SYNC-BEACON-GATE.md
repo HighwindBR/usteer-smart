@@ -9,3 +9,7 @@ Follow-up: test actual scheduler pacing, source-specific cancellation with multi
 ## GREEN candidate — issue #2
 
 CI #49 (47827301451) reproduced the original queue assertion failure at core_hardening.c:284, exit 134. This candidate cancels delayed requests for the original local hostapd object when the real station disconnects or the STA-info record is removed. Other-source requests and their scheduled deadline are retained. The original failing test is unchanged, and an additional two-BSS fixture checks isolation, repeated disconnect and node cleanup. CI results pending; this does not yet validate dispatch-time identity, AP context changes, pacing, or physical radio behavior. The approved Smart Telemetry branch and device remain unchanged.
+
+## CI #50 confirmed GREEN; next context guard
+
+CI #50 (47835759235) passed both jobs, including the exact disconnect assertion, two-BSS cancellation/node removal and same-name APK rollback. This follow-up stores source AP generation and association epoch for paced requests, validates current local association, SSID and RRM mode before pruning/sending, and prunes stale work before admitting another scan. Native tests exercise real enqueue and real SSID status callback, capability fallback and modeled epoch changes. Timer-driven dispatch, reentrant RPC lifetime and target channel changes are not yet independently tested. No physical deployment authorization.
