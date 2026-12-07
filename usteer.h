@@ -234,6 +234,7 @@ struct usteer_bss_tm_query {
 	/* Can't use sta_info here, as the STA might already be deleted */
 	uint8_t sta_addr[6];
 	uint8_t dialog_token;
+	uint64_t config_generation;
 };
 
 struct sta_info_stats {
@@ -339,6 +340,7 @@ struct usteer_beacon_request {
 	uint32_t obj_id;
 	uint64_t source_context;
 	uint64_t association_epoch;
+	uint64_t config_generation;
 	char ssid[33];
 	int channel;
 	int op_class;
@@ -384,6 +386,7 @@ bool usteer_handle_sta_event(struct usteer_node *node, const uint8_t *addr,
 int usteer_snr_to_signal(struct usteer_node *node, int snr);
 
 void usteer_local_nodes_init(struct ubus_context *ctx);
+void usteer_local_node_invalidate_btm_queries(void);
 void usteer_local_node_kick(struct usteer_local_node *ln);
 
 int usteer_local_node_get_beacon_interval(struct usteer_local_node *ln);
@@ -393,6 +396,7 @@ bool usteer_policy_can_perform_roam(struct sta_info *si);
 void usteer_policy_trigger_client_scan(struct sta_info *si);
 void usteer_policy_sta_cleanup(struct sta *sta);
 void usteer_policy_cancel_beacon_requests(struct sta_info *si);
+void usteer_policy_invalidate_beacon_requests(void);
 
 void usteer_band_steering_perform_steer(struct usteer_local_node *ln);
 void usteer_band_steering_sta_update(struct sta_info *si);

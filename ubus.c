@@ -267,6 +267,8 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 	struct blob_attr *tb[__CFG_MAX], *cur;
 	unsigned int rem;
 	bool full = !strcmp(method, "set_config");
+	bool was_btm_suppressed = config.suppress_btm_query_replies;
+	bool was_roam_enabled = config.roam_scan_snr || config.roam_trigger_snr;
 	bool seen[__CFG_MAX] = {};
 	int i;
 
@@ -348,6 +350,13 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 			break;
 		}
 	}
+
+	/* Only after the complete config has been accepted and applied.
+	 * Invalidation is generation-based, not a reentrant list free. */
+	if (!was_btm_suppressed && config.suppress_btm_query_replies)
+		usteer_local_node_invalidate_btm_queries();
+	if (was_roam_enabled && !config.roam_scan_snr && !config.roam_trigger_snr)
+		usteer_policy_invalidate_beacon_requests();
 
 	usteer_sta_load_each_aggressiveness();
 	usteer_interface_init();

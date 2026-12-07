@@ -18,6 +18,11 @@ class UpstreamContracts(unittest.TestCase):
         self.assertIn("uci_option_to_json_bool \"$cfg\" probe_steering",
                       source("openwrt/usteer-ng/files/etc/init.d/usteer"))
 
+    def test_btm_suppression_config_mapping(self):
+        self.assertIn("_cfg(BOOL, suppress_btm_query_replies)", source("ubus.c"))
+        self.assertIn('uci_option_to_json_bool "$cfg" suppress_btm_query_replies',
+                      source("openwrt/usteer-ng/files/etc/init.d/usteer"))
+
     def test_refresh_ssid_and_invalidate_telemetry(self):
         x = source("local_node.c")
         self.assertEqual(x.count("static void\nusteer_check_node_enabled("), 1)

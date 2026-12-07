@@ -49,6 +49,15 @@ usteer_local_node_state_reset(struct usteer_local_node *ln)
 	ln->req_state = REQ_IDLE;
 }
 
+/* Invalidate without freeing entries: a synchronous ubus call may be
+ * traversing the query list when configuration is updated. */
+static uint64_t btm_config_generation;
+
+void usteer_local_node_invalidate_btm_queries(void)
+{
+	btm_config_generation++;
+}
+
 static void
 usteer_local_node_pending_bss_tm_free(struct usteer_local_node *ln)
 {
@@ -139,7 +148,8 @@ usteer_handle_bss_tm_query(struct usteer_local_node *ln, struct blob_attr *msg)
 	if (!sta_addr)
 		return 0;
 	list_for_each_entry(pending, &ln->bss_tm_queries, list) {
-		if (!memcmp(pending->sta_addr, sta_addr, 6) &&
+		if (pending->config_generation == btm_config_generation &&
+		    !memcmp(pending->sta_addr, sta_addr, 6) &&
 		    pending->dialog_token == blobmsg_get_u8(tb[BSS_TM_QUERY_DIALOG_TOKEN]))
 			return 1; /* Same pending query: do not enqueue twice. */
 		if (++count >= USTEER_BTM_QUERY_LIMIT)
@@ -149,6 +159,7 @@ usteer_handle_bss_tm_query(struct usteer_local_node *ln, struct blob_attr *msg)
 	if (!query)
 		return 0;
 	query->dialog_token = blobmsg_get_u8(tb[BSS_TM_QUERY_DIALOG_TOKEN]);
+	query->config_generation = btm_config_generation;
 	memcpy(query->sta_addr, sta_addr, 6);
 
 	list_add(&query->list, &ln->bss_tm_queries);
@@ -859,6 +870,8 @@ usteer_local_node_process_bss_tm_queries(struct uloop_timeout *timeout)
 		 * during a preceding synchronous RPC. */
 		if (config.suppress_btm_query_replies)
 			break;
+		if (query->config_generation != btm_config_generation)
+			continue;
 		sta = usteer_sta_get(query->sta_addr, false);
 		if (!sta)
 			continue;

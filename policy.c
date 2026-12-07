@@ -333,6 +333,15 @@ usteer_roam_sm_start_scan(struct sta_info *si, struct uevent *ev)
 	usteer_roam_set_state(si, ROAM_TRIGGER_IDLE, ev);
 }
 
+/* A disable/re-enable cycle must not resurrect a scan queued under
+ * the previous configuration. No list mutation in the config callback. */
+static uint64_t beacon_config_generation;
+
+void usteer_policy_invalidate_beacon_requests(void)
+{
+	beacon_config_generation++;
+}
+
 static void usteer_policy_process_beacon_requests(struct uloop_timeout *);
 static struct uloop_timeout beacon_requests_timeout = {
 	.cb = usteer_policy_process_beacon_requests,
@@ -391,7 +400,8 @@ usteer_policy_beacon_request_valid(struct sta *sta,
 {
 	struct sta_info *si;
 
-	if (!request->source_context)
+	if (!request->source_context ||
+	    request->config_generation != beacon_config_generation)
 		return false;
 
 	list_for_each_entry(si, &sta->nodes, list) {
@@ -495,6 +505,7 @@ usteer_policy_add_beacon_request(struct sta_info *si, struct usteer_node *node,
 	request->obj_id = ln->obj_id;
 	request->source_context = si->node->telemetry_context;
 	request->association_epoch = si->association_epoch;
+	request->config_generation = beacon_config_generation;
 	memcpy(request->ssid, node->ssid, sizeof(request->ssid));
 	request->channel = node->channel;
 	request->op_class = node->op_class;

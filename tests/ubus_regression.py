@@ -89,7 +89,14 @@ def candidate_tests():
     c = cfg()
     require(c["aggressiveness"] == 1 and c["band_steering_interval"] == 0
             and c["roam_scan_snr"] == 0, "candidate safe defaults", config=c)
+    require(not c["suppress_btm_query_replies"], "BTM suppression defaults off")
     before = seed()
+    rpc("update_config", {"suppress_btm_query_replies": True})
+    require(cfg() == dict(before, suppress_btm_query_replies=True), "BTM suppression partial update round trip")
+    rpc("update_config", {"suppress_btm_query_replies": "invalid"}, expect_ok=False)
+    require(cfg() == dict(before, suppress_btm_query_replies=True), "invalid BTM suppression update atomic")
+    rpc("update_config", {"suppress_btm_query_replies": False})
+    require(cfg() == before, "BTM suppression opt-out preserves config")
     d = rpc("get_diagnostics")
     require(d["version"] == "0.2.0-r21" and d["schema_version"] == 1
             and d["history_capacity"] == 128 and d["history"] == []
@@ -158,8 +165,10 @@ def candidate_tests():
         after.pop(key, None)
     require(after == expected, "clearing lists preserves other fields")
     seed()
+    rpc("update_config", {"suppress_btm_query_replies": True})
     rpc("set_config", {"local_mode": True, "syslog": False})
     c = cfg()
+    require(not c["suppress_btm_query_replies"], "full replacement restores default BTM replies")
     require(c["aggressiveness"] == 1 and c["band_steering_interval"] == 0
             and not c.get("ssid_list") and not c.get("aggressiveness_mac_list"),
             "full replacement resets omitted scalars and owned lists", config=c)

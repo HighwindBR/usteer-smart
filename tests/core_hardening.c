@@ -526,6 +526,19 @@ int main(void)
 		assert(!beacon_calls && list_empty(&sta->beacon_requests));
 		assert(!sta->beacon_request_time);
 
+		/* Model the accepted config callback's disable/re-enable
+		 * invalidation before the original timer gets a turn. */
+		usteer_policy_trigger_client_scan(si);
+		assert(!list_empty(&sta->beacon_requests));
+		usteer_policy_invalidate_beacon_requests();
+		beacon_calls = 0;
+		beacon_run(1, 160);
+		assert(!beacon_calls && list_empty(&sta->beacon_requests));
+		usteer_policy_trigger_client_scan(si);
+		beacon_run(2, 1000);
+		assert(beacon_calls == 2 && list_empty(&sta->beacon_requests));
+		puts("PASS: Beacon config invalidation prevents stale work resurrection");
+
 		avl_delete(&local_nodes, &unknown.node.avl);
 		avl_delete(&local_nodes, &target.node.avl);
 		avl_delete(&local_nodes, &ln.node.avl);
@@ -621,6 +634,28 @@ int main(void)
 		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
 		assert(btm_reply_calls == 2 && btm_reply_token == 93);
 		assert(list_empty(&ln.bss_tm_queries));
+
+		/* Accepted suppression followed by opt-out before dispatch:
+		 * old generation must stay invalid. A fresh same-token query
+		 * must not be deduplicated against the stale entry. */
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		config.suppress_btm_query_replies = true;
+		usteer_local_node_invalidate_btm_queries();
+		config.suppress_btm_query_replies = false;
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		assert(btm_reply_calls == 3 && btm_reply_token == 93);
+		assert(list_empty(&ln.bss_tm_queries));
+		/* No replacement query: toggling off cannot revive old work. */
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		config.suppress_btm_query_replies = true;
+		usteer_local_node_invalidate_btm_queries();
+		config.suppress_btm_query_replies = false;
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		assert(btm_reply_calls == 3 && list_empty(&ln.bss_tm_queries));
+		puts("PASS: BTM config generation prevents stale work resurrection");
 		blob_buf_free(&msg);
 		config = saved;
 		sta->aggressiveness = saved_aggression;
