@@ -831,6 +831,22 @@ int main(void)
 			assert(si->roam_transition_request_validity_end > current_time);
 			assert(si->roam_state == ROAM_TRIGGER_IDLE);
 		}
+		/* A3: the actual directed BTM above armed a delayed kick. A
+		 * retained MAC override must not keep that authorization alive
+		 * after roaming is disabled and re-enabled before a policy tick. */
+		config_set_aggressiveness_mac_list(values);
+		config.aggressiveness = 0;
+		config.roam_scan_snr = config.roam_trigger_snr = 0;
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 4);
+		config.roam_scan_snr = -70;
+		config.roam_trigger_snr = -75;
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 4);
+		puts("A3: disable/re-enable directed roaming with retained MAC override");
+		fflush(stdout);
+		assert(!si->kick_time);
+		config_set_aggressiveness_mac_list(NULL);
 		si->kick_time = 0;
 		list_del(&candidate.list);
 		expected_target = NULL;
