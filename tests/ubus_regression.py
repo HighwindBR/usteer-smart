@@ -85,6 +85,57 @@ def baseline_tests():
             not after.get("aggressiveness_mac_list"), "baseline list loss reproduced",
             before=before, after=after)
 
+def uci_profile_tests():
+    # Remove only the absolute OpenWrt library imports from a disposable copy.
+    # Config source and interface status are fixture inputs; jshn and daemon
+    # are real pinned native components. No procd or actual UCI DB is exercised.
+    source = work / "candidate/openwrt/usteer-ng/files/etc/init.d/usteer"
+    init = work / "uci-init-fixture.sh"
+    content = source.read_text()
+    for line in (". /lib/functions/network.sh", ". /usr/share/libubox/jshn.sh", ". /lib/functions.sh"):
+        assert content.count(line + "\n") == 1
+        content = content.replace(line + "\n", ": # fixture import\n")
+    init.write_text(content)
+    fixture = work / "candidate/tests/uci_profile_fixture.sh"
+    env = {**os.environ, "LAB_INIT": str(init),
+           "LAB_JSHN": str(work / "libubox/sh/jshn.sh"),
+           "PATH": str(work / "prefix/bin") + ":" + os.environ["PATH"]}
+    base = dict(local_mode=1, syslog=0, aggressiveness=0, probe_steering=0,
+                assoc_steering=0, min_snr=0, load_kick_enabled=0,
+                roam_scan_snr=0, roam_trigger_snr=0, band_steering_interval=0,
+                link_measurement_interval=0, suppress_btm_query_replies=1,
+                target_measurement_enabled=0, roam_beacon_req_interval=1500,
+                reassociation_delay=17)
+
+    def load(values):
+        p = subprocess.run(["sh", str(fixture)], env={
+            **env, **{"UCI_" + k: str(v) for k, v in values.items()}
+        }, capture_output=True, text=True, timeout=10)
+        assert p.returncode == 0, p.stderr
+        payload = json.loads(p.stdout)
+        require(payload["interfaces"] == ["lab0"] and payload["ssid_list"] == ["lab-ssid"]
+                and payload["aggressiveness_mac_list"] == [],
+                "init shell fixture interface and list serialization", payload=payload)
+        for k, v in values.items():
+            require(k in payload and payload[k] == v, "init shell scalar mapping " + k)
+        rpc("set_config", payload)
+        actual = cfg()
+        for k, v in values.items():
+            require(actual[k] == v, "init payload ubus round trip " + k)
+        return actual
+
+    load(base)
+    load(dict(base, target_measurement_enabled=1, suppress_btm_query_replies=0,
+              roam_beacon_req_interval=0, reassociation_delay=30))
+    omitted = {k: v for k, v in base.items() if k not in
+               ("target_measurement_enabled", "suppress_btm_query_replies",
+                "roam_beacon_req_interval", "reassociation_delay")}
+    actual = load(omitted)
+    require(not actual["target_measurement_enabled"] and not actual["suppress_btm_query_replies"]
+            and actual["roam_beacon_req_interval"] == 2000 and actual["reassociation_delay"] == 30,
+            "omitted UCI fields restore daemon defaults")
+    print("PASS: init shell UCI fixture to real jshn and private ubus round trip", flush=True)
+
 def candidate_tests():
     c = cfg()
     require(c["aggressiveness"] == 1 and c["band_steering_interval"] == 0
@@ -176,6 +227,7 @@ def candidate_tests():
         rpc("set_config", {"local_mode": True, "syslog": False,
                            "ssid_list": ["repeat"], "aggressiveness_mac_list": ["02:00:00:00:00:01,2"]})
     require(cfg().get("ssid_list") == ["repeat"], "repeated full resets remain responsive")
+    uci_profile_tests()
 
 for name, test in [("baseline", baseline_tests), ("candidate", candidate_tests)]:
     broker = daemon = None

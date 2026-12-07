@@ -23,6 +23,19 @@ class UpstreamContracts(unittest.TestCase):
         self.assertIn('uci_option_to_json_bool "$cfg" suppress_btm_query_replies',
                       source("openwrt/usteer-ng/files/etc/init.d/usteer"))
 
+    def test_all_config_api_fields_have_init_mapping(self):
+        import re
+        b = source("ubus.c")
+        init = source("openwrt/usteer-ng/files/etc/init.d/usteer")
+        keys = set(re.findall(r"_cfg\((?:BOOL|U32|I32|ARRAY_CB|STRING_CB),\s*(\w+)\)", b))
+        self.assertIn("target_measurement_enabled", keys)
+        self.assertIn("roam_beacon_req_interval", keys)
+        self.assertIn("reassociation_delay", keys)
+        mapping = init.split("uci_usteer() {", 1)[1].split("load_config() {", 1)[0]
+        for key in sorted(keys - {"interfaces"}):
+            self.assertRegex(mapping, r"\b" + re.escape(key) + r"\b", key)
+        self.assertIn("json_add_array interfaces", init)
+
     def test_refresh_ssid_and_invalidate_telemetry(self):
         x = source("local_node.c")
         self.assertEqual(x.count("static void\nusteer_check_node_enabled("), 1)

@@ -166,6 +166,9 @@ config usteer
 	# the bi-directional link quality. Setting the interval to 0 disables link-measurements.
 	#option link_measurement_interval 30000
 
+	# Opt-in manual target measurements; requires local mode and disabled roaming thresholds.
+	#option target_measurement_enabled 0
+
 	# Script to run after bringing up a node
 	#option node_up_script ''
 
