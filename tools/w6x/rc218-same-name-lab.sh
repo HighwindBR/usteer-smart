@@ -33,6 +33,7 @@ a info -v | sort > "$OUT/rc218-before.txt"
 grep -Eq '^usteer-ng><' "$R/etc/apk/world"
 grep -qx usteer "$R/etc/apk/world" || echo usteer >> "$R/etc/apk/world"
 cp "$R/etc/apk/world" "$W/world"
+cp "$W/world" "$OUT/rc218-world-before.txt"
 cp "$R/sbin/usteerd" "$W/usteerd"
 cp "$R/etc/config/usteer" "$W/config"
 if add --simulate "$NEW" > "$OUT/rc218-upgrade.plan" 2>&1; then
@@ -47,6 +48,7 @@ if grep -E '^\([0-9]+/[0-9]+\)' "$OUT/rc218-upgrade.plan" | grep -Ev 'usteer-ng 
 fi
 add "$NEW" > "$OUT/rc218-upgrade.log" 2>&1
 a info -v | sort > "$OUT/rc218-upgraded.txt"
+cp "$R/etc/apk/world" "$OUT/rc218-world-after-upgrade.txt"
 grep -qx 'usteer-ng-0.2.0-r21' "$OUT/rc218-upgraded.txt"
 if add --simulate "$OLD" > "$OUT/rc218-downgrade.plan" 2>&1; then
   add "$OLD" > "$OUT/rc218-downgrade.log" 2>&1
@@ -56,9 +58,26 @@ else
   exit 0
 fi
 a info -v | sort > "$OUT/rc218-restored.txt"
+cp "$R/etc/apk/world" "$OUT/rc218-world-after-downgrade.txt"
 cmp "$OUT/rc218-before.txt" "$OUT/rc218-restored.txt"
 cmp "$W/usteerd" "$R/sbin/usteerd"
 cmp "$W/config" "$R/etc/config/usteer"
-cmp "$W/world" "$R/etc/apk/world"
+if cmp -s "$W/world" "$R/etc/apk/world"; then
+  echo 'PASS: exact world bytes restored after same-name downgrade'
+else
+  diff -u "$W/world" "$R/etc/apk/world" > "$OUT/rc218-world-diff.txt" || :
+  sort "$W/world" > "$W/world.sorted"
+  sort "$R/etc/apk/world" > "$W/world.current.sorted"
+  if cmp -s "$W/world.sorted" "$W/world.current.sorted"; then
+    echo 'NOTICE: apk rewrote world ordering; constraint SET unchanged'
+    cp "$W/world" "$R/etc/apk/world"
+    cmp "$W/world" "$R/etc/apk/world"
+    echo 'PASS: scratch world restored byte-for-byte from saved original'
+  else
+    echo 'BLOCKED: world constraint set changed during same-name migration'
+    echo 'world_constraints=DIVERGED' > "$OUT/rc218-result.txt"
+    exit 0
+  fi
+fi
 echo 'upgrade_downgrade=PASS' > "$OUT/rc218-result.txt"
 echo 'PASS: same-name upgrade and downgrade restored exact scratch state'

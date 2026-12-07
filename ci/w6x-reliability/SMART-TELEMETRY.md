@@ -157,3 +157,7 @@ The real W6x already runs usteer-ng-0.0.1-r1, not official usteer. It has virtua
 ### RC2.18.1 — correct installed-reference comparison
 
 The rebuilt reference APK digest matched the historical baseline installer SHA (bfb4a9e6...), while its .pkgdir intermediate ELF differed from the observed device binary hash. Compare the downloaded, packaged 0.0.1-r1 APK hash to the pinned baseline package digest and compare the ELF installed into the disposable root (not intermediate ELF) to the observed W6x daemon digest. The lab installation gate stays closed pending a clean CI result.
+
+## RC2.18.2 — verify world constraints, not only package inventory
+
+The one-transaction same-name upgrade/downgrade worked with authentic-source baseline APKs and a synthetic LuCI dependent, but strict world-file byte equality failed. Capture all three world snapshots, compare normalized constraint sets and preserve byte-identical original by restoring saved world only when the set is proven unchanged. Any changed constraint is an explicit blocker. Do not interpret CI as authorization to upgrade an active router or change live world manually.
