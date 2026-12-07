@@ -34,11 +34,12 @@ KEEP="$WORK/w6x-test-keeper-1-r1.apk"
 a() {
     "$APK_BIN" --root "$ROOT" --arch aarch64_cortex-a53 \
         --repositories-file /dev/null --no-network --no-cache \
-        --allow-untrusted --force-non-repository --no-scripts \
-        --no-commit-hooks "$@"
+        --allow-untrusted --force-non-repository "$@"
 }
+# Transaction-only flags: apk info does not accept commit/script options.
+txn() { a add --no-scripts --no-commit-hooks "$@"; }
 snap() { a info -v | awk '{print $1}' | sort > "$1"; }
-a add --initdb --usermode "$BASELINE" "$KEEP" > "$OUT/sandbox-seed.log" 2>&1
+txn --initdb --usermode "$BASELINE" "$KEEP" > "$OUT/sandbox-seed.log" 2>&1
 snap "$OUT/sandbox-before.txt"
 grep -Fx 'usteer-2025.10.04~1d6524c6-r1' "$OUT/sandbox-before.txt" >/dev/null
 grep -Fx 'w6x-test-keeper-1-r1' "$OUT/sandbox-before.txt" >/dev/null
@@ -50,20 +51,20 @@ cp "$ROOT/sbin/usteerd" "$WORK/binary.backup"
 sha256sum "$ROOT/sbin/usteerd" > "$OUT/sandbox-before-binary.sha256"
 # Missing real libraries: force-broken-world ONLY in the artificial root.
 # This DOES NOT test actual W6x dependency resolution.
-a add --simulate --force-broken-world "$CANDIDATE" '!usteer' > "$OUT/sandbox-install.plan" 2>&1
+txn --simulate --force-broken-world "$CANDIDATE" '!usteer' > "$OUT/sandbox-install.plan" 2>&1
 cat "$OUT/sandbox-install.plan"
 grep -E 'Purging usteer |Installing usteer-ng ' "$OUT/sandbox-install.plan"
-a add --force-broken-world "$CANDIDATE" '!usteer' > "$OUT/sandbox-install.log" 2>&1
+txn --force-broken-world "$CANDIDATE" '!usteer' > "$OUT/sandbox-install.log" 2>&1
 snap "$OUT/sandbox-after-install.txt"
 grep -Fx 'usteer-ng-0.2.0-r21' "$OUT/sandbox-after-install.txt" >/dev/null
 grep -Fx 'w6x-test-keeper-1-r1' "$OUT/sandbox-after-install.txt" >/dev/null
 [[ "$(wc -l < "$OUT/sandbox-after-install.txt")" -eq 2 ]]
 [[ -s "$ROOT/sbin/usteerd" ]]
 ! cmp -s "$WORK/binary.backup" "$ROOT/sbin/usteerd"
-a add --simulate --force-broken-world "$BASELINE" '!usteer-ng' > "$OUT/sandbox-rollback.plan" 2>&1
+txn --simulate --force-broken-world "$BASELINE" '!usteer-ng' > "$OUT/sandbox-rollback.plan" 2>&1
 cat "$OUT/sandbox-rollback.plan"
 grep -E 'Purging usteer-ng |Installing usteer ' "$OUT/sandbox-rollback.plan"
-a add --force-broken-world "$BASELINE" '!usteer-ng' > "$OUT/sandbox-rollback.log" 2>&1
+txn --force-broken-world "$BASELINE" '!usteer-ng' > "$OUT/sandbox-rollback.log" 2>&1
 cp "$WORK/config.backup" "$ROOT/etc/config/usteer"
 cp "$WORK/init.backup" "$ROOT/etc/init.d/usteer"
 cp "$WORK/world.backup" "$ROOT/etc/apk/world"

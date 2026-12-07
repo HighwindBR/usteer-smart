@@ -109,3 +109,7 @@ RC2.11.1 workflow 47736347188 passed both jobs and the new manifest gate. Add a 
 ## RC2.12.1 — unprivileged APK scratch database fix
 
 RC2.12 workflow 47737359677 passed integration and built the ARM candidate, but the scratch-root seed stopped with "Use --usermode to allow creating database as non-root" (recorded in sandbox-seed.log). Initialize the synthetic APK database with --initdb --usermode as required by apk-tools v3 for unprivileged CI runners. This preserves the no-root/empty-repository/no-network boundary and continues to bypass dependency closure *only* inside the synthetic root. Rerun the full CI; no production changes or device access.
+
+## RC2.12.2 — apk command-option separation
+
+Workflow 47737860230 passed integration and compiled the ARM candidate but the scratch-root script failed because apk info does not accept --no-scripts/--no-commit-hooks as global flags. Restrict these flags to add transactions through a txn helper; keep read-only info calls separate. The sandbox still uses --root, --no-network and usermode. Repeat CI; not an authorization to install on hardware.
