@@ -355,13 +355,12 @@ interface_recv_msg(struct interface *iface, char *addr_str, void *buf, int len)
 	if (config.local_mode)
 		return;
 
-	/* DEBUG 1: Hexdump first 64 bytes of raw packet for pattern analysis */
-	debug_hexdump("RAW PACKET START", data, (blob_pad_len(data) < 64) ? blob_pad_len(data) : 64);
-
-	if (blob_pad_len(data) != len) {
-		MSG(DEBUG, "Invalid message length (header: %d, real: %d)\n", blob_pad_len(data), len);
+	/* Validate the entire native message before reading sender-provided sizes. */
+	if (len <= 0 || !usteer_apmsg_validate(buf, (size_t)len)) {
+		MSG(DEBUG, "Malformed remote announcement (%d bytes)\n", len);
 		return;
 	}
+	debug_hexdump("RAW PACKET START", data, len < 64 ? len : 64);
 
 	if (!parse_apmsg(&msg, data)) {
 		MSG(DEBUG, "Missing fields in message\n");
@@ -433,6 +432,9 @@ interface_recv_v4(struct uloop_fd *u, unsigned int events)
 		struct in_pktinfo *pkti = NULL;
 		struct interface *iface;
 
+		msg.msg_namelen = sizeof(sin);
+		msg.msg_controllen = sizeof(cmsg_buf);
+		msg.msg_flags = 0;
 		len = recvmsg(u->fd, &msg, 0);
 		if (len < 0) {
 			switch (errno) {
@@ -446,6 +448,9 @@ interface_recv_v4(struct uloop_fd *u, unsigned int events)
 				return;
 			}
 		}
+
+		if (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC))
+			continue;
 
 		for (cmsg = CMSG_FIRSTHDR(&msg); cmsg; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
 			if (cmsg->cmsg_type != IP_PKTINFO)
@@ -500,6 +505,9 @@ static void interface_recv_v6(struct uloop_fd *u, unsigned int events){
 		struct in6_pktinfo *pkti = NULL;
 		struct interface *iface;
 
+		msg.msg_namelen = sizeof(sin);
+		msg.msg_controllen = sizeof(cmsg_buf);
+		msg.msg_flags = 0;
 		len = recvmsg(u->fd, &msg, 0);
 		if (len < 0) {
 			switch (errno) {
@@ -513,6 +521,9 @@ static void interface_recv_v6(struct uloop_fd *u, unsigned int events){
 				return;
 			}
 		}
+
+		if (msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC))
+			continue;
 
 		for (cmsg = CMSG_FIRSTHDR(&msg); cmsg; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
 			if (cmsg->cmsg_type != IPV6_PKTINFO)

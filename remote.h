@@ -94,6 +94,7 @@ struct apmsg_sta {
 	int last_connected;
 };
 
+bool usteer_apmsg_validate(const void *data, size_t len);
 bool parse_apmsg(struct apmsg *msg, struct blob_attr *data);
 bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data);
 bool parse_apmsg_sta(struct apmsg_sta *msg, struct blob_attr *data);

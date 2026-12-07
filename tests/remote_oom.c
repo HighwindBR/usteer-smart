@@ -70,6 +70,77 @@ static struct blob_buf make_node(unsigned int revision, bool partial_channel)
     return b;
 }
 
+
+/* The full datagram has its own outer header and a list of native nodes. */
+static struct blob_buf make_packet(struct blob_buf *node)
+{
+    struct blob_buf pkt = {};
+    void *nodes;
+    assert(!blob_buf_init(&pkt, 0));
+    assert(blob_put_int32(&pkt, APMSG_ID, 7));
+    assert(blob_put_int32(&pkt, APMSG_SEQ, 1));
+    nodes = blob_nest_start(&pkt, APMSG_NODES);
+    assert(nodes);
+    assert(blob_put_raw(&pkt, blob_data(node->head), blob_len(node->head)));
+    blob_nest_end(&pkt, nodes);
+    return pkt;
+}
+
+static void test_wire_bounds(void)
+{
+    struct blob_buf node = make_node(1, false), pkt = make_packet(&node);
+    const size_t size = blob_pad_len(pkt.head);
+    uint8_t *tmp = malloc(size);
+    struct interface iface = {};
+    struct blob_attr *a;
+    uint32_t state = 0x4a35c2d1;
+    unsigned int i, j;
+    int rem;
+
+    assert(tmp && size > 32 && usteer_apmsg_validate(pkt.buf, size));
+    assert(!usteer_apmsg_validate(NULL, size));
+    for (i = 0; i < size; i++)
+        assert(!usteer_apmsg_validate(pkt.buf, i));
+    memcpy(tmp, pkt.buf, size);
+    blob_set_raw_len((struct blob_attr *)tmp, 3);
+    assert(!usteer_apmsg_validate(tmp, size));
+    memcpy(tmp, pkt.buf, size);
+    blob_set_raw_len((struct blob_attr *)tmp, size + 4);
+    assert(!usteer_apmsg_validate(tmp, size));
+    memcpy(tmp, pkt.buf, size);
+    a = (struct blob_attr *)(tmp + sizeof(struct blob_attr));
+    blob_set_raw_len(a, blob_raw_len(a) - 1);
+    assert(!usteer_apmsg_validate(tmp, size));
+    memcpy(tmp, pkt.buf, size);
+    blob_for_each_attr(a, (struct blob_attr *)tmp, rem) {
+        if (blob_id(a) == APMSG_NODES) {
+            blob_set_raw_len(a, blob_raw_len(a) + 8);
+            break;
+        }
+    }
+    assert(!usteer_apmsg_validate(tmp, size));
+
+    for (i = 0; i < 4096; i++) {
+        size_t len = i % 7 == 0 ? i % size : size;
+        memcpy(tmp, pkt.buf, len);
+        for (j = 0; j < 1 + i % 3 && len; j++) {
+            state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+            tmp[state % len] ^= (uint8_t)(state >> 8);
+        }
+        (void)usteer_apmsg_validate(tmp, len);
+    }
+    iface.node.avl.key = "lab-remote-test";
+    config.local_mode = false;
+    for (i = 0; i < sizeof(struct blob_attr); i++)
+        interface_recv_msg(&iface, "192.0.2.7", tmp, i);
+    config.local_mode = true;
+    assert(list_empty(&remote_nodes) && avl_is_empty(&remote_hosts));
+    free(tmp);
+    blob_buf_free(&pkt);
+    blob_buf_free(&node);
+    puts("PASS: 4096 bounded remote wire mutations and short receive");
+}
+
 int main(void)
 {
     struct usteer_remote_host *host;
@@ -83,6 +154,7 @@ int main(void)
     uloop_init();
     usteer_init_defaults();
     current_time = 1000000;
+    test_wire_bounds();
     config.local_mode = true;
     assert(list_empty(&remote_nodes) && avl_is_empty(&remote_hosts));
 
