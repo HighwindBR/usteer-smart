@@ -17,3 +17,7 @@ CI #50 (47835759235) passed both jobs, including the exact disconnect assertion,
 ## CI #51 GREEN; timer and target tuple gate
 
 CI #51 (47838534136) passed both jobs including enqueue context/SSID/epoch/capability revalidation and disposable APK upgrade/downgrade. Next candidate revalidates the known SSID/channel/op-class tuple (not individual AP identity, preserving deduplication) at prune/dispatch and excludes disabled targets. The native fixture uses real uloop callbacks and monotonic clock; wraps only the terminal radio RPC. Tests cover pacing after failed RPC, duplicate AP removal, target channel change and stale source generation before dispatch. Wall-clock watchdog bounds the fixture. No physical RF or reentrant live RPC lifetime evidence is claimed. CI pending.
+
+## Cross-band policy audit — RED-first
+
+CI #52 passed native timer and scratch package tests. Static audit of `find_better_candidate()` found that `ev->si_other` and `ev->select_reasons` are written for each eligible candidate before winner ranking. A final eligible non-winner can overwrite the event. Added actual `usteer_check_request` fixture with event capture, cross-band threshold, missing/stale/future samples, SSID, capacity, minimum SNR, healthy-band retention, disabled probe/association flags and explicit min_snr exception. Final assertion requires event attribution to the actual best high-band candidate. No policy changes in this commit. Full observe-only runtime/real reentrant RPC still pending. Laboratory only.

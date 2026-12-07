@@ -2,6 +2,7 @@
 /* Real policy, band steering and BTM construction; intercepted hostapd RPC. */
 #include "../usteer.h"
 #include "../node.h"
+#include "../event.h"
 #include <libubox/avl-cmp.h>
 #include <assert.h>
 #include <stdio.h>
@@ -16,6 +17,13 @@ static int calls, rpc_result, last_count, last_imminent;
 static struct sta_info *change_during_rpc;
 static bool reconnect_during_rpc, kick_rpc;
 static uint32_t last_timer, last_validity;
+static struct uevent last_event;
+
+/* Capture the exact policy event before serialization; no hostapd action. */
+void usteer_event(struct uevent *ev)
+{
+	last_event = *ev;
+}
 
 void debug_msg(int level, const char *func, int line, const char *format, ...)
 {
@@ -110,6 +118,95 @@ static void run_cycle(struct usteer_local_node *src)
 	src->band_steering_interval = 1;
 	usteer_band_steering_perform_steer(src);
 }
+static void test_candidate_policy(void)
+{
+	struct usteer_node low = { .freq = 2462, .noise = -95 };
+	struct usteer_node high = { .freq = 5745, .noise = -95 };
+	struct usteer_node alternative = { .freq = 5180, .noise = -95 };
+	struct sta station = {};
+	struct sta_info cur = { .sta = &station, .node = &low, .signal = -70 };
+	struct sta_info best = { .sta = &station, .node = &high, .signal = -55 };
+	struct sta_info last = { .sta = &station, .node = &alternative, .signal = -59 };
+	struct usteer_config saved = config;
+	int before = calls;
+
+	memset(&config, 0, sizeof(config));
+	config.seen_policy_timeout = 30000;
+	config.band_steering_min_snr = -60;
+	config.min_connect_snr = -90;
+	config.max_retry_band = 5;
+	config.probe_steering = true;
+	config.assoc_steering = true;
+	strcpy(low.ssid, "lab");
+	strcpy(high.ssid, "lab");
+	strcpy(alternative.ssid, "lab");
+	cur.created = best.created = last.created = current_time - 1000;
+	cur.seen = best.seen = last.seen = current_time;
+	INIT_LIST_HEAD(&station.nodes);
+	list_add_tail(&cur.list, &station.nodes);
+	list_add_tail(&best.list, &station.nodes);
+	list_add_tail(&last.list, &station.nodes);
+
+	/* Eligibility matrix, with the second candidate initially disabled. */
+	alternative.disabled = true;
+	assert(!usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	assert(last_event.reason == UEV_REASON_BETTER_CANDIDATE);
+	assert(last_event.si_other == &best);
+	assert(last_event.select_reasons & (1u << UEV_SELECT_REASON_BAND));
+	best.signal = -61;
+	assert(usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	best.signal = NO_SIGNAL;
+	assert(usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	best.signal = -55;
+	best.seen = current_time - 30001;
+	assert(usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	best.seen = current_time + 1;
+	assert(usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	best.seen = current_time;
+	strcpy(high.ssid, "other");
+	assert(usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	strcpy(high.ssid, "lab");
+	high.max_assoc = high.n_assoc = 1;
+	assert(usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	high.max_assoc = high.n_assoc = 0;
+	config.min_snr = -54;
+	assert(usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	config.min_snr = 0;
+
+	/* Healthy high band is not moved back based on RSSI alone. */
+	config.signal_diff_threshold = 8;
+	cur.signal = -40;
+	assert(usteer_check_request(&best, EVENT_TYPE_PROBE));
+	best.signal = -75;
+	assert(!usteer_check_request(&best, EVENT_TYPE_PROBE));
+	best.signal = -55;
+	cur.signal = -70;
+
+	/* Disabled probe/assoc steering accepts even a viable candidate.
+	 * An explicit min_snr still rejects association independently. */
+	config.probe_steering = config.assoc_steering = false;
+	assert(usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	assert(usteer_check_request(&cur, EVENT_TYPE_ASSOC));
+	assert(usteer_check_request(&cur, EVENT_TYPE_AUTH));
+	config.min_snr = -65;
+	assert(!usteer_check_request(&cur, EVENT_TYPE_ASSOC));
+	assert(last_event.reason == UEV_REASON_LOW_SIGNAL);
+	config.min_snr = 0;
+	config.probe_steering = config.assoc_steering = true;
+	assert(calls == before);
+	puts("PASS: cross-band eligibility, stale/future/missing samples, SSID, capacity and request observe flags");
+	fflush(stdout);
+
+	/* RED: event must identify the winner, not last eligible entry.
+	 * Both candidates qualify; higher RSSI wins among band reasons. */
+	alternative.disabled = false;
+	assert(!usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	assert(last_event.si_other == &best);
+	assert(last_event.select_reasons & (1u << UEV_SELECT_REASON_BAND));
+	puts("PASS: cross-band event identifies selected winner");
+	config = saved;
+}
+
 int main(void)
 {
 	struct usteer_local_node src, dst, extra;
@@ -242,5 +339,6 @@ int main(void)
 	puts("PASS: changed association during BTM and kick RPC, no stale kick or false disconnect on RPC failure");
 	blob_buf_free(&b1); blob_buf_free(&b2);
 	puts("PASS: real policy/BTM functions, candidate limits, levels 0-4, RPC failure and cooldown");
+	test_candidate_policy();
 	return 0;
 }
