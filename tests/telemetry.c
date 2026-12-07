@@ -101,7 +101,7 @@ static void test_adaptive_response(void)
 			assert(blobmsg_get_bool(row[2]));
 			assert(blobmsg_get_u64(row[3]) == effective);
 		}
-		printf("ADAPT requested=%u effective=%u bytes=%u\n", q.limit, effective, blob_raw_len(r.buf.head));
+		printf("ADAPT requested=%u effective=%u bytes=%zu\n", q.limit, effective, blob_raw_len(r.buf.head));
 		blob_buf_free(&r.buf);
 	}
 	/* Every actual realloc failure is terminal, never a smaller success. */
