@@ -2,7 +2,7 @@ name: W6x Smart Telemetry candidate (OpenWrt 25.12.6)
 
 on:
   push:
-    branches: ['w6x/smart-telemetry-0.2.0']
+    branches: ['w6x/smart-telemetry-0.2.0', 'w6x/upstream-sync-20261207']
   workflow_dispatch:
 
 permissions:
@@ -28,6 +28,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_abi_gate.py -v
       - name: Syntax-check manual read-only inventory collector
         run: sh -n tools/w6x/rc2-inventory-readonly.sh
+      - name: Verify upstream integration contract in staging
+        run: python3 -m unittest discover -s tests -p test_upstream_sync.py -v
       - name: Test standalone lab supervisor
         run: python3 -m unittest discover -s tests -p test_lab_supervisor.py -v
       - name: Run regression and telemetry tests on a private ubus
