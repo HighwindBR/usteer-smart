@@ -65,10 +65,13 @@ cp "$ROOT/sbin/usteerd" "$WORK/binary.backup"
 sha256sum "$ROOT/sbin/usteerd" > "$OUT/sandbox-before-binary.sha256"
 # Candidate dependency names are resolved by APK, but against synthetic stubs.
 # This DOES NOT test actual shared-library ABI compatibility.
-txn --simulate "$CANDIDATE" '!usteer' > "$OUT/sandbox-install.plan" 2>&1
+txn --simulate "$CANDIDATE" > "$OUT/sandbox-install.plan" 2>&1
 cat "$OUT/sandbox-install.plan"
 grep -E 'Purging usteer |Installing usteer-ng ' "$OUT/sandbox-install.plan"
-txn "$CANDIDATE" '!usteer' > "$OUT/sandbox-install.log" 2>&1
+grep -E 'Purging usteer \(' "$OUT/sandbox-install.plan" >/dev/null
+grep -E 'Installing usteer-ng \(' "$OUT/sandbox-install.plan" >/dev/null
+[[ "$(grep -Ec '^\([0-9]+/[0-9]+\)' "$OUT/sandbox-install.plan")" -eq 2 ]]
+txn "$CANDIDATE" > "$OUT/sandbox-install.log" 2>&1
 snap "$OUT/sandbox-after-install.txt"
 grep -Fx 'usteer-ng-0.2.0-r21' "$OUT/sandbox-after-install.txt" >/dev/null
 grep -Fx 'w6x-test-keeper-1-r1' "$OUT/sandbox-after-install.txt" >/dev/null
@@ -79,6 +82,9 @@ for dep in "${DEPS[@]}"; do grep -Fx "$dep-1-r1" "$OUT/sandbox-after-install.txt
 txn --simulate "$BASELINE" '!usteer-ng' > "$OUT/sandbox-rollback.plan" 2>&1
 cat "$OUT/sandbox-rollback.plan"
 grep -E 'Purging usteer-ng |Installing usteer ' "$OUT/sandbox-rollback.plan"
+grep -E 'Purging usteer-ng \(' "$OUT/sandbox-rollback.plan" >/dev/null
+grep -E 'Installing usteer \(' "$OUT/sandbox-rollback.plan" >/dev/null
+[[ "$(grep -Ec '^\([0-9]+/[0-9]+\)' "$OUT/sandbox-rollback.plan")" -eq 2 ]]
 txn "$BASELINE" '!usteer-ng' > "$OUT/sandbox-rollback.log" 2>&1
 cp "$WORK/config.backup" "$ROOT/etc/config/usteer"
 cp "$WORK/init.backup" "$ROOT/etc/init.d/usteer"
