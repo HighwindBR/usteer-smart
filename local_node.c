@@ -204,7 +204,7 @@ usteer_handle_bss_tm_response(struct usteer_local_node *ln, struct blob_attr *ms
 }
 
 static int
-usteer_local_node_handle_beacon_report(struct usteer_local_node *ln, struct blob_attr *msg)
+usteer_local_node_handle_beacon_report(struct blob_attr *msg)
 {
 	enum {
 		BR_ADDRESS,
@@ -330,7 +330,7 @@ usteer_handle_event(struct ubus_context *ctx, struct ubus_object *obj,
 	} else if(!strcmp(method, "bss-transition-response")) {
 		return usteer_handle_bss_tm_response(ln, msg);
 	} else if(!strcmp(method, "beacon-report")) {
-		return usteer_local_node_handle_beacon_report(ln, msg);
+		return usteer_local_node_handle_beacon_report(msg);
 	} else if(!strcmp(method, "link-measurement-report")) {
 		return usteer_local_node_handle_link_measurement_report(ln, msg);
 	}
@@ -545,9 +545,68 @@ usteer_local_node_list_cb(struct ubus_request *req, int type, struct blob_attr *
 }
 
 static void
+usteer_node_run_update_script(struct usteer_node *node)
+{
+	struct usteer_local_node *ln = container_of(node, struct usteer_local_node, node);
+	char *val;
+
+	if (!node_up_script)
+		return;
+
+	val = alloca(strlen(node_up_script) + strlen(ln->iface) + 8);
+	sprintf(val, "%s '%s'", node_up_script, ln->iface);
+	if (system(val))
+		MSG(INFO, "failed to execute %s\n", val);
+}
+
+static void
+usteer_check_node_enabled(struct usteer_local_node *ln)
+{
+	bool ssid_disabled = config.ssid_list;
+	struct blob_attr *cur;
+	int rem;
+
+	if (config.ssid_list && !ln->node.ssid[0])
+		ssid_disabled = false;
+
+	blobmsg_for_each_attr(cur, config.ssid_list, rem) {
+		if (strcmp(blobmsg_get_string(cur), ln->node.ssid) != 0)
+			continue;
+
+		ssid_disabled = false;
+		break;
+	}
+
+	if (ln->node.disabled == ssid_disabled)
+		return;
+
+	ln->node.disabled = ssid_disabled;
+	/* A new SSID membership may invalidate pending telemetry context. */
+	usteer_telemetry_context_changed(&ln->node);
+
+	if (ssid_disabled) {
+		MSG(INFO, "Disconnecting from local node %s\n", usteer_node_name(&ln->node));
+		usteer_local_node_state_reset(ln);
+		uloop_timeout_cancel(&ln->bss_tm_queries_timeout);
+		usteer_local_node_pending_bss_tm_free(ln);
+		usteer_sta_node_cleanup(&ln->node);
+		usteer_measurement_report_node_cleanup(&ln->node);
+		uloop_timeout_cancel(&ln->update);
+		ubus_unsubscribe(ubus_ctx, &ln->ev, ln->obj_id);
+		return;
+	}
+
+	MSG(INFO, "Connecting to local node %s\n", usteer_node_name(&ln->node));
+	ubus_subscribe(ubus_ctx, &ln->ev, ln->obj_id);
+	uloop_timeout_set(&ln->update, 1);
+	usteer_node_run_update_script(&ln->node);
+}
+
+static void
 usteer_local_node_status_cb(struct ubus_request *req, int type, struct blob_attr *msg)
 {
 	enum {
+		MSG_SSID,
 		MSG_FREQ,
 		MSG_CHANNEL,
 		MSG_OP_CLASS,
@@ -555,6 +614,7 @@ usteer_local_node_status_cb(struct ubus_request *req, int type, struct blob_attr
 		__MSG_MAX,
 	};
 	static struct blobmsg_policy policy[__MSG_MAX] = {
+		[MSG_SSID] = { "ssid", BLOBMSG_TYPE_STRING },
 		[MSG_FREQ] = { "freq", BLOBMSG_TYPE_INT32 },
 		[MSG_CHANNEL] = { "channel", BLOBMSG_TYPE_INT32 },
 		[MSG_OP_CLASS] = { "op_class", BLOBMSG_TYPE_INT32 },
@@ -573,6 +633,15 @@ usteer_local_node_status_cb(struct ubus_request *req, int type, struct blob_attr
 	    (tb[MSG_CHANNEL] && node->channel != (int)blobmsg_get_u32(tb[MSG_CHANNEL])) ||
 	    (tb[MSG_OP_CLASS] && node->op_class != (int)blobmsg_get_u32(tb[MSG_OP_CLASS])))
 		usteer_telemetry_context_changed(node);
+	if (tb[MSG_SSID]) {
+		const char *ssid = blobmsg_get_string(tb[MSG_SSID]);
+
+		if (strcmp(node->ssid, ssid) != 0) {
+			usteer_telemetry_context_changed(node);
+			snprintf(node->ssid, sizeof(node->ssid), "%s", ssid);
+			usteer_check_node_enabled(ln);
+		}
+	}
 	if (tb[MSG_FREQ])
 		node->freq = blobmsg_get_u32(tb[MSG_FREQ]);
 	if (tb[MSG_CHANNEL])
@@ -829,60 +898,6 @@ usteer_get_node(struct ubus_context *ctx, const char *name)
 	ln->bss_tm_queries_timeout.cb = usteer_local_node_process_bss_tm_queries;
 	INIT_LIST_HEAD(&ln->bss_tm_queries);
 	return ln;
-}
-
-static void
-usteer_node_run_update_script(struct usteer_node *node)
-{
-	struct usteer_local_node *ln = container_of(node, struct usteer_local_node, node);
-	char *val;
-
-	if (!node_up_script)
-		return;
-
-	val = alloca(strlen(node_up_script) + strlen(ln->iface) + 8);
-	sprintf(val, "%s '%s'", node_up_script, ln->iface);
-	if (system(val))
-		MSG(INFO, "failed to execute %s\n", val);
-}
-
-static void
-usteer_check_node_enabled(struct usteer_local_node *ln)
-{
-	bool ssid_disabled = config.ssid_list;
-	struct blob_attr *cur;
-	int rem;
-
-	blobmsg_for_each_attr(cur, config.ssid_list, rem) {
-		if (strcmp(blobmsg_get_string(cur), ln->node.ssid) != 0)
-			continue;
-
-		ssid_disabled = false;
-		break;
-	}
-
-	if (ln->node.disabled == ssid_disabled)
-		return;
-
-	usteer_telemetry_context_changed(&ln->node);
-	ln->node.disabled = ssid_disabled;
-
-	if (ssid_disabled) {
-		MSG(INFO, "Disconnecting from local node %s\n", usteer_node_name(&ln->node));
-		usteer_local_node_state_reset(ln);
-		uloop_timeout_cancel(&ln->bss_tm_queries_timeout);
-		usteer_local_node_pending_bss_tm_free(ln);
-		usteer_sta_node_cleanup(&ln->node);
-		usteer_measurement_report_node_cleanup(&ln->node);
-		uloop_timeout_cancel(&ln->update);
-		ubus_unsubscribe(ubus_ctx, &ln->ev, ln->obj_id);
-		return;
-	}
-
-	MSG(INFO, "Connecting to local node %s\n", usteer_node_name(&ln->node));
-	ubus_subscribe(ubus_ctx, &ln->ev, ln->obj_id);
-	uloop_timeout_set(&ln->update, 1);
-	usteer_node_run_update_script(&ln->node);
 }
 
 static void
