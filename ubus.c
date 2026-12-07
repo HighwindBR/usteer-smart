@@ -20,6 +20,7 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <net/ethernet.h>
+#include <stdlib.h>
 #ifdef linux
 #include <netinet/ether.h>
 #endif
@@ -107,6 +108,7 @@ usteer_ubus_get_client_info(struct ubus_context *ctx, struct ubus_object *obj,
 	blob_buf_init(&b, 0);
 	blobmsg_add_u8(&b, "2ghz", sta->seen_2ghz);
 	blobmsg_add_u8(&b, "5ghz", sta->seen_5ghz);
+	blobmsg_add_u8(&b, "6ghz", sta->seen_6ghz);
 	_n = blobmsg_open_table(&b, "nodes");
 	list_for_each_entry(si, &sta->nodes, list) {
 		_cur_n = blobmsg_open_table(&b, usteer_node_name(si->node));
@@ -163,6 +165,7 @@ struct cfg_item {
 	_cfg(U32, remote_update_interval), \
 	_cfg(U32, remote_node_timeout), \
 	_cfg(BOOL, assoc_steering), \
+	_cfg(BOOL, probe_steering), \
 	_cfg(U32, aggressiveness), \
 	_cfg(U32, reassociation_delay), \
 	_cfg(ARRAY_CB, aggressiveness_mac_list), \
@@ -190,6 +193,7 @@ struct cfg_item {
 	_cfg(U32, band_steering_signal_threshold), \
 	_cfg(U32, link_measurement_interval), \
 	_cfg(BOOL, target_measurement_enabled), \
+	_cfg(U32, roam_beacon_req_interval), \
 	_cfg(ARRAY_CB, interfaces), \
 	_cfg(STRING_CB, node_up_script), \
 	_cfg(ARRAY_CB, event_log_types), \
@@ -358,6 +362,8 @@ void usteer_dump_node(struct blob_buf *buf, struct usteer_node *node)
 	blobmsg_printf(buf, "bssid", MAC_ADDR_FMT, MAC_ADDR_DATA(node->bssid));
 	blobmsg_add_string(buf, "ssid", node->ssid);
 	blobmsg_add_u32(buf, "freq", node->freq);
+	blobmsg_add_u32(buf, "channel", node->channel);
+	blobmsg_add_u32(buf, "op_class", node->op_class);
 	blobmsg_add_u32(buf, "n_assoc", node->n_assoc);
 	blobmsg_add_u32(buf, "noise", node->noise);
 	blobmsg_add_u32(buf, "load", node->load);
@@ -462,10 +468,12 @@ usteer_ubus_get_connected_clients(struct ubus_context *ctx, struct ubus_object *
 				  struct ubus_request_data *req, const char *method,
 				  struct blob_attr *msg)
 {
+	struct usteer_beacon_request *request;
 	struct usteer_measurement_report *mr;
 	struct usteer_node *node;
 	struct sta_info *si;
 	void *n, *s, *t, *a;
+	unsigned int beacon_request_count;
 
 	blob_buf_init(&b, 0);
 
@@ -475,6 +483,10 @@ usteer_ubus_get_connected_clients(struct ubus_context *ctx, struct ubus_object *
 		list_for_each_entry(si, &node->sta_info, node_list) {
 			if (si->connected != STA_CONNECTED)
 				continue;
+
+			beacon_request_count = 0;
+			list_for_each_entry(request, &si->sta->beacon_requests, list)
+				beacon_request_count++;
 
 			s = blobmsg_open_table_mac(&b, si->sta->addr);
 			blobmsg_add_u32(&b, "signal", si->signal);
@@ -492,6 +504,7 @@ usteer_ubus_get_connected_clients(struct ubus_context *ctx, struct ubus_object *
 			blobmsg_add_u32(&b, "kick-count", si->kick_count);
 			blobmsg_add_u64(&b, "last-kick", si->roam_kick ? current_time - si->roam_kick : 0);
 			blobmsg_add_u64(&b, "scan_start", si->roam_scan_start ? current_time - si->roam_scan_start : 0);
+			blobmsg_add_u32(&b, "beacon-request-count", beacon_request_count);
 			blobmsg_add_u64(&b, "scan_timeout_start", si->roam_scan_timeout_start ? current_time - si->roam_scan_timeout_start : 0);
 			blobmsg_close_table(&b, t);
 
@@ -972,31 +985,44 @@ int usteer_ubus_trigger_link_measurement(struct sta_info *si)
 	return ret;
 }
 
-int usteer_ubus_trigger_client_scan(struct sta_info *si)
+int
+usteer_ubus_beacon_request(struct sta *sta,
+			   struct usteer_beacon_request *request)
 {
-	struct usteer_local_node *ln = container_of(si->node, struct usteer_local_node, node);
-	uint64_t request_id;
 	int ret;
-
-	if (!usteer_sta_supports_beacon_measurement_mode(si, BEACON_MEASUREMENT_ACTIVE)) {
-		MSG(DEBUG, "STA does not support beacon measurement sta=" MAC_ADDR_FMT "\n", MAC_ADDR_DATA(si->sta->addr));
-		return 0;
-	}
-
-	si->scan_band = !si->scan_band;
+	uint64_t request_id = 0;
+	struct usteer_node *node;
 
 	blob_buf_init(&b, 0);
-	blobmsg_printf(&b, "addr", MAC_ADDR_FMT, MAC_ADDR_DATA(si->sta->addr));
-	blobmsg_add_string(&b, "ssid", si->node->ssid);
-	blobmsg_add_u32(&b, "mode", BEACON_MEASUREMENT_ACTIVE);
+	blobmsg_printf(&b, "addr", MAC_ADDR_FMT, MAC_ADDR_DATA(sta->addr));
+	blobmsg_add_string(&b, "ssid", request->ssid);
+	blobmsg_add_u32(&b, "mode", request->mode);
 	blobmsg_add_u32(&b, "duration", config.roam_scan_interval / 100);
-	blobmsg_add_u32(&b, "channel", 0);
-	blobmsg_add_u32(&b, "op_class", si->scan_band ? 1 : 12);
-	request_id = usteer_request_begin(MEAS_SOURCE_BEACON, si->sta->addr, si->node->bssid,
-		si->node->ssid, BEACON_MEASUREMENT_ACTIVE, si->scan_band ? 1 : 12,
-		0, config.roam_scan_interval / 100, current_time);
-	ret = ubus_invoke(ubus_ctx, ln->obj_id, "rrm_beacon_req", b.head, NULL, 0, 100);
-	usteer_request_finish(request_id, ret);
+	blobmsg_add_u32(&b, "channel", request->channel);
+	blobmsg_add_u32(&b, "op_class", request->op_class);
+
+	/* Record beacon correlation only for a still-known source local BSS,
+	 * avoiding the attribution of stale requests to another interface. */
+	for_each_local_node(node) {
+		struct usteer_local_node *ln =
+			container_of(node, struct usteer_local_node, node);
+		if (ln->obj_id != request->obj_id)
+			continue;
+		request_id = usteer_request_begin(MEAS_SOURCE_BEACON,
+			sta->addr, node->bssid, request->ssid, request->mode,
+			request->op_class, request->channel,
+			config.roam_scan_interval / 100, current_time);
+		break;
+	}
+
+	ret = ubus_invoke(ubus_ctx, request->obj_id, "rrm_beacon_req",
+			  b.head, NULL, 0, 100);
+	if (request_id)
+		usteer_request_finish(request_id, ret);
+	if (ret)
+		MSG(DEBUG, "Failed to send beacon request for SSID %s on channel %d (ubus error %d)\n",
+		    request->ssid, request->channel, ret);
+
 	return ret;
 }
 
