@@ -101,3 +101,7 @@ RC2.10 workflow 47735109859 passed native/private-ubus and Cortex-A53 APK build.
 ## RC2.11.1 — SHA256SUMS path normalization (package unchanged, 0.2.0-r21)
 
 RC2.11 workflow 47735847731 passed integration and nine offline negative tests but failed during post-build manifest capture, after the APK itself was compiled. OpenWrt build.sh invokes sha256sum ./*.apk, yielding a ./ prefix in SHA256SUMS. Accept only the exact expected basename with an optional leading ./ (never arbitrary relative or parent paths), and add positive dot-prefix and negative traversal fixtures. No production code/daemon/package version or deployment changes; full CI rerun required.
+
+## RC2.12 — synthetic-root APK transaction rehearsal (still 0.2.0-r21)
+
+RC2.11.1 workflow 47736347188 passed both jobs and the new manifest gate. Add a CI-only scratch-root package swap/rollback test using OpenWrt SDK host apk, a genuine compiled candidate, and synthetic baseline/keeper packages. Verify package-set, binary, synthetic config/init, apk world and unrelated marker restoration. Force-broken-world is used **only in the artificial root**, and so real device dependency resolution, package signing, watchdog and radio behavior remain entirely untested. Keep the full deployment gate blocked; no device access.

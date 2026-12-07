@@ -80,9 +80,13 @@ grep -q 'ld-musl-aarch64.so.1' "$out/usteerd-elf.txt"
 if [ -x staging_dir/host/bin/apk ]; then
     staging_dir/host/bin/apk adbdump "${apks[0]}" > "$out/apk-metadata.txt" 2>&1 || echo 'APK metadata dump unavailable; manual inspection required' >> "$out/apk-metadata.txt"
 fi
+apk_bin="$(realpath staging_dir/host/bin/apk)"
+candidate_pkg="$(realpath "${apks[0]}")"
 cd "$out"
 sha256sum ./*.apk > SHA256SUMS
 # Unsigned internal-consistency evidence, never a deployment/signature gate.
 version="$(awk -F':=' '/^PKG_VERSION:=/{v=$2} /^PKG_RELEASE:=/{r=$2} END{print v "-r" r}' "$repo/ci/w6x-reliability/Makefile")"
 python3 "$repo/tools/w6x/rc2-artifact-gate.py" capture "$out" --commit "$base" --version "$version"
 python3 "$repo/tools/w6x/rc2-artifact-gate.py" verify "$out" --commit "$base" --version "$version"
+# The only package swaps are in a newly created scratch root under /tmp.
+bash "$repo/tools/w6x/rc2-sandbox-transaction.sh" "$apk_bin" "$candidate_pkg" "$out"

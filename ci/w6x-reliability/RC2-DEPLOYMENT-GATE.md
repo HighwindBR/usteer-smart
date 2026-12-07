@@ -29,3 +29,9 @@ This command checks archived data only. Its success is not authorization for dep
 The CI is a laboratory x86 native suite + Cortex-A53 SDK cross-build. It does not prove physical wireless behavior, real hostapd notification semantics, long-run target resource usage, package signing or rollback readiness. A03 is live_best_effort offset paging, not a consistent snapshot. Remote AP announcements are not cryptographically authenticated: do not expose multi-AP exchange to untrusted networks.
 
 This document intentionally contains no installation commands. The existing baseline installer is not an RC2 installer.
+
+## RC2.12 synthetic APK transaction rehearsal (CI only)
+
+The new test tools/w6x/rc2-sandbox-transaction.sh provisions a new disposable directory under /tmp, uses the exact pinned SDK host apk binary, installs a synthetic old usteer package and unrelated keeper marker, then installs the **actual** r21 APK and runs a scratch-root rollback to the synthetic old package. It logs simulated/actual package changes and checks restoration of synthetic binary, configuration, init script, apk world and unrelated package. All apk install operations specify --root on the disposable directory and --no-network --no-scripts --no-commit-hooks.
+
+CRITICAL LIMITATION: the test uses --force-broken-world exclusively in the disposable test root because the synthetic APK database lacks real firmware dependencies. Therefore it **does not verify actual W6x dependency closure**, the exact installed old package scripts or real-world resolver behavior. This is a model-only smoke test, not a deployable installer, signature check, production rollback guarantee or authorization. A full independent test against the actual W6x package DB and real old/new APKs, with no forced dependency bypass, remains mandatory.
