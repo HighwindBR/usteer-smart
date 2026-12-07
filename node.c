@@ -46,7 +46,9 @@ struct usteer_node *usteer_node_by_bssid(uint8_t *bssid) {
 	return NULL;
 }
 
-void usteer_node_set_blob(struct blob_attr **dest, struct blob_attr *val)
+/* Failure leaves the destination owned and unchanged. Callers decide
+ * whether old data remains usable in their own context. */
+bool usteer_node_set_blob(struct blob_attr **dest, struct blob_attr *val)
 {
 	int new_len;
 	int len;
@@ -54,14 +56,70 @@ void usteer_node_set_blob(struct blob_attr **dest, struct blob_attr *val)
 	if (!val) {
 		free(*dest);
 		*dest = NULL;
-		return;
+		return true;
 	}
+	if (*dest == val)
+		return true;
 
 	len = *dest ? blob_pad_len(*dest) : 0;
 	new_len = blob_pad_len(val);
-	if (new_len != len)
-		*dest = realloc(*dest, new_len);
+	if (new_len != len) {
+		struct blob_attr *next = realloc(*dest, new_len);
+		if (!next)
+			return false;
+		*dest = next;
+	}
 	memcpy(*dest, val, new_len);
+	return true;
+}
+
+/* Stage both the KV store and its published blob. Never report success
+ * with one updated and the other stale. Move AVL entries without allocating
+ * after the final fallible copy; do not copy an intrusive list head. */
+bool usteer_node_update_data(struct blob_attr **dest, struct kvlist *kv,
+	struct blob_attr *data, bool delete)
+{
+	struct kvlist staged;
+	struct kvlist_node *entry, *tmp;
+	struct blob_attr *cur;
+	struct blob_buf buf = {};
+	const char *name;
+	unsigned int rem;
+	bool ok = false;
+
+	kvlist_init(&staged, kvlist_blob_len);
+	kvlist_for_each(kv, name, cur)
+		if (!kvlist_set(&staged, name, cur))
+			goto out;
+	blobmsg_for_each_attr(cur, data, rem) {
+		if (!blobmsg_check_attr_len(cur, !delete, rem))
+			goto out;
+		if (delete) {
+			if (blobmsg_type(cur) != BLOBMSG_TYPE_STRING)
+				goto out;
+			kvlist_delete(&staged, blobmsg_get_string(cur));
+		} else if (!kvlist_set(&staged, blobmsg_name(cur), cur))
+			goto out;
+	}
+	if (rem || blob_buf_init(&buf, 0))
+		goto out;
+	kvlist_for_each(&staged, name, cur)
+		if (blobmsg_add_field(&buf, blobmsg_type(cur), name,
+		    blobmsg_data(cur), blobmsg_len(cur)) < 0)
+			goto out;
+	if (!usteer_node_set_blob(dest, blob_len(buf.head) ? buf.head : NULL))
+		goto out;
+	kvlist_free(kv);
+	kvlist_init(kv, kvlist_blob_len);
+	avl_for_each_element_safe(&staged.avl, entry, avl, tmp) {
+		avl_delete(&staged.avl, &entry->avl);
+		avl_insert(&kv->avl, &entry->avl);
+	}
+	ok = true;
+out:
+	blob_buf_free(&buf);
+	kvlist_free(&staged);
+	return ok;
 }
 
 static struct usteer_node *

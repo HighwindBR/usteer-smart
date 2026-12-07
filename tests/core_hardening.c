@@ -5,7 +5,90 @@
 #include <assert.h>
 #include <stdio.h>
 
-static bool fail_alloc;
+static bool fail_alloc, fail_realloc;
+void *__real_realloc(void *p, size_t n);
+void *__wrap_realloc(void *p, size_t n)
+{
+	if (fail_realloc) {
+		fail_realloc = false;
+		return NULL;
+	}
+	return __real_realloc(p, n);
+}
+
+static void node_blob_oom_tests(struct usteer_local_node *ln)
+{
+	struct blob_buf old = {}, newer = {}, data = {};
+	struct blob_attr *dest = NULL, *saved, *tb;
+	struct kvlist kv;
+	static const struct blobmsg_policy value = { "value", BLOBMSG_TYPE_ARRAY };
+	void *nest;
+	assert(!blob_buf_init(&old, 0));
+	assert(!blobmsg_add_string(&old, "old", "value"));
+	assert(!blob_buf_init(&newer, 0));
+	assert(!blobmsg_add_string(&newer, "new", "a longer value"));
+	assert(blob_pad_len(old.head) != blob_pad_len(newer.head));
+	fail_realloc = true;
+	assert(!usteer_node_set_blob(&dest, old.head) && !dest && !fail_realloc);
+	assert(usteer_node_set_blob(&dest, old.head));
+	saved = dest;
+	fail_realloc = true;
+	assert(!usteer_node_set_blob(&dest, newer.head) && !fail_realloc);
+	assert(dest == saved && !memcmp(dest, old.head, blob_pad_len(old.head)));
+	assert(usteer_node_set_blob(&dest, newer.head));
+	assert(!memcmp(dest, newer.head, blob_pad_len(newer.head)));
+	assert(usteer_node_set_blob(&dest, dest));
+	assert(usteer_node_set_blob(&dest, NULL) && !dest);
+
+	/* Local RRM callback drops old advertisement on allocation failure. */
+	assert(usteer_node_set_blob(&ln->node.rrm_nr, old.head));
+	assert(!blob_buf_init(&data, 0));
+	nest = blobmsg_open_array(&data, "value");
+	assert(nest);
+	assert(!blobmsg_add_string(&data, NULL, "a longer neighbor report"));
+	blobmsg_close_array(&data, nest);
+	assert(!blobmsg_parse(&value, 1, &tb, blob_data(data.head), blob_len(data.head)));
+	assert(tb && blob_pad_len(tb) != blob_pad_len(ln->node.rrm_nr));
+	fail_realloc = true;
+	usteer_local_node_rrm_nr_cb(&ln->req, 0, data.head);
+	assert(!ln->node.rrm_nr && !fail_realloc);
+	usteer_local_node_rrm_nr_cb(&ln->req, 0, data.head);
+	assert(ln->node.rrm_nr && !memcmp(ln->node.rrm_nr, tb, blob_pad_len(tb)));
+	assert(usteer_node_set_blob(&ln->node.rrm_nr, NULL));
+
+	/* Administrative KV + blob transaction: failing the final realloc
+	 * leaves both old representations intact. */
+	kvlist_init(&kv, kvlist_blob_len);
+	assert(!blob_buf_init(&data, 0));
+	nest = blobmsg_open_table(&data, "data"); assert(nest);
+	assert(!blobmsg_add_string(&data, "old", "value"));
+	blobmsg_close_table(&data, nest);
+	static const struct blobmsg_policy table = { "data", BLOBMSG_TYPE_TABLE };
+	assert(!blobmsg_parse(&table, 1, &tb, blob_data(data.head), blob_len(data.head)));
+	assert(tb && usteer_node_update_data(&dest, &kv, tb, false));
+	saved = dest;
+	assert(!blob_buf_init(&data, 0));
+	nest = blobmsg_open_table(&data, "data"); assert(nest);
+	assert(!blobmsg_add_string(&data, "new", "a longer value"));
+	blobmsg_close_table(&data, nest);
+	assert(!blobmsg_parse(&table, 1, &tb, blob_data(data.head), blob_len(data.head)));
+	fail_realloc = true;
+	assert(!usteer_node_update_data(&dest, &kv, tb, false) && !fail_realloc);
+	assert(dest == saved && kvlist_get(&kv, "old") && !kvlist_get(&kv, "new"));
+	assert(usteer_node_update_data(&dest, &kv, tb, false));
+	assert(kvlist_get(&kv, "old") && kvlist_get(&kv, "new"));
+	assert(!blob_buf_init(&data, 0));
+	nest = blobmsg_open_array(&data, "value"); assert(nest);
+	assert(!blobmsg_add_string(&data, NULL, "old"));
+	assert(!blobmsg_add_string(&data, NULL, "new"));
+	blobmsg_close_array(&data, nest);
+	assert(!blobmsg_parse(&value, 1, &tb, blob_data(data.head), blob_len(data.head)));
+	assert(usteer_node_update_data(&dest, &kv, tb, true));
+	assert(!dest && !kvlist_get(&kv, "old") && !kvlist_get(&kv, "new"));
+	kvlist_free(&kv);
+	blob_buf_free(&old); blob_buf_free(&newer); blob_buf_free(&data);
+	puts("PASS: A04 first/existing allocation failure, local RRM invalidation and atomic node data");
+}
 void *__real_calloc(size_t n, size_t size);
 void *__wrap_calloc(size_t n, size_t size)
 {
@@ -233,6 +316,7 @@ int main(void)
 		ln.node.telemetry_context != second);
 	blob_buf_free(&msg);
 	mutation_tests(&ln);
+	node_blob_oom_tests(&ln);
 	uloop_done();
 	puts("PASS: real station lifecycle, allocation failure, invalid event, capability reset, BTM queue bound and duplicate rejection");
 	return 0;

@@ -218,6 +218,7 @@ remote_node_free(struct usteer_remote_node *node)
 	list_del(&node->host_list);
 	usteer_sta_node_cleanup(&node->node);
 	usteer_measurement_report_node_cleanup(&node->node);
+	free(node->node.node_info);
 	free(node);
 
 	if (!list_empty(&host->nodes))
@@ -225,6 +226,7 @@ remote_node_free(struct usteer_remote_node *node)
 
 	avl_delete(&remote_hosts, &host->avl);
 	free(host->addr);
+	free(host->host_info);
 	free(host);
 }
 
@@ -232,23 +234,26 @@ static struct usteer_remote_host *
 interface_get_host(const char *addr, unsigned long id)
 {
 	struct usteer_remote_host *host;
+	char *new_addr;
 
 	host = avl_find_element(&remote_hosts, (void *)id, host, avl);
-	if (host)
-		goto out;
-
-	host = calloc(1, sizeof(*host));
-	host->avl.key = (void *)id;
-	INIT_LIST_HEAD(&host->nodes);
-	avl_insert(&remote_hosts, &host->avl);
-
-out:
-	if (host->addr && !strcmp(host->addr, addr))
+	if (host && host->addr && !strcmp(host->addr, addr))
 		return host;
-
+	new_addr = strdup(addr);
+	if (!new_addr)
+		return NULL;
+	if (!host) {
+		host = calloc(1, sizeof(*host));
+		if (!host) {
+			free(new_addr);
+			return NULL;
+		}
+		host->avl.key = (void *)id;
+		INIT_LIST_HEAD(&host->nodes);
+		avl_insert(&remote_hosts, &host->avl);
+	}
 	free(host->addr);
-	host->addr = strdup(addr);
-
+	host->addr = new_addr;
 	return host;
 }
 
@@ -264,6 +269,8 @@ interface_get_node(struct usteer_remote_host *host, const char *name)
 			return node;
 
 	node = calloc_a(sizeof(*node), &buf, addr_len + 1 + strlen(name) + 1);
+	if (!node)
+		return NULL;
 	node->node.type = NODE_TYPE_REMOTE;
 	node->node.created = current_time;
 
@@ -285,7 +292,7 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 {
 	struct usteer_remote_node *node;
 	struct apmsg_node msg;
-	struct blob_attr *cur;
+	struct blob_attr *cur, *rrm = NULL, *info = NULL;
 	int rem;
 
 	if (!parse_apmsg_node(&msg, data)) {
@@ -293,7 +300,21 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 		return;
 	}
 
+	/* Stage variable-size data before publishing a new identity or refreshing
+	 * its timeout. On failure the old observation ages normally. */
+	if (!usteer_node_set_blob(&rrm, msg.rrm_nr) ||
+	    !usteer_node_set_blob(&info, msg.node_info)) {
+		free(rrm);
+		free(info);
+		MSG(DEBUG, "Cannot refresh remote node data: allocation failed\n");
+		return;
+	}
 	node = interface_get_node(host, msg.name);
+	if (!node) {
+		free(rrm);
+		free(info);
+		return;
+	}
 	node->check = 0;
 	if (node->node.freq != msg.freq || node->node.channel != msg.channel ||
 	    node->node.op_class != msg.op_class ||
@@ -311,8 +332,10 @@ interface_add_node(struct usteer_remote_host *host, struct blob_attr *data)
 	memcpy(node->node.bssid, msg.bssid, sizeof(node->node.bssid));
 
 	snprintf(node->node.ssid, sizeof(node->node.ssid), "%s", msg.ssid);
-	usteer_node_set_blob(&node->node.rrm_nr, msg.rrm_nr);
-	usteer_node_set_blob(&node->node.node_info, msg.node_info);
+	free(node->node.rrm_nr);
+	free(node->node.node_info);
+	node->node.rrm_nr = rrm;
+	node->node.node_info = info;
 
 	blob_for_each_attr(cur, msg.stations, rem)
 		interface_add_station(node, cur);
@@ -324,7 +347,7 @@ interface_recv_msg(struct interface *iface, char *addr_str, void *buf, int len)
 	struct usteer_remote_host *host;
 	struct blob_attr *data = buf;
 	struct apmsg msg;
-	struct blob_attr *cur;
+	struct blob_attr *cur, *info = NULL;
 	int rem;
 
 	if (config.local_mode)
@@ -349,8 +372,17 @@ interface_recv_msg(struct interface *iface, char *addr_str, void *buf, int len)
 	MSG(NETWORK, "Received message on %s (id=%08x->%08x seq=%d len=%d)\n",
 		interface_name(iface), msg.id, local_id, msg.seq, len);
 
+	if (!usteer_node_set_blob(&info, msg.host_info)) {
+		MSG(DEBUG, "Cannot refresh remote host data: allocation failed\n");
+		return;
+	}
 	host = interface_get_host(addr_str, msg.id);
-	usteer_node_set_blob(&host->host_info, msg.host_info);
+	if (!host) {
+		free(info);
+		return;
+	}
+	free(host->host_info);
+	host->host_info = info;
 
 	blob_for_each_attr(cur, msg.nodes, rem)
 		interface_add_node(host, cur);

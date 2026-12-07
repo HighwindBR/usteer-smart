@@ -562,39 +562,6 @@ static const struct blobmsg_policy del_node_data_policy[] = {
 	[NODE_DATA_VALUES] = { "names", BLOBMSG_TYPE_ARRAY },
 };
 
-static void
-usteer_update_kvlist_data(struct kvlist *kv, struct blob_attr *data,
-			  bool delete)
-{
-	struct blob_attr *cur;
-	int rem;
-
-	blobmsg_for_each_attr(cur, data, rem) {
-		if (delete)
-			kvlist_delete(kv, blobmsg_get_string(cur));
-		else
-			kvlist_set(kv, blobmsg_name(cur), cur);
-	}
-}
-
-static void
-usteer_update_kvlist_blob(struct blob_attr **dest, struct kvlist *kv)
-{
-	struct blob_attr *val;
-	const char *name;
-
-	blob_buf_init(&b, 0);
-	kvlist_for_each(kv, name, val)
-		blobmsg_add_field(&b, blobmsg_type(val), name,
-				  blobmsg_data(val), blobmsg_len(val));
-
-	val = b.head;
-	if (!blobmsg_len(val))
-		val = NULL;
-
-	usteer_node_set_blob(dest, val);
-}
-
 static int
 usteer_ubus_update_node_data(struct ubus_context *ctx, struct ubus_object *obj,
 			     struct ubus_request_data *req, const char *method,
@@ -610,8 +577,8 @@ usteer_ubus_update_node_data(struct ubus_context *ctx, struct ubus_object *obj,
 	delete = !strncmp(method, "del", 3);
 	policy = delete ? del_node_data_policy : set_node_data_policy;
 
-	blobmsg_parse(policy, __NODE_DATA_MAX, tb, blob_data(msg), blob_len(msg));
-	if (!tb[NODE_DATA_NODE] || !tb[NODE_DATA_VALUES])
+	if (!msg || blobmsg_parse(policy, __NODE_DATA_MAX, tb, blob_data(msg), blob_len(msg)) ||
+	    !tb[NODE_DATA_NODE] || !tb[NODE_DATA_VALUES])
 		return UBUS_STATUS_INVALID_ARGUMENT;
 
 	name = blobmsg_get_string(tb[NODE_DATA_NODE]);
@@ -624,16 +591,12 @@ usteer_ubus_update_node_data(struct ubus_context *ctx, struct ubus_object *obj,
 		if (!ln)
 			return UBUS_STATUS_NOT_FOUND;
 
-		usteer_update_kvlist_data(&ln->node_info, val, delete);
-		usteer_update_kvlist_blob(&ln->node.node_info, &ln->node_info);
-
-		return 0;
+		return usteer_node_update_data(&ln->node.node_info, &ln->node_info, val, delete) ?
+			0 : UBUS_STATUS_UNKNOWN_ERROR;
 	}
 
-	usteer_update_kvlist_data(&host_info, val, delete);
-	usteer_update_kvlist_blob(&host_info_blob, &host_info);
-
-	return 0;
+	return usteer_node_update_data(&host_info_blob, &host_info, val, delete) ?
+		0 : UBUS_STATUS_UNKNOWN_ERROR;
 }
 
 static int

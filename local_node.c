@@ -81,6 +81,7 @@ usteer_free_node(struct ubus_context *ctx, struct usteer_local_node *ln)
 	avl_delete(&local_nodes, &ln->node.avl);
 	ubus_unregister_subscriber(ctx, &ln->ev);
 	kvlist_free(&ln->node_info);
+	free(ln->node.node_info);
 	free(ln);
 }
 
@@ -600,7 +601,11 @@ usteer_local_node_rrm_nr_cb(struct ubus_request *req, int type, struct blob_attr
 	if (!tb)
 		return;
 
-	usteer_node_set_blob(&ln->node.rrm_nr, tb);
+	/* A failed refresh must not advertise the old Neighbor Report as new. */
+	if (!usteer_node_set_blob(&ln->node.rrm_nr, tb)) {
+		usteer_node_set_blob(&ln->node.rrm_nr, NULL);
+		MSG(DEBUG, "Cannot refresh local neighbor report: allocation failed\n");
+	}
 }
 
 static void

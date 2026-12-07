@@ -411,7 +411,9 @@ static inline const char *usteer_node_name(struct usteer_node *node)
 {
 	return node->avl.key;
 }
-void usteer_node_set_blob(struct blob_attr **dest, struct blob_attr *val);
+bool usteer_node_set_blob(struct blob_attr **dest, struct blob_attr *val);
+bool usteer_node_update_data(struct blob_attr **dest, struct kvlist *kv,
+	struct blob_attr *data, bool delete);
 
 struct usteer_local_node *usteer_local_node_by_bssid(uint8_t *bssid);
 struct usteer_remote_node *usteer_remote_node_by_bssid(uint8_t *bssid);

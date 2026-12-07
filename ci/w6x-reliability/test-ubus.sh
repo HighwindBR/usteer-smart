@@ -94,7 +94,7 @@ core_flags=(-std=gnu99 -O1 -g -Wall -ffunction-sections -fdata-sections
 cc "${core_flags[@]}" -Dmain=usteer_unused_daemon_main -c "$repo/main.c" -o "$work/core-main.o"
 core_sources=("$repo/node.c" "$repo/sta.c" "$repo/policy.c" "$repo/ubus.c" "$repo/remote.c" "$repo/parse.c" "$repo/netifd.c" "$repo/timeout.c" "$repo/event.c" "$repo/measurement.c" "$repo/band_steering.c" "$repo/diagnostics.c" "$repo/correlation.c" "$repo/quality.c")
 cc "${core_flags[@]}" -no-pie "$repo/tests/core_hardening.c" "$work/core-main.o" "${core_sources[@]}" \
-    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--gc-sections -Wl,--wrap=calloc \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--gc-sections -Wl,--wrap=calloc -Wl,--wrap=realloc \
     -Wl,--wrap=usteer_check_request -Wl,--wrap=usteer_send_sta_update \
     -lubus -lubox -lblobmsg_json -ljson-c -o "$work/core-hardening"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
