@@ -43,3 +43,7 @@ CI #56 (47875911571) passed both jobs and native normal/strict BTM controls. Nex
 ## CI #57 GREEN; passive action matrix and pending kick RED-first
 
 CI #57 (47881450478) passed both jobs, Beacon/BTM config generation regressions and private ubus config tests. Static review: effective aggression reload replaces station level but does not clear pending kick_time; periodic kick loop only clears it when it observes level <4. A 4->0->4 transition before the next policy cycle may revive the old kick. Added native passive request/periodic matrix with final action helpers intercepted, real per-MAC override setter and effective-aggression reload; final assertion checks old kick cannot execute after rapid transition. No production changes. CI pending. Actual nested RPC and real RF remain unverified.
+
+## CI #58 RED; immediate kick cancellation GREEN candidate
+
+CI #58 (47883260755) passed passive request and periodic action matrix, then failed exactly at core_hardening.c:753 (`!kick_calls && !si->kick_time`). Apply periodic policy's existing level <4 kick cancellation during effective aggression reload, after per-MAC override resolution. Retain original red assertion; add level 4 preservation, global change masked by override, level 3 cancellation, and fresh eligible kick positive control. This does not cancel an already transmitted BTM request, nor yet protect all in-flight RPC post-return writes against config changes. Per-client queued measurements, remote exchange transition and real UCI init execution also need review. CI pending; no deployment.

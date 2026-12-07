@@ -103,6 +103,16 @@ usteer_sta_update_aggressiveness(struct sta *sta)
 			MAC_ADDR_DATA(sta->addr), sta->aggressiveness);
 		break;
 	}
+
+	/* Apply the same cancellation rule as the periodic kick policy at
+	 * config reload, after resolving the effective per-MAC override.
+	 * A quick 4 -> lower -> 4 transition must not revive an old kick. */
+	if (sta->aggressiveness < 4) {
+		struct sta_info *si;
+
+		list_for_each_entry(si, &sta->nodes, list)
+			si->kick_time = 0;
+	}
 }
 
 void

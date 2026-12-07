@@ -752,6 +752,29 @@ int main(void)
 		fflush(stdout);
 		assert(!kick_calls && !si->kick_time);
 		puts("PASS: pending kick cannot resurrect across effective aggression changes");
+
+		/* Preserve a legitimately scheduled kick if effective level
+		 * remains four, including when an override masks a global change. */
+		si->kick_time = current_time + 10000;
+		uint64_t scheduled = si->kick_time;
+		usteer_sta_load_each_aggressiveness();
+		assert(si->kick_time == scheduled);
+		config_set_aggressiveness_mac_list(values);
+		config.aggressiveness = 3;
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 4 && si->kick_time == scheduled);
+		config_set_aggressiveness_mac_list(NULL);
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 3 && !si->kick_time);
+		config.aggressiveness = 4;
+		usteer_sta_load_each_aggressiveness();
+		assert(!si->kick_time);
+		/* Positive control: a fresh eligible kick is still dispatched. */
+		si->kick_time = current_time;
+		usteer_local_node_kick(&ln);
+		assert(kick_calls == 1);
+		si->kick_time = 0;
+		puts("PASS: kick cancellation respects effective level and preserves fresh active policy");
 		blob_buf_free(&overrides);
 		config = saved;
 		usteer_sta_load_each_aggressiveness();
