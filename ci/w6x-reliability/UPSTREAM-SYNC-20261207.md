@@ -21,3 +21,7 @@
 - Source-level merge guards are **additional checks only**; they do not establish runtime correctness.
 - Cross-check 802.11k/v hostapd RRM flows, queue lifetime and scan-induced association changes before deployment.
 - No installation or mutation of the user's Acer Predator W6x is authorized by this staging branch.
+
+### CI #44 fix: preserve Beacon report source identity
+
+First staging CI failed compiling `local_node.c` (`ln` undeclared): upstream removed the explicit local-node argument from the Beacon report handler, but RC2 telemetry uses that origin for correct correlation. Keep `ln` as a handler argument and pass it from the hostapd ubus subscriber; retain upstream report parsing and channel-filtering logic. Add a regression guard. This is a laboratory conflict fix, not evidence of on-device functionality.

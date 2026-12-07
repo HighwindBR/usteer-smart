@@ -26,6 +26,8 @@ class UpstreamContracts(unittest.TestCase):
         self.assertIn("usteer_telemetry_context_changed(node);\n"
                       "\t\t\tsnprintf(node->ssid", x)
         self.assertIn("usteer_local_node_pending_bss_tm_free(ln)", x)
+        self.assertIn("usteer_local_node_handle_beacon_report(struct usteer_local_node *ln,", x)
+        self.assertIn("usteer_local_node_handle_beacon_report(ln, msg)", x)
 
     def test_paced_rrm_beacon_and_safe_rpc_correlation(self):
         p = source("policy.c")
