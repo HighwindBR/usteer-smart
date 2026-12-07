@@ -3,6 +3,7 @@
 import argparse
 import fcntl
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import sys
 import time
 
 STATES = ("armed", "confirmed", "rollback_required")
+SCHEMA = 2  # authenticated lab-only journal: older unsealed journals fail closed
 CODES = {"armed": 10, "confirmed": 0, "rollback_required": 20}
 
 
@@ -46,6 +48,25 @@ def token_hash(raw):
     return hashlib.sha256(secret).hexdigest()
 
 
+def seal_key(path):
+    """Key outside journal directory, private. Same-user compromise is out of scope."""
+    p = Path(path)
+    need(p.is_file() and not p.is_symlink() and
+         stat.S_IMODE(p.stat().st_mode) & 0o077 == 0,
+         "missing, symlinked or public seal key")
+    raw = p.read_bytes()
+    need(32 <= len(raw) <= 4096, "seal key must have at least 32 bytes")
+    return raw
+
+
+def signed(record, key):
+    body = {k: v for k, v in record.items() if k != "mac"}
+    payload = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+    result = dict(body)
+    result["mac"] = hmac.new(key, payload, hashlib.sha256).hexdigest()
+    return result
+
+
 def boot():
     return Path("/proc/sys/kernel/random/boot_id").read_text("ascii").strip()
 
@@ -74,14 +95,14 @@ def save(path, obj):
             temp.unlink()
 
 
-def load(path):
+def load(path, key):
     need(path.is_file() and not path.is_symlink() and path.stat().st_size <= 4096,
          "missing, oversized or symlinked journal")
     d = json.loads(path.read_text("utf-8"))
     need(type(d) is dict and set(d) == {
-        "schema", "state", "boot", "armed_ns", "deadline_ns", "token_sha256"},
+        "schema", "state", "boot", "armed_ns", "deadline_ns", "token_sha256", "mac"},
         "wrong journal structure")
-    need(type(d["schema"]) is int and d["schema"] == 1,
+    need(type(d["schema"]) is int and d["schema"] == SCHEMA,
          "unsupported schema")
     need(type(d["state"]) is str and d["state"] in STATES,
          "invalid state")
@@ -94,6 +115,10 @@ def load(path):
     need(type(d["token_sha256"]) is str and
          re.fullmatch(r"[a-f0-9]{64}", d["token_sha256"]),
          "invalid token commitment")
+    need(type(d["mac"]) is str and re.fullmatch(r"[0-9a-f]{64}", d["mac"]),
+         "invalid journal MAC")
+    expected = signed(d, key)["mac"]
+    need(hmac.compare_digest(d["mac"], expected), "journal MAC mismatch")
     return d
 
 
@@ -105,27 +130,28 @@ def one_turn(path, args):
         fcntl.flock(fd, fcntl.LOCK_EX)
         journal = path / "journal.json"
         need(not journal.is_symlink(), "symlinked journal")
+        key = seal_key(args.seal_key_file)
         if args.action == "arm":
             need(not journal.exists(), "journal cannot be rearmed")
             need(50 <= args.timeout_ms <= 60000, "invalid lab timeout")
             now = clock()
             record = {
-                "schema": 1, "state": "armed", "boot": boot(),
+                "schema": SCHEMA, "state": "armed", "boot": boot(),
                 "armed_ns": now,
                 "deadline_ns": now + args.timeout_ms * 1_000_000,
                 "token_sha256": token_hash(args.token_file),
             }
-            save(journal, record)
-            print("LAB supervisor armed: fsynced journal")
+            save(journal, signed(record, key))
+            print("LAB supervisor armed: authenticated fsynced journal")
             return 10
-        record = load(journal)
+        record = load(journal, key)
         state = record["state"]
         if state == "armed" and (
             record["boot"] != boot() or clock() >= record["deadline_ns"]
         ):
             state = "rollback_required"
             record["state"] = state
-            save(journal, record)
+            save(journal, signed(record, key))
         if args.action == "confirm" and state != "rollback_required":
             need(secrets.compare_digest(token_hash(args.token_file),
                                         record["token_sha256"]),
@@ -133,7 +159,7 @@ def one_turn(path, args):
             if state == "armed":
                 state = "confirmed"
                 record["state"] = state
-                save(journal, record)
+                save(journal, signed(record, key))
         print("LAB supervisor state=" + state)
         return CODES[state]
     finally:
@@ -146,6 +172,7 @@ def main():
     for name in ("arm", "check", "confirm", "watch"):
         sub = cmds.add_parser(name)
         sub.add_argument("journal_dir")
+        sub.add_argument("--seal-key-file", required=True)
         if name in ("arm", "confirm"):
             sub.add_argument("--token-file", required=True)
         if name == "arm":

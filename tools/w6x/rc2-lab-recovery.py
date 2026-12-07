@@ -73,6 +73,9 @@ class Recovery:
         self.candidate = safe(a.candidate)
         need(self.candidate.name == NEW + ".apk", "unexpected candidate")
         self.apk_bin = safe(a.apk_bin)
+        self.seal_key_file = safe(a.seal_key_file)
+        need(self.seal_key_file.parent == self.work,
+             "seal key outside scratch root")
         self.supervisor = safe(a.supervisor)
         need(self.supervisor.name == "rc2-lab-supervisor.py",
              "wrong supervisor")
@@ -145,7 +148,8 @@ class Recovery:
         deadline = time.monotonic() + max_seconds
         while time.monotonic() < deadline:
             r = subprocess.run([sys.executable, str(self.supervisor), "check",
-                                str(self.journal)], capture_output=True,
+                                str(self.journal), "--seal-key-file",
+                                str(self.seal_key_file)], capture_output=True,
                                text=True, timeout=5)
             if r.returncode == 10:
                 time.sleep(poll_ms / 1000)
@@ -164,7 +168,7 @@ class Recovery:
 def main():
     p = argparse.ArgumentParser(description="CI sandbox-only recovery actor")
     for name in ("scratch", "apk-bin", "baseline", "candidate", "journal",
-                 "supervisor", "sha-old", "sha-new", "sha-config", "sha-init",
+                 "supervisor", "seal-key-file", "sha-old", "sha-new", "sha-config", "sha-init",
                  "sha-world", "sha-binary"):
         p.add_argument("--" + name, required=True)
     p.add_argument("--poll-ms", type=int, default=20)

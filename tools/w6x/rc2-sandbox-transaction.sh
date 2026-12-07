@@ -236,10 +236,10 @@ TOKENFILE="$WORK/rc214-token"
 (umask 077; head -c 32 /dev/urandom > "$TOKENFILE")
 MONITOR="$REPO_ROOT/tools/w6x/rc2-lab-supervisor.py"
 arm_rc=0
-python3 "$MONITOR" arm "$WATCHDIR" --timeout-ms 250 \
+python3 "$MONITOR" arm "$WATCHDIR" --seal-key-file "$TOKENFILE" --timeout-ms 250 \
     --token-file "$TOKENFILE" > "$OUT/sandbox-watch-arm.log" 2>&1 || arm_rc=$?
 [[ "$arm_rc" -eq 10 ]] || { echo "FAIL: lab watchdog did not arm" >&2; exit 1; }
-python3 "$MONITOR" watch "$WATCHDIR" --poll-ms 10 \
+python3 "$MONITOR" watch "$WATCHDIR" --seal-key-file "$TOKENFILE" --poll-ms 10 \
     > "$OUT/sandbox-watch-decision.log" 2>&1 &
 watch_pid=$!
 if (
@@ -257,7 +257,7 @@ else
     watch_rc=$?
 fi
 [[ "$watch_rc" -eq 20 ]] || { echo "FAIL: watchdog code=$watch_rc" >&2; exit 1; }
-if python3 "$MONITOR" check "$WATCHDIR" > "$OUT/sandbox-watch-restart.log" 2>&1; then
+if python3 "$MONITOR" check "$WATCHDIR" --seal-key-file "$TOKENFILE" > "$OUT/sandbox-watch-restart.log" 2>&1; then
     echo "FAIL: persisted timeout returned confirmed" >&2; exit 1
 else
     recheck_rc=$?
@@ -272,12 +272,12 @@ echo "PASS: surviving test harness restored synthetic baseline after deadline"
 WATCHOK="$WORK/rc214-confirm"
 mkdir -m 700 "$WATCHOK"
 confirm_arm_rc=0
-python3 "$MONITOR" arm "$WATCHOK" --timeout-ms 1500 \
+python3 "$MONITOR" arm "$WATCHOK" --seal-key-file "$TOKENFILE" --timeout-ms 1500 \
     --token-file "$TOKENFILE" > "$OUT/sandbox-confirm-arm.log" 2>&1 || confirm_arm_rc=$?
 [[ "$confirm_arm_rc" -eq 10 ]] || exit 1
-python3 "$MONITOR" confirm "$WATCHOK" --token-file "$TOKENFILE" \
+python3 "$MONITOR" confirm "$WATCHOK" --seal-key-file "$TOKENFILE" --token-file "$TOKENFILE" \
     > "$OUT/sandbox-confirm-result.log" 2>&1
-python3 "$MONITOR" watch "$WATCHOK" --poll-ms 10 \
+python3 "$MONITOR" watch "$WATCHOK" --seal-key-file "$TOKENFILE" --poll-ms 10 \
     >> "$OUT/sandbox-confirm-result.log" 2>&1
 assert_restored "$OUT/sandbox-watch-confirm-no-mutation.txt"
 echo "PASS: correct confirmation did not trigger package rollback"
@@ -292,7 +292,7 @@ binary_hash="$(sha256sum "$WORK/binary.backup" | cut -d' ' -f1)"
 actor_run() {
     python3 "$RECOVERY_ACTOR" --scratch "$WORK" --apk-bin "$APK_BIN" \
         --baseline "$BASELINE" --candidate "$CANDIDATE" \
-        --journal "$1" --supervisor "$MONITOR" \
+        --journal "$1" --supervisor "$MONITOR" --seal-key-file "$TOKENFILE" \
         --sha-old "$baseline_digest" --sha-new "$candidate_digest" \
         --sha-config "$config_hash" --sha-init "$init_hash" \
         --sha-world "$world_hash" --sha-binary "$binary_hash" \
@@ -300,7 +300,7 @@ actor_run() {
 }
 arm_lab() {
     local rc=0
-    python3 "$MONITOR" arm "$1" --timeout-ms "$2" \
+    python3 "$MONITOR" arm "$1" --seal-key-file "$TOKENFILE" --timeout-ms "$2" \
         --token-file "$TOKENFILE" > "$3" 2>&1 || rc=$?
     [[ "$rc" -eq 10 ]] || { echo "FAIL: watchdog arm returned $rc" >&2; return 1; }
 }
@@ -355,7 +355,7 @@ echo "PASS: standalone executor rejected tampering and recovered after backup re
 OK_DIR="$WORK/rc215-ok"
 mkdir -m 700 "$OK_DIR"
 arm_lab "$OK_DIR" 1500 "$OUT/sandbox-rc215-ok-arm.log"
-python3 "$MONITOR" confirm "$OK_DIR" --token-file "$TOKENFILE" \
+python3 "$MONITOR" confirm "$OK_DIR" --seal-key-file "$TOKENFILE" --token-file "$TOKENFILE" \
     > "$OUT/sandbox-rc215-ok-confirm.log" 2>&1
 actor_run "$OK_DIR" > "$OUT/sandbox-rc215-ok.log" 2>&1
 grep -Fx 'PASS: confirmed journal; independent actor left APK unchanged' \

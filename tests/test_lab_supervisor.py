@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Separate CLI processes test journal lifecycle, expiry, restart and corruption."""
 import json
+import hashlib
+import hmac
 from pathlib import Path
 import subprocess
 import sys
@@ -21,10 +23,14 @@ class JournalTests(unittest.TestCase):
         self.secret = self.root / "secret"
         self.secret.write_bytes(SECRET)
         self.secret.chmod(0o600)
+        self.seal = self.root / "seal"
+        self.seal.write_bytes(b"lab-different-hmac-key-32-bytes-minimum-12345")
+        self.seal.chmod(0o600)
 
     def cli(self, command, *other, expect=10):
         r = subprocess.run([sys.executable, str(TOOL), command,
-                            str(self.folder), *other],
+                            str(self.folder), "--seal-key-file",
+                            str(self.seal), *other],
                            capture_output=True, text=True, timeout=7)
         self.assertEqual(r.returncode, expect, r.stdout + r.stderr)
         return r
@@ -75,9 +81,35 @@ class JournalTests(unittest.TestCase):
         journal = self.folder / "journal.json"
         record = json.loads(journal.read_text())
         record["boot"] = "00000000-0000-0000-0000-000000000000"
+        # Simulate a prior boot with an authentically sealed old record.
+        record.pop("mac")
+        payload = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+        record["mac"] = hmac.new(self.seal.read_bytes(), payload, hashlib.sha256).hexdigest()
         journal.write_text(json.dumps(record))
         self.cli("check", expect=20)
         self.cli("check", expect=20)
+
+    def test_forged_confirmation_rejected(self):
+        self.arm()
+        journal = self.folder / "journal.json"
+        record = json.loads(journal.read_text())
+        record["state"] = "confirmed"
+        journal.write_text(json.dumps(record))
+        self.cli("check", expect=21)
+        self.cli("confirm", "--token-file", str(self.secret), expect=21)
+
+    def test_forged_deadline_rejected(self):
+        self.arm()
+        journal = self.folder / "journal.json"
+        record = json.loads(journal.read_text())
+        record["deadline_ns"] += 600000000
+        journal.write_text(json.dumps(record))
+        self.cli("check", expect=21)
+
+    def test_wrong_seal_key_rejected(self):
+        self.arm()
+        self.seal.write_bytes(b"modified-secret-that-is-also-32-bytes-xyz")
+        self.cli("check", expect=21)
 
     def test_symlink_is_denied(self):
         outside = self.root / "outside"
@@ -100,7 +132,8 @@ class JournalTests(unittest.TestCase):
                  str(self.secret), expect=21)
 
     def test_outside_tmp_denied(self):
-        r = subprocess.run([sys.executable, str(TOOL), "check", "/etc"],
+        r = subprocess.run([sys.executable, str(TOOL), "check", "/etc",
+                            "--seal-key-file", str(self.seal)],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 21)
 
