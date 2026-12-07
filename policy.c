@@ -362,6 +362,28 @@ usteer_policy_schedule_beacon_requests(void)
 /* Resolve the current association instead of retaining a node/STA-info
  * pointer across the paced delay. Object IDs alone can be reused. */
 static bool
+usteer_policy_beacon_target_known(const struct usteer_beacon_request *request)
+{
+	struct usteer_node *node;
+	struct usteer_remote_node *rn;
+
+	for_each_local_node(node) {
+		if (node->channel == request->channel &&
+		    node->op_class == request->op_class &&
+		    !strcmp(node->ssid, request->ssid))
+			return true;
+	}
+	for_each_remote_node(rn) {
+		node = &rn->node;
+		if (!node->disabled && node->channel == request->channel &&
+		    node->op_class == request->op_class &&
+		    !strcmp(node->ssid, request->ssid))
+			return true;
+	}
+	return false;
+}
+
+static bool
 usteer_policy_beacon_request_valid(struct sta *sta,
 				   const struct usteer_beacon_request *request)
 {
@@ -381,7 +403,8 @@ usteer_policy_beacon_request_valid(struct sta *sta,
 			continue;
 		return usteer_assoc_unchanged(si, request->association_epoch) &&
 		       !strcmp(si->node->ssid, request->ssid) &&
-		       usteer_sta_supports_beacon_measurement_mode(si, request->mode);
+		       usteer_sta_supports_beacon_measurement_mode(si, request->mode) &&
+		       usteer_policy_beacon_target_known(request);
 	}
 	return false;
 }
@@ -450,7 +473,7 @@ usteer_policy_add_beacon_request(struct sta_info *si, struct usteer_node *node,
 	struct usteer_beacon_request *request;
 	struct usteer_local_node *ln;
 
-	if (!node->channel || !node->op_class)
+	if (node->disabled || !node->channel || !node->op_class)
 		return;
 
 	list_for_each_entry(request, requests, list)

@@ -13,3 +13,7 @@ CI #49 (47827301451) reproduced the original queue assertion failure at core_har
 ## CI #50 confirmed GREEN; next context guard
 
 CI #50 (47835759235) passed both jobs, including the exact disconnect assertion, two-BSS cancellation/node removal and same-name APK rollback. This follow-up stores source AP generation and association epoch for paced requests, validates current local association, SSID and RRM mode before pruning/sending, and prunes stale work before admitting another scan. Native tests exercise real enqueue and real SSID status callback, capability fallback and modeled epoch changes. Timer-driven dispatch, reentrant RPC lifetime and target channel changes are not yet independently tested. No physical deployment authorization.
+
+## CI #51 GREEN; timer and target tuple gate
+
+CI #51 (47838534136) passed both jobs including enqueue context/SSID/epoch/capability revalidation and disposable APK upgrade/downgrade. Next candidate revalidates the known SSID/channel/op-class tuple (not individual AP identity, preserving deduplication) at prune/dispatch and excludes disabled targets. The native fixture uses real uloop callbacks and monotonic clock; wraps only the terminal radio RPC. Tests cover pacing after failed RPC, duplicate AP removal, target channel change and stale source generation before dispatch. Wall-clock watchdog bounds the fixture. No physical RF or reentrant live RPC lifetime evidence is claimed. CI pending.

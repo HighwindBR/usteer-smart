@@ -6,6 +6,39 @@
 #include <stdio.h>
 
 static bool fail_alloc, fail_realloc;
+
+/* Intercept only the final radio RPC, keeping the production queue,
+ * scheduler, monotonic clock and uloop callbacks in the test. */
+static unsigned int beacon_calls, beacon_stop_at;
+static int beacon_channels[8], beacon_result;
+static uint64_t beacon_times[8];
+int __wrap_usteer_ubus_beacon_request(struct sta *sta,
+				     struct usteer_beacon_request *request)
+{
+	(void)sta;
+	assert(beacon_calls < ARRAY_SIZE(beacon_channels));
+	beacon_channels[beacon_calls] = request->channel;
+	usteer_update_time();
+	beacon_times[beacon_calls++] = current_time;
+	if (beacon_calls == beacon_stop_at)
+		uloop_end();
+	return beacon_result;
+}
+
+static void beacon_watchdog(struct uloop_timeout *t)
+{
+	(void)t;
+	uloop_end();
+}
+
+static void beacon_run(unsigned int stop_at, int watchdog_ms)
+{
+	struct uloop_timeout watchdog = { .cb = beacon_watchdog };
+	beacon_stop_at = stop_at;
+	assert(!uloop_timeout_set(&watchdog, watchdog_ms));
+	uloop_run();
+	uloop_timeout_cancel(&watchdog);
+}
 void *__real_realloc(void *p, size_t n);
 void *__wrap_realloc(void *p, size_t n)
 {
@@ -395,6 +428,95 @@ int main(void)
 		usteer_sta_disconnected(si);
 		puts("PASS: Beacon enqueue context, SSID, epoch and capability revalidation");
 	}
+
+	/* Real timer callback and actual enqueue: two unique channel tuples,
+	 * a duplicate AP, and an incomplete target excluded from the queue. */
+	{
+		struct usteer_local_node target = {}, duplicate = {}, unknown = {};
+		struct usteer_beacon_request *pending;
+		unsigned int queued = 0;
+		uint64_t first_due;
+
+		ln.node.channel = 11;
+		ln.node.op_class = 81;
+		strcpy(ln.node.ssid, "lab");
+		usteer_telemetry_context_changed(&ln.node);
+		target.node.avl.key = "hostapd.target";
+		target.node.channel = 36;
+		target.node.op_class = 115;
+		strcpy(target.node.ssid, "lab");
+		duplicate.node.avl.key = "hostapd.duplicate";
+		duplicate.node.channel = 36;
+		duplicate.node.op_class = 115;
+		strcpy(duplicate.node.ssid, "lab");
+		unknown.node.avl.key = "hostapd.unknown";
+		strcpy(unknown.node.ssid, "lab");
+		assert(!avl_insert(&local_nodes, &ln.node.avl));
+		assert(!avl_insert(&local_nodes, &target.node.avl));
+		assert(!avl_insert(&local_nodes, &duplicate.node.avl));
+		assert(!avl_insert(&local_nodes, &unknown.node.avl));
+		si->connected = STA_CONNECTED;
+		usteer_sta_info_update_timeout(si, 0);
+		si->rrm = 0x20;
+		config.roam_beacon_req_interval = 40;
+
+		usteer_policy_trigger_client_scan(si);
+		list_for_each_entry(pending, &sta->beacon_requests, list)
+			queued++;
+		assert(queued == 2);
+		beacon_calls = 0;
+		beacon_result = UBUS_STATUS_TIMEOUT;
+		beacon_run(1, 1000);
+		assert(beacon_calls == 1);
+		assert(!list_empty(&sta->beacon_requests));
+		first_due = sta->beacon_request_time;
+		assert(first_due >= beacon_times[0] + 40);
+		beacon_result = 0;
+		beacon_run(2, 1000);
+		assert(beacon_calls == 2);
+		assert(beacon_times[1] >= first_due);
+		assert(beacon_channels[0] != beacon_channels[1]);
+		assert(list_empty(&sta->beacon_requests));
+		assert(!sta->beacon_request_time);
+
+		/* Remove one of two APs advertising the same tuple; it survives. */
+		usteer_policy_trigger_client_scan(si);
+		avl_delete(&local_nodes, &duplicate.node.avl);
+		beacon_calls = 0;
+		beacon_run(2, 1000);
+		assert(beacon_calls == 2 && list_empty(&sta->beacon_requests));
+
+		/* A target channel change after enqueue must not send the old
+		 * tuple, even with the source context still valid. */
+		usteer_policy_trigger_client_scan(si);
+		target.node.channel = 44;
+		beacon_calls = 0;
+		beacon_run(2, 160);
+		assert(beacon_calls == 1 && beacon_channels[0] == 11);
+		assert(list_empty(&sta->beacon_requests));
+
+		/* Fresh scan discovers the new tuple; invalid source epoch
+		 * before the timer fires must suppress every outgoing RPC. */
+		usteer_policy_trigger_client_scan(si);
+		queued = 0;
+		list_for_each_entry(pending, &sta->beacon_requests, list) {
+			assert(pending->channel == 11 || pending->channel == 44);
+			queued++;
+		}
+		assert(queued == 2);
+		si->association_epoch++;
+		beacon_calls = 0;
+		beacon_run(1, 160);
+		assert(!beacon_calls && list_empty(&sta->beacon_requests));
+		assert(!sta->beacon_request_time);
+
+		avl_delete(&local_nodes, &unknown.node.avl);
+		avl_delete(&local_nodes, &target.node.avl);
+		avl_delete(&local_nodes, &ln.node.avl);
+		usteer_sta_disconnected(si);
+		puts("PASS: real Beacon timer pacing, failed RPC progress, channel deduplication and stale dispatch rejection");
+	}
+
 
 
 
