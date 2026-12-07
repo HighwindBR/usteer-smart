@@ -37,6 +37,7 @@ usteer_sta_del(struct sta *sta)
 	MSG(DEBUG, "Delete station " MAC_ADDR_FMT "\n",
 	    MAC_ADDR_DATA(sta->addr));
 
+	usteer_policy_sta_cleanup(sta);
 	avl_delete(&stations, &sta->avl);
 	usteer_measurement_report_sta_cleanup(sta);
 	free(sta);
@@ -188,6 +189,7 @@ usteer_sta_get(const uint8_t *addr, bool create)
 	avl_insert(&stations, &sta->avl);
 	INIT_LIST_HEAD(&sta->nodes);
 	INIT_LIST_HEAD(&sta->measurements);
+	INIT_LIST_HEAD(&sta->beacon_requests);
 	usteer_sta_update_aggressiveness(sta);
 	return sta;
 }
@@ -231,8 +233,10 @@ usteer_sta_info_update(struct sta_info *si, int signal, bool avg)
 
 	if (si->node->freq < 4000)
 		si->sta->seen_2ghz = 1;
-	else
+	else if (si->node->freq < 5925)
 		si->sta->seen_5ghz = 1;
+	else
+		si->sta->seen_6ghz = 1;
 
 	usteer_sta_info_update_timeout(si, config.local_sta_timeout);
 }
