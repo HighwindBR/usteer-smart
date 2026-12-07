@@ -61,7 +61,7 @@ def snapshot(folder, commit, version):
     for name in FILES:
         safe_file(folder, name)
     line = textfile(folder, "SHA256SUMS")
-    match = re.fullmatch(r"([0-9a-f]{64})  (usteer-ng-0\.2\.0-r[1-9][0-9]*\.apk)", line)
+    match = re.fullmatch(r"([0-9a-f]{64})  (?:\./)?(usteer-ng-0\.2\.0-r[1-9][0-9]*\.apk)", line)
     require(match is not None and match.group(2) == apk_name,
             "bad SHA256SUMS format/package name")
     value = digest(apk)

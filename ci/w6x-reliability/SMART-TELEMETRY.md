@@ -97,3 +97,7 @@ RC2.9.1 workflow 47733472609 passed both CI jobs, including 4096 native wire mut
 ## RC2.11 — offline artifact identity and deployment-blocked gate (package remains 0.2.0-r21)
 
 RC2.10 workflow 47735109859 passed native/private-ubus and Cortex-A53 APK build. Add an unsigned RC2-LAB-MANIFEST.json to each subsequent build with internal file digests, commit/tree and feed-pin evidence, plus a read-only Python verification tool with negative fixtures. No production C source, daemon behavior, radio/steering policy or package version changed. This does not provide signature verification, independent reproducibility or device-compatibility evidence. Add RC2-DEPLOYMENT-GATE.md covering WSL independent audit, actual on-device read-only inventory, signature trust, disposable-root package swap, rollback simulation and manual authorization. The baseline r1 installer must not be reused. No real router is accessed.
+
+## RC2.11.1 — SHA256SUMS path normalization (package unchanged, 0.2.0-r21)
+
+RC2.11 workflow 47735847731 passed integration and nine offline negative tests but failed during post-build manifest capture, after the APK itself was compiled. OpenWrt build.sh invokes sha256sum ./*.apk, yielding a ./ prefix in SHA256SUMS. Accept only the exact expected basename with an optional leading ./ (never arbitrary relative or parent paths), and add positive dot-prefix and negative traversal fixtures. No production code/daemon/package version or deployment changes; full CI rerun required.

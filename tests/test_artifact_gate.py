@@ -60,6 +60,19 @@ class GateTests(unittest.TestCase):
         manifest = json.loads((self.folder / "RC2-LAB-MANIFEST.json").read_text())
         self.assertFalse(manifest["trust"]["signed_provenance"])
 
+    def test_sha256sum_standard_relative_prefix(self):
+        name = self.folder / "SHA256SUMS"
+        line = name.read_text()
+        name.write_text(line.replace("  " + APK, "  ./" + APK))
+        self.check("capture")
+        self.check("verify")
+
+    def test_sha256sum_traversal_rejected(self):
+        name = self.folder / "SHA256SUMS"
+        line = name.read_text()
+        name.write_text(line.replace("  " + APK, "  ../" + APK))
+        self.check("capture", accepted=False)
+
     def test_independent_digest(self):
         self.check("capture")
         self.check("verify", "--external-apk-sha256", sha((self.folder / APK).read_bytes()))
