@@ -129,3 +129,7 @@ The latest scratch-root run 47739730570 found the file-installed synthetic old p
 ## RC2.12.6 — sandbox grep ERE quoting fix
 
 RC2.12.5's non-atomic scratch-root model contains overescaped grep ERE parentheses; the expressions were authored with two literal backslashes inside shell single quotes, which do not match the package-manager plan as intended. Reduce those to one backslash in each test-plan assertion. No production daemon, package release, router configuration or real package migration changed. A fresh complete workflow is required; no hardware installation is allowed.
+
+## RC2.13 — controlled crash recovery laboratory (package remains 0.2.0-r21)
+
+Extend the RC2.12.6 model that workflow 47740528724 passed: three child-process SIGKILL cases at the two-phase APK migration boundaries, with separate surviving parent recovery coordinated from the *actual* scratch-root package set. Restore synthetic baseline and unchanged keeper/dependency set, reject corrupted backup before touching packages, and verify idempotent second recovery. No physical router, power outage, service lifecycle, real dependency ABI or independent watchdog tests are claimed. The deployment gate remains blocked.

@@ -107,13 +107,136 @@ cmp "$WORK/config.backup" "$ROOT/etc/config/usteer"
 cmp "$WORK/init.backup" "$ROOT/etc/init.d/usteer"
 cmp "$WORK/world.backup" "$ROOT/etc/apk/world"
 printf 'unrelated-package-survives\n' | cmp - "$ROOT/etc/w6x-keeper"
+
+# === RC2.13: controlled worker death and independent-coordinator recovery ===
+# Only the isolated $ROOT is modified. The PARENT is the coordinator and
+# spawns separate disposable child workers that die by SIGKILL at a checkpoint.
+# This does NOT emulate loss of power, kernel crashes or a persistent watchdog.
+baseline_digest="$(sha256sum "$BASELINE" | awk '{print $1}')"
+candidate_digest="$(sha256sum "$CANDIDATE" | awk '{print $1}')"
+backup_digest="$(cd "$WORK" && sha256sum config.backup init.backup world.backup binary.backup)"
+backup_unchanged() {
+    local actual
+    actual="$(cd "$WORK" && sha256sum config.backup init.backup world.backup binary.backup)"
+    [[ "$actual" == "$backup_digest" ]] || { echo "FAIL CLOSED: backup hash changed" >&2; return 1; }
+    [[ "$(sha256sum "$BASELINE" | awk '{print $1}')" == "$baseline_digest" ]] ||
+        { echo "FAIL CLOSED: synthetic rollback APK changed" >&2; return 1; }
+    [[ "$(sha256sum "$CANDIDATE" | awk '{print $1}')" == "$candidate_digest" ]] ||
+        { echo "FAIL CLOSED: candidate APK changed" >&2; return 1; }
+}
+assert_dependencies_and_keeper() {
+    local snapshot="$1" dep
+    grep -Fx 'w6x-test-keeper-1-r1' "$snapshot" >/dev/null || return 1
+    for dep in libblobmsg-json20260213 libc libjson-c5 libnl-tiny1 libubox20260213 libubus20251202; do
+        grep -Fx "$dep-1-r1" "$snapshot" >/dev/null || return 1
+    done
+    printf 'unrelated-package-survives\n' | cmp - "$ROOT/etc/w6x-keeper"
+}
+assert_restored() {
+    local dest="$1"
+    snap "$dest"
+    cmp "$OUT/sandbox-before.txt" "$dest"
+    cmp "$WORK/binary.backup" "$ROOT/sbin/usteerd"
+    cmp "$WORK/config.backup" "$ROOT/etc/config/usteer"
+    cmp "$WORK/init.backup" "$ROOT/etc/init.d/usteer"
+    cmp "$WORK/world.backup" "$ROOT/etc/apk/world"
+    assert_dependencies_and_keeper "$dest"
+}
+# A separate parent-coordinator inspects the ACTUAL database, not a writable
+# checkpoint label. It refuses unfamiliar package changes and damaged backups
+# before touching the isolated root.
+restore_after_fault() {
+    local snapshot="$OUT/sandbox-observed-before-recovery.txt"
+    local has_old=0 has_new=0 num
+    backup_unchanged || return 1
+    snap "$snapshot"
+    assert_dependencies_and_keeper "$snapshot" || return 1
+    num="$(wc -l < "$snapshot")"
+    if grep -Fx 'usteer-2025.10.04~1d6524c6-r1' "$snapshot" >/dev/null; then has_old=1; fi
+    if grep -Fx 'usteer-ng-0.2.0-r21' "$snapshot" >/dev/null; then has_new=1; fi
+    [[ "$has_old" != 1 || "$has_new" != 1 ]] || return 1
+    if [[ "$has_old" == 0 && "$has_new" == 0 ]]; then
+        [[ "$num" -eq 7 ]] || return 1
+    else
+        [[ "$num" -eq 8 ]] || return 1
+    fi
+    if [[ "$has_new" == 1 ]]; then
+        txdel usteer-ng > "$OUT/sandbox-fault-undo-new.log" 2>&1 || return 1
+    fi
+    if [[ "$has_old" == 0 ]]; then
+        txn "$BASELINE" > "$OUT/sandbox-fault-reinstall-old.log" 2>&1 || return 1
+    fi
+    cp "$WORK/config.backup" "$ROOT/etc/config/usteer"
+    cp "$WORK/init.backup" "$ROOT/etc/init.d/usteer"
+    cp "$WORK/world.backup" "$ROOT/etc/apk/world"
+    assert_restored "$OUT/sandbox-recovered.txt"
+}
+fault_case() {
+    local scenario="$1" rc=0 current="$OUT/sandbox-fault-$1.before"
+    # The child has a separate process and abruptly dies AFTER the specified
+    # package phase; no EXIT handler runs within the worker.
+    if (
+        case "$scenario" in
+            after_old_removed)
+                txdel usteer ;;
+            after_new_installed)
+                txdel usteer
+                txn "$CANDIDATE" ;;
+            after_new_removed)
+                txdel usteer
+                txn "$CANDIDATE"
+                txdel usteer-ng ;;
+            *) exit 99 ;;
+        esac
+        printf '%s\n' "$scenario" > "$OUT/sandbox-crash-checkpoint.txt"
+        [[ "$BASHPID" != "$" ]] || exit 98
+        kill -KILL "$BASHPID"
+        exit 97
+    ) > "$OUT/sandbox-worker-$scenario.log" 2>&1; then
+        echo "FAIL: expected simulated worker death for $scenario" >&2
+        return 1
+    else
+        rc=$?
+    fi
+    [[ "$rc" -eq 137 ]] || { echo "FAIL: wrong simulated death rc=$rc" >&2; return 1; }
+    [[ "$(cat "$OUT/sandbox-crash-checkpoint.txt")" == "$scenario" ]] || return 1
+    snap "$current"
+    assert_dependencies_and_keeper "$current"
+    if [[ "$scenario" == after_new_installed ]]; then
+        # Fail closed: corrupt a backup and verify recovery rejects the
+        # request WITHOUT changing installed package state.
+        cp "$WORK/config.backup" "$WORK/config.backup.safe"
+        printf 'tampered\n' > "$WORK/config.backup"
+        if restore_after_fault; then
+            echo "FAIL: restored with corrupted backup" >&2; return 1
+        fi
+        snap "$OUT/sandbox-after-rejected-recovery.txt"
+        cmp "$current" "$OUT/sandbox-after-rejected-recovery.txt"
+        mv "$WORK/config.backup.safe" "$WORK/config.backup"
+        backup_unchanged
+        echo "PASS: corrupted backup rejected without package mutation"
+    fi
+    restore_after_fault
+    assert_restored "$OUT/sandbox-recovered-$scenario.txt"
+    # Recovery must also be idempotent on an already-restored baseline.
+    restore_after_fault
+    assert_restored "$OUT/sandbox-idempotent-$scenario.txt"
+    printf 'PASS: controlled SIGKILL at %s, package state recovered\n' "$scenario"
+}
+fault_case after_old_removed
+fault_case after_new_installed
+fault_case after_new_removed
+printf 'PASS: fail-closed backup integrity and repeatable scratch-root rollback\n'
+
 cat > "$OUT/sandbox-scope.txt" <<'EOF'
 PASS: scratch-root two-phase APK package switching and restoration.
+PASS: three controlled worker SIGKILL checkpoints with parent recovery.
+PASS: corrupted backup rejected; repeated recovery idempotent.
 LIMITED: TWO SEPARATE remove/install operations, NOT atomic or crash-safe.
 LIMITED: candidate is a real W6x ARM APK; previous package is synthetic.
 LIMITED: the APK resolved six ABI-named dependencies using synthetic stubs;
          real target dependencies and library ABI remain UNVERIFIED.
-NOT TESTED: actual W6x package DB, keys, package scripts, hostapd, radio,
+NOT TESTED: power loss, independent watchdog, real W6x DB/keys/scripts, hostapd, radio,
 network, production UCI layout, service watchdog, physical rollback.
 BLOCKED: no physical W6x deployment authorized.
 EOF
