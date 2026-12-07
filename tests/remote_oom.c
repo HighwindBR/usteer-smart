@@ -64,7 +64,8 @@ static struct blob_buf make_node(unsigned int revision, bool partial_channel)
     blob_nest_end(&b, rrm);
     info = blob_nest_start(&b, APMSG_NODE_NODE_INFO);
     assert(info);
-    assert(blob_put_int32(&b, 0, revision));
+    /* node_info is emitted by the daemon as named blobmsg fields. */
+    assert(!blobmsg_add_u32(&b, "revision", revision));
     blob_nest_end(&b, info);
     blob_nest_end(&b, node);
     return b;

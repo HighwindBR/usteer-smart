@@ -85,3 +85,7 @@ Parser hardening: zero-initialize apmsg_node fields before parsing; partial chan
 ## RC2.9 — bounded remote wire parsing (0.2.0-r19)
 
 RC2.8 workflow 47732328800 passed private-ubus integration and W6x ARM build. The remote receive path previously read untrusted padded blob lengths before checking a complete header and used trusted-only nested blob iterators. Perform an exact-length preflight before reading, logging or interpreting wire data; validate known native field types, strings (including NODE_SSID), duplicate IDs, nested node/station frames and embedded blobmsg metadata. IPv4/IPv6 recvmsg loops reset ancillary lengths and reject truncation. ASan/UBSan fixture performs 4096 bounded deterministic mutations plus malformed lengths and short actual receive calls. No peer authentication added, and unknown native extensions remain ignored. Review any interoperability effects independently. No steering changes, WSL or physical deployment. Await CI.
+
+## RC2.9.1 — realistic node_info wire fixture (0.2.0-r20)
+
+RC2.9 workflow 47733291794 failed on the newly introduced test packet before mutation checks: the test had encoded APMSG_NODE_NODE_INFO with a native int32 child, whereas this field is published as named blobmsg children by the actual node_info KV serializer. Update the fixture to use named blobmsg_u32, preserving the production validator unchanged. Re-run all integration tests and ARM build, including 4096 malformed remote packet mutations. Do not infer peer compatibility or authorize deployment until CI succeeds.
