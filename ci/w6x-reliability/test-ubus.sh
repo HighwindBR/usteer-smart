@@ -100,6 +100,20 @@ cc "${core_flags[@]}" -no-pie "$repo/tests/core_hardening.c" "$work/core-main.o"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
     "$work/core-hardening" | tee "$out/core-hardening-test.log"
 
+# Exercise actual remote.c static update helpers through a dedicated fixture.
+# Keep remote.c out of the linked sources: the fixture includes it once.
+remote_sources=()
+for src in "${core_sources[@]}"; do
+    [[ "$src" == "$repo/remote.c" ]] || remote_sources+=("$src")
+done
+cc "${core_flags[@]}" -no-pie "$repo/tests/remote_oom.c" "$work/core-main.o" \
+    "$repo/local_node.c" "${remote_sources[@]}" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--gc-sections \
+    -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=strdup \
+    -lubus -lubox -lblobmsg_json -ljson-c -o "$work/remote-oom"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+    "$work/remote-oom" | tee "$out/remote-oom-test.log"
+
 # Same instrumented native daemon sources, with netifd included by the fixture.
 reentrant_sources=()
 for src in "${core_sources[@]}"; do

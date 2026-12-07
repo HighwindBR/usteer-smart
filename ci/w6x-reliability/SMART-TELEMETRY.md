@@ -75,3 +75,9 @@ RC2.6 workflow 47727792292 passed integration and ARM build; A04 regression pass
 ## RC2.7.1 — native test format correction (0.2.0-r17)
 
 RC2.7 workflow 47729463955 failed during native test compilation, before exercising adaptive pagination: the new test printed a size_t blob length with %u under -Werror=format. Correct the fixture to %zu (no production algorithm or API change), bump the laboratory candidate package revision for provenance, and require both private-ubus integration and W6x SDK build to pass. Maintain the A02/A03/deployment gates; no hardware install or steering changes.
+
+## RC2.8 — remote OOM and partial-channel hardening (0.2.0-r18)
+
+RC2.7.1 workflow 47730907835 passed independent native CI suite and OpenWrt W6x SDK build. The previously untested A04 remote paths now have an instrumented fixture that includes real remote.c functions, builds actual wire-format AP messages, injects realloc failure at each staged node payload and strdup/calloc failure when creating or refreshing a remote host, checks preserved node identity/context on failure, and verifies recovery and cleanup. This does not exhaustively fuzz every remote receive path, replace independent WSL reproduction or prove real radio behavior.
+
+Parser hardening: zero-initialize apmsg_node fields before parsing; partial channel/op-class pairs remain conservatively unknown (0/0) instead of leaking uninitialized stack bytes into AP context. Guard a failed calloc_a in usteer_interface_add against NULL dereference; the existing void interface configuration API does not offer atomic rollback on OOM, so partial interface list semantics remain a limitation. A03 offset pagination remains explicitly live_best_effort, with no misleading snapshot guarantee. No RF steering change or device installation. Await CI.

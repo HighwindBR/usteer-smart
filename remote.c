@@ -118,6 +118,8 @@ void usteer_interface_add(const char *name)
 	char *name_buf;
 
 	iface = calloc_a(sizeof(*iface), &name_buf, strlen(name) + 1);
+	if (!iface)
+		return; /* OOM: do not dereference the unallocated interface. */
 	strcpy(name_buf, name);
 	vlist_add(&interfaces, &iface->node, name_buf);
 }

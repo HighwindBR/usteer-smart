@@ -70,6 +70,8 @@ bool parse_apmsg_node(struct apmsg_node *msg, struct blob_attr *data)
 	struct blob_attr *tb[__APMSG_NODE_MAX];
 	struct blob_attr *cur;
 
+	/* Older/partial peers may omit both channel and operating class. */
+	memset(msg, 0, sizeof(*msg));
 	blob_parse(data, tb, policy, __APMSG_NODE_MAX);
 	if (!tb[APMSG_NODE_NAME] ||
 	    !tb[APMSG_NODE_BSSID] ||
