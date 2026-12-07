@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Execute candidate init functions with fixture UCI/procd inputs and the real
 # pinned libubox jshn serializer. No /etc changes or live router access.
 . "$LAB_JSHN"

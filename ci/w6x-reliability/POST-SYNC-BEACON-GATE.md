@@ -71,3 +71,7 @@ CI #63 (47897162638) passed local sender suppression, remote node/empty-host cle
 ## CI #64 GREEN; UCI integration candidate
 
 CI #64 (47898449382) passed directed roaming state-machine controls and remote IPv4 loopback recovery, receive gating, integration and ARM build. Compare init script against all ubus config fields: missing target_measurement_enabled, roam_beacon_req_interval and reassociation_delay. Map these fields and document opt-in target measurement. Add complete scalar/array source mapping guard and shell fixture executing candidate init functions with modeled UCI/ifstatus inputs, pinned jshn serializer and real private ubus set/get round trip. Test passive values, explicit opt-in and omitted defaults. This is not an actual UCI DB/procd/OpenWrt runtime test. CI pending; no deployment.
+
+### UCI fixture portability follow-up
+
+Static verification at ee54fcf found 50 config API fields and no missing init mapping. Inspected pinned libubox sh/jshn.sh (7dd127841e82eb1cfb61185da37dde7b9bd9ba6d): it uses [[, let and pattern substitution unsupported by Ubuntu dash. Execute fixture under bash, which supports the relevant ash extensions; no production init interpreter change. This is lab portability, not native OpenWrt UCI/procd evidence. No workflow run yet visible for ee54fcf at inspection. CI still required.

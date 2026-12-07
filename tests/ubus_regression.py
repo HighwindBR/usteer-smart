@@ -108,7 +108,9 @@ def uci_profile_tests():
                 reassociation_delay=17)
 
     def load(values):
-        p = subprocess.run(["sh", str(fixture)], env={
+        # Ubuntu /bin/sh is dash; pinned jshn uses [[, let and ${x//...}.
+        # bash supports these ash extensions in the native lab.
+        p = subprocess.run(["bash", str(fixture)], env={
             **env, **{"UCI_" + k: str(v) for k, v in values.items()}
         }, capture_output=True, text=True, timeout=10)
         assert p.returncode == 0, p.stderr
