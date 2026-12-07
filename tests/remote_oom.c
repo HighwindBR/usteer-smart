@@ -384,7 +384,13 @@ static void test_local_mode_transition(void)
     assert(socket_calls == 1 && !fail_socket && remote_fd.fd == -1);
     assert(!remote_fd.registered);
     assert(remote_timer.pending);
-    assert(!usteer_interface_init());
+    puts("A4: failed remote bind must schedule autonomous retry");
+    fflush(stdout);
+    assert(reload_timer.pending);
+    /* The timer must really dispatch, without another config reload.
+     * Shorten its deadline only in the loopback-only lab. */
+    assert(!uloop_timeout_set(&reload_timer, 1));
+    uloop_run_timeout(100);
     assert(socket_calls == 2 && remote_fd.fd >= 0 && remote_fd.registered);
     assert(remote_timer.pending && !reload_timer.pending);
     assert(list_empty(&remote_nodes) && avl_is_empty(&remote_hosts));
