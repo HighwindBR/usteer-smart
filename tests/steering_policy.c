@@ -203,7 +203,27 @@ static void test_candidate_policy(void)
 	assert(!usteer_check_request(&cur, EVENT_TYPE_PROBE));
 	assert(last_event.si_other == &best);
 	assert(last_event.select_reasons & (1u << UEV_SELECT_REASON_BAND));
-	puts("PASS: cross-band event identifies selected winner");
+	/* The winner and reason mask must agree even when a later candidate
+	 * has a stronger RSSI but lacks the preferred-band reason. */
+	alternative.freq = 2412;
+	last.signal = -40;
+	assert(!usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	assert(last_event.si_other == &best);
+	assert(last_event.select_reasons & (1u << UEV_SELECT_REASON_BAND));
+	/* Reversing list traversal must not change a non-tied winner. */
+	list_del(&last.list);
+	list_add(&last.list, &station.nodes);
+	assert(!usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	assert(last_event.si_other == &best);
+	assert(last_event.select_reasons & (1u << UEV_SELECT_REASON_BAND));
+	high.disabled = true;
+	assert(!usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	assert(last_event.si_other == &last);
+	assert(last_event.select_reasons == (1u << UEV_SELECT_REASON_SIGNAL));
+	alternative.disabled = true;
+	assert(usteer_check_request(&cur, EVENT_TYPE_PROBE));
+	assert(!last_event.si_other && !last_event.select_reasons);
+	puts("PASS: cross-band event identifies selected winner and matching reasons");
 	config = saved;
 }
 

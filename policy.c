@@ -163,11 +163,6 @@ find_better_candidate(struct sta_info *si_ref, struct uevent *ev, uint32_t requi
 		if (!(reasons & required_criteria))
 			continue;
 
-		if (ev) {
-			ev->si_other = si;
-			ev->select_reasons = reasons;
-		}
-
 		if (!candidate ||
 		    ((reasons & (1 << UEV_SELECT_REASON_BAND)) &&
 		     !(candidate_reasons & (1 << UEV_SELECT_REASON_BAND))) ||
@@ -177,6 +172,13 @@ find_better_candidate(struct sta_info *si_ref, struct uevent *ev, uint32_t requi
 			candidate = si;
 			candidate_reasons = reasons;
 		}
+	}
+
+	/* Attribute the decision to the selected candidate, not the last
+	 * eligible entry visited by the loop. */
+	if (ev && candidate) {
+		ev->si_other = candidate;
+		ev->select_reasons = candidate_reasons;
 	}
 
 	return candidate;

@@ -21,3 +21,9 @@ CI #51 (47838534136) passed both jobs including enqueue context/SSID/epoch/capab
 ## Cross-band policy audit — RED-first
 
 CI #52 passed native timer and scratch package tests. Static audit of `find_better_candidate()` found that `ev->si_other` and `ev->select_reasons` are written for each eligible candidate before winner ranking. A final eligible non-winner can overwrite the event. Added actual `usteer_check_request` fixture with event capture, cross-band threshold, missing/stale/future samples, SSID, capacity, minimum SNR, healthy-band retention, disabled probe/association flags and explicit min_snr exception. Final assertion requires event attribution to the actual best high-band candidate. No policy changes in this commit. Full observe-only runtime/real reentrant RPC still pending. Laboratory only.
+
+## Cross-band event attribution — GREEN candidate
+
+CI #53 (47851891267) passed eligibility matrix and failed exactly at steering_policy.c:204, last_event.si_other == &best. The fix moves event attribution after candidate ranking, without changing ranking or eligibility. Retains RED assertion and adds mixed band reason masks, reversed traversal and no-candidate cases. CI pending. No promotion or deployment.
+
+Observe-only audit: aggressiveness=0 is insufficient by itself; min_snr association/periodic kick, load_kick_enabled and per-MAC overrides are independent. Initial passive profile also disables probe/assoc steering, band_steering_interval, roam_scan_snr, roam_trigger_snr, link_measurement_interval and target_measurement_enabled, uses local_mode=1 and clears per-MAC aggressiveness overrides. This is a proposed profile, not an applied config. Need runtime validation, including unsolicited BTM queries, remote exchange and reload/transition behavior.
