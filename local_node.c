@@ -126,6 +126,9 @@ usteer_handle_bss_tm_query(struct usteer_local_node *ln, struct blob_attr *msg)
 	unsigned int count = 0;
 	uint8_t *sta_addr;
 
+	if (config.suppress_btm_query_replies)
+		return 0;
+
 	if (!msg || !usteer_parse_fields(policy, __BSS_TM_QUERY_MAX, tb, blob_data(msg), blob_len(msg)))
 		return 0;
 
@@ -852,6 +855,10 @@ usteer_local_node_process_bss_tm_queries(struct uloop_timeout *timeout)
 	validity_period = usteer_btm_validity(usteer_local_node_get_beacon_interval(ln));
 
 	list_for_each_entry_safe(query, tmp, &ln->bss_tm_queries, list) {
+		/* Also check at dispatch: config may change after enqueue or
+		 * during a preceding synchronous RPC. */
+		if (config.suppress_btm_query_replies)
+			break;
 		sta = usteer_sta_get(query->sta_addr, false);
 		if (!sta)
 			continue;

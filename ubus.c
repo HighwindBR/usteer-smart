@@ -166,6 +166,7 @@ struct cfg_item {
 	_cfg(U32, remote_node_timeout), \
 	_cfg(BOOL, assoc_steering), \
 	_cfg(BOOL, probe_steering), \
+	_cfg(BOOL, suppress_btm_query_replies), \
 	_cfg(U32, aggressiveness), \
 	_cfg(U32, reassociation_delay), \
 	_cfg(ARRAY_CB, aggressiveness_mac_list), \

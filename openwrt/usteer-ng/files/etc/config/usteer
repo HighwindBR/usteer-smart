@@ -62,6 +62,10 @@ config usteer
 	# Allow ignoring probe requests for steering purposes (0/1)
 	#option probe_steering 0
 
+	# Suppress client-initiated BTM query replies (opt-in passive profile).
+	# This option alone does not disable other steering or measurements.
+	#option suppress_btm_query_replies 0
+
 	# Minimum signal-to-noise ratio or signal level (dBm) to allow connections
 	# Related: should be equal to or higher than `min_snr` and `band_steering_min_snr`
 	#option min_connect_snr 0

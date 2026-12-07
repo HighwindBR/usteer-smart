@@ -570,7 +570,8 @@ int main(void)
 		si->connected = STA_CONNECTED;
 		si->bss_transition = true;
 		usteer_sta_info_update_timeout(si, 0);
-		config.aggressiveness = sta->aggressiveness = 1;
+		config.aggressiveness = sta->aggressiveness = 0;
+		config.suppress_btm_query_replies = false;
 		btm_reply_calls = 0;
 		blob_buf_init(&msg, 0);
 		blobmsg_add_string(&msg, "address", "02:00:00:00:00:01");
@@ -595,6 +596,7 @@ int main(void)
 		config.link_measurement_interval = 0;
 		config.target_measurement_enabled = false;
 		config.local_mode = true;
+		config.suppress_btm_query_replies = true;
 		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
 		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
 		puts("PASS: normal solicited BTM reply positive control");
@@ -606,10 +608,19 @@ int main(void)
 		blob_buf_init(&msg, 0);
 		blobmsg_add_string(&msg, "address", "02:00:00:00:00:01");
 		blobmsg_add_u8(&msg, "dialog-token", 93);
-		usteer_handle_bss_tm_query(&ln, msg.head);
+		assert(!usteer_handle_bss_tm_query(&ln, msg.head));
+		assert(!ln.bss_tm_queries_timeout.pending);
 		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
 		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
 		assert(btm_reply_calls == 1 && list_empty(&ln.bss_tm_queries));
+		/* Explicit opt-out restores ordinary solicited behavior even at
+		 * aggressiveness zero; suppression is not implicit in that level. */
+		config.suppress_btm_query_replies = false;
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		assert(btm_reply_calls == 2 && btm_reply_token == 93);
+		assert(list_empty(&ln.bss_tm_queries));
 		blob_buf_free(&msg);
 		config = saved;
 		sta->aggressiveness = saved_aggression;

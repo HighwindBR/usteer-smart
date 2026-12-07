@@ -172,6 +172,7 @@ struct usteer_config {
 
 	bool assoc_steering;
 	bool probe_steering;
+	bool suppress_btm_query_replies; /* opt-in strict passive profile */
 
 	uint32_t max_neighbor_reports;
 
