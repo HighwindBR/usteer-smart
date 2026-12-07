@@ -1,0 +1,57 @@
+#!/bin/sh
+# RC2.18 scratch-root experiment, no router changes.
+set -eu
+[ "$#" = 4 ] || exit 2
+APK="$1"; OLD="$2"; NEW="$3"; OUT="$4"
+[ "$(id -u)" != 0 ] || exit 2
+W="$(mktemp -d)"
+trap 'rm -rf "$W"' EXIT
+R="$W/root"; mkdir -p "$R/etc/apk" "$W/luci/etc"
+echo aarch64_cortex-a53 > "$R/etc/apk/arch"
+: > "$R/etc/apk/repositories"
+echo synthetic-luci > "$W/luci/etc/luci-marker"
+a() { "$APK" --root "$R" --arch aarch64_cortex-a53 --repositories-file /dev/null --no-network --no-cache --allow-untrusted --force-non-repository "$@"; }
+add() { a add --no-scripts --no-commit-hooks "$@"; }
+packages=""
+for name in libblobmsg-json20260213 libc libjson-c5 libnl-tiny1 libubox20260213 libubus20251202; do
+  mkdir -p "$W/$name/etc"
+  echo stub > "$W/$name/etc/$name"
+  "$APK" mkpkg --info "name:$name" --info version:1-r1 --info arch:aarch64_cortex-a53 --info license:MIT --files "$W/$name" --output "$W/$name.apk"
+  packages="$packages $W/$name.apk"
+done
+"$APK" mkpkg --info name:luci-app-usteer --info version:26.337.61283-r1 --info arch:aarch64_cortex-a53 --info license:MIT --info depends:usteer --files "$W/luci" --output "$W/luci.apk"
+# Intentional splitting: each package path was generated inside private mktemp.
+add --initdb --usermode $packages "$OLD" "$W/luci.apk" > "$OUT/rc218-seed.log" 2>&1
+a info -v | sort > "$OUT/rc218-before.txt"
+grep -Eq '^usteer-ng><' "$R/etc/apk/world"
+grep -qx usteer "$R/etc/apk/world" || echo usteer >> "$R/etc/apk/world"
+cp "$R/etc/apk/world" "$W/world"
+cp "$R/sbin/usteerd" "$W/usteerd"
+cp "$R/etc/config/usteer" "$W/config"
+if add --simulate "$NEW" > "$OUT/rc218-upgrade.plan" 2>&1; then
+  echo 'PASS: same-name upgrade simulation accepted'
+else
+  echo 'BLOCKED: identity constraint refused upgrade'
+  echo 'upgrade=REFUSED' > "$OUT/rc218-result.txt"
+  exit 0
+fi
+if grep -E '^\([0-9]+/[0-9]+\)' "$OUT/rc218-upgrade.plan" | grep -Ev 'usteer-ng '; then
+  echo 'FAIL: unrelated upgrade action'; exit 1
+fi
+add "$NEW" > "$OUT/rc218-upgrade.log" 2>&1
+a info -v | sort > "$OUT/rc218-upgraded.txt"
+grep -qx 'usteer-ng-0.2.0-r21' "$OUT/rc218-upgraded.txt"
+if add --simulate "$OLD" > "$OUT/rc218-downgrade.plan" 2>&1; then
+  add "$OLD" > "$OUT/rc218-downgrade.log" 2>&1
+else
+  echo 'BLOCKED: downgrade refused'
+  echo 'downgrade=REFUSED' > "$OUT/rc218-result.txt"
+  exit 0
+fi
+a info -v | sort > "$OUT/rc218-restored.txt"
+cmp "$OUT/rc218-before.txt" "$OUT/rc218-restored.txt"
+cmp "$W/usteerd" "$R/sbin/usteerd"
+cmp "$W/config" "$R/etc/config/usteer"
+cmp "$W/world" "$R/etc/apk/world"
+echo 'upgrade_downgrade=PASS' > "$OUT/rc218-result.txt"
+echo 'PASS: same-name upgrade and downgrade restored exact scratch state'
