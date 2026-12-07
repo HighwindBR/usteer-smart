@@ -363,6 +363,70 @@ grep -Fx 'PASS: confirmed journal; independent actor left APK unchanged' \
 assert_restored "$OUT/sandbox-rc215-ok-unchanged.txt"
 echo "PASS: standalone executor performed no package changes when confirmed"
 
+# RC2.16 crash the autonomous executor itself, not just its installer worker.
+# Each SIGKILL happens immediately AFTER a completed APK transaction.
+# A new executor process must resume from the ACTUAL APK database.
+RC216_A="$WORK/rc216-after-remove"
+mkdir -m 700 "$RC216_A"
+arm_lab "$RC216_A" 80 "$OUT/sandbox-rc216-after-remove-arm.log"
+txdel usteer > "$OUT/sandbox-rc216-remove-old.log" 2>&1
+txn "$CANDIDATE" > "$OUT/sandbox-rc216-add-new.log" 2>&1
+if W6X_RC216_FAULT=after_remove_candidate actor_run "$RC216_A" \
+    > "$OUT/sandbox-rc216-crash-remove.log" 2>&1; then
+    echo "FAIL: actor unexpectedly survived fault after removing candidate" >&2; exit 1
+else
+    killed_rc=$?
+fi
+[[ "$killed_rc" -eq 137 ]] || { echo "FAIL: bad crash status $killed_rc" >&2; exit 1; }
+snap "$OUT/sandbox-rc216-after-remove-observed.txt"
+[[ "$(wc -l < "$OUT/sandbox-rc216-after-remove-observed.txt")" -eq 7 ]]
+actor_run "$RC216_A" > "$OUT/sandbox-rc216-restarted-remove.log" 2>&1
+assert_restored "$OUT/sandbox-rc216-after-remove-restored.txt"
+echo "PASS: SIGKILL of executor after candidate removal; restart restores baseline"
+
+RC216_B="$WORK/rc216-after-old"
+mkdir -m 700 "$RC216_B"
+arm_lab "$RC216_B" 80 "$OUT/sandbox-rc216-after-old-arm.log"
+txdel usteer > "$OUT/sandbox-rc216-remove-old-again.log" 2>&1
+if W6X_RC216_FAULT=after_restore_baseline actor_run "$RC216_B" \
+    > "$OUT/sandbox-rc216-crash-old.log" 2>&1; then
+    echo "FAIL: actor unexpectedly survived after reinstalling baseline" >&2; exit 1
+else
+    killed_rc=$?
+fi
+[[ "$killed_rc" -eq 137 ]] || { echo "FAIL: unexpected crash exit $killed_rc" >&2; exit 1; }
+snap "$OUT/sandbox-rc216-after-old-observed.txt"
+[[ "$(wc -l < "$OUT/sandbox-rc216-after-old-observed.txt")" -eq 8 ]]
+# Deliberately leave world/config in the post-transaction state, until restart.
+actor_run "$RC216_B" > "$OUT/sandbox-rc216-restarted-old.log" 2>&1
+assert_restored "$OUT/sandbox-rc216-after-old-restored.txt"
+echo "PASS: SIGKILL after baseline APK reinstall; restart restores files/world"
+
+# Valid-looking forged confirmed state must not bypass an armed journal.
+RC216_FORGED="$WORK/rc216-forged"
+mkdir -m 700 "$RC216_FORGED"
+arm_lab "$RC216_FORGED" 1000 "$OUT/sandbox-rc216-forged-arm.log"
+python3 - "$RC216_FORGED/journal.json" <<'PY'
+import json,sys
+path=sys.argv[1]
+with open(path) as f: record=json.load(f)
+record["state"]="confirmed"
+with open(path,"w") as f: json.dump(record,f)
+PY
+snap "$OUT/sandbox-rc216-before-forgery.txt"
+if actor_run "$RC216_FORGED" > "$OUT/sandbox-rc216-forged-rejected.log" 2>&1; then
+    echo "FAIL: forged journal bypassed the autonomous actor" >&2; exit 1
+else
+    rejected_rc=$?
+fi
+[[ "$rejected_rc" -eq 21 ]] || exit 1
+grep -F 'journal MAC mismatch' "$OUT/sandbox-rc216-forged-rejected.log" >/dev/null
+snap "$OUT/sandbox-rc216-after-forgery.txt"
+cmp "$OUT/sandbox-rc216-before-forgery.txt" "$OUT/sandbox-rc216-after-forgery.txt"
+assert_restored "$OUT/sandbox-rc216-forgery-safe.txt"
+echo "PASS: altered valid-looking journal refused without APK state mutation"
+
+
 
 
 cat > "$OUT/sandbox-scope.txt" <<'EOF'
@@ -373,6 +437,8 @@ PASS: separate watchdog persisted timeout and prompted harness-only recovery.
 PASS: early confirmation did not trigger package rollback.
 PASS: independent lab executor restored synthetic baseline, idempotently.
 PASS: corrupted backup refused without package mutation and confirmed journal no-op.
+PASS: executor SIGKILL after candidate removal and old reinstall; restart recovered.
+PASS: forged confirmed journal rejected without package mutation.
 LIMITED: TWO SEPARATE remove/install operations, NOT atomic or crash-safe.
 LIMITED: candidate is a real W6x ARM APK; previous package is synthetic.
 LIMITED: the APK resolved six ABI-named dependencies using synthetic stubs;

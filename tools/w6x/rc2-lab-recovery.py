@@ -11,6 +11,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import signal
 import shutil
 import stat
 import subprocess
@@ -119,14 +120,23 @@ class Recovery:
         exec_cmd(self.apk_args + [verb, "--no-scripts", "--no-commit-hooks",
                                   *args], "scratch apk " + verb)
 
+    @staticmethod
+    def fault_at(checkpoint):
+        # Deliberate CI-only SIGKILL, under non-root private /tmp guard.
+        # It runs AFTER a successful, completed APK transaction, never mid-DB write.
+        if os.environ.get("W6X_RC216_FAULT") == checkpoint:
+            os.kill(os.getpid(), signal.SIGKILL)
+
     def recover(self):
         self.verify_inputs()  # fail before a package mutation
         state = self.installed()
         if NEW in state:
             self.transaction("del", "usteer-ng")
+            self.fault_at("after_remove_candidate")
             need(self.installed() == OTHER, "unexpected state after remove")
         if OLD not in self.installed():
             self.transaction("add", str(self.baseline))
+            self.fault_at("after_restore_baseline")
         need(self.installed() == OTHER | {OLD}, "baseline not restored")
         dst = {"config": self.root / "etc/config/usteer",
                "init": self.root / "etc/init.d/usteer",
