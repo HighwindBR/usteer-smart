@@ -6,6 +6,21 @@
 #include <string.h>
 #include <fcntl.h>
 
+/* Pinned uloop_run_timeout performs only one iteration for nonnegative
+ * timeouts. Run the actual loop with a separate bounded stop timer. */
+static void stop_lab_loop(struct uloop_timeout *t)
+{
+    (void)t;
+    uloop_end();
+}
+static void run_lab_loop(int ms)
+{
+    struct uloop_timeout stop = { .cb = stop_lab_loop };
+    assert(!uloop_timeout_set(&stop, ms));
+    uloop_run();
+    assert(!stop.pending);
+}
+
 static bool fail_calloc, fail_strdup;
 static bool fail_socket;
 static unsigned int socket_calls;
@@ -391,11 +406,11 @@ static void test_local_mode_transition(void)
      * Shorten its deadline only in the loopback-only lab. */
     fail_socket = true;
     assert(!uloop_timeout_set(&reload_timer, 1));
-    uloop_run_timeout(100);
+    run_lab_loop(100);
     assert(socket_calls == 2 && !fail_socket && remote_fd.fd == -1);
     assert(!remote_fd.registered && reload_timer.pending);
     assert(!uloop_timeout_set(&reload_timer, 1));
-    uloop_run_timeout(100);
+    run_lab_loop(100);
     assert(socket_calls == 3 && remote_fd.fd >= 0 && remote_fd.registered);
     assert(remote_timer.pending && !reload_timer.pending);
     puts("PASS: repeated bind failure and autonomous retry recover transport");
@@ -424,10 +439,11 @@ static void test_local_mode_transition(void)
     fail_socket = true;
     assert(!usteer_interface_init());
     assert(socket_calls == 5 && reload_timer.pending && remote_fd.fd == -1);
+    assert(!uloop_timeout_set(&reload_timer, 1));
     config.local_mode = true;
     assert(!usteer_interface_init());
     assert(!reload_timer.pending && !remote_timer.pending && remote_fd.fd == -1);
-    uloop_run_timeout(20);
+    run_lab_loop(20);
     assert(socket_calls == 5 && !remote_fd.registered);
     puts("PASS: local mode cancels remote retry without reopening transport");
     local_id = id;
