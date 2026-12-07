@@ -125,3 +125,7 @@ The r21 candidate's metadata provides usteer=0.2.0-r21. In the synthetic scratch
 ## RC2.12.5 — reject unproven atomic swap; rehearse two-phase scratch restore
 
 The latest scratch-root run 47739730570 found the file-installed synthetic old package was world-pinned by an identity hash, preventing its substitution by a new virtual provider through one apk add. Stop assuming a single-operation atomic swap. Test two explicit offline phases in a usermode scratch root: remove synthetic old (7 packages), install real candidate (8), remove candidate (7), restore old (8), while asserting exact action plans, unchanged dependency stubs/keeper, saved binary/config/init/world. This is deliberately NOT atomic or safe for physical production. Rollback watchdog, both authentic signed packages and real on-device state remain release blockers.
+
+## RC2.12.6 — sandbox grep ERE quoting fix
+
+RC2.12.5's non-atomic scratch-root model contains overescaped grep ERE parentheses; the expressions were authored with two literal backslashes inside shell single quotes, which do not match the package-manager plan as intended. Reduce those to one backslash in each test-plan assertion. No production daemon, package release, router configuration or real package migration changed. A fresh complete workflow is required; no hardware installation is allowed.

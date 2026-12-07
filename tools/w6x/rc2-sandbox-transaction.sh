@@ -68,8 +68,8 @@ sha256sum "$ROOT/sbin/usteerd" > "$OUT/sandbox-before-binary.sha256"
 # by package hash. We test a deliberately NON-ATOMIC two-phase swap here.
 # Do not use these removal/install steps on the physical W6x.
 txdel --simulate usteer > "$OUT/sandbox-remove-old.plan" 2>&1
-grep -E 'Purging usteer \\(' "$OUT/sandbox-remove-old.plan" >/dev/null
-[[ "$(grep -Ec '^\\([0-9]+/[0-9]+\\)' "$OUT/sandbox-remove-old.plan")" -eq 1 ]]
+grep -E 'Purging usteer \(' "$OUT/sandbox-remove-old.plan" >/dev/null
+[[ "$(grep -Ec '^\([0-9]+/[0-9]+\)' "$OUT/sandbox-remove-old.plan")" -eq 1 ]]
 txdel usteer > "$OUT/sandbox-remove-old.log" 2>&1
 snap "$OUT/sandbox-after-remove-old.txt"
 [[ "$(wc -l < "$OUT/sandbox-after-remove-old.txt")" -eq 7 ]]
@@ -87,8 +87,8 @@ for dep in "${DEPS[@]}"; do grep -Fx "$dep-1-r1" "$OUT/sandbox-after-install.txt
 [[ -s "$ROOT/sbin/usteerd" ]]
 ! cmp -s "$WORK/binary.backup" "$ROOT/sbin/usteerd"
 txdel --simulate usteer-ng > "$OUT/sandbox-remove-new.plan" 2>&1
-grep -E 'Purging usteer-ng \\(' "$OUT/sandbox-remove-new.plan" >/dev/null
-[[ "$(grep -Ec '^\\([0-9]+/[0-9]+\\)' "$OUT/sandbox-remove-new.plan")" -eq 1 ]]
+grep -E 'Purging usteer-ng \(' "$OUT/sandbox-remove-new.plan" >/dev/null
+[[ "$(grep -Ec '^\([0-9]+/[0-9]+\)' "$OUT/sandbox-remove-new.plan")" -eq 1 ]]
 txdel usteer-ng > "$OUT/sandbox-remove-new.log" 2>&1
 snap "$OUT/sandbox-after-remove-new.txt"
 [[ "$(wc -l < "$OUT/sandbox-after-remove-new.txt")" -eq 7 ]]
