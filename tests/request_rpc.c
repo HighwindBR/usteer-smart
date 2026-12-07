@@ -4,9 +4,11 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <libubox/avl-cmp.h>
 
 struct usteer_config config;
 struct ubus_context *ubus_ctx;
+struct avl_tree local_nodes;
 uint64_t current_time = 1000000;
 static int calls, rpc_status;
 static bool supported = true;
@@ -44,7 +46,8 @@ int ubus_invoke_fd(struct ubus_context *ctx, uint32_t obj, const char *method,
 		[BSSID] = { "bssid", BLOBMSG_TYPE_STRING },
 	};
 	struct blob_attr *tb[MAX];
-	(void)ctx; (void)obj; (void)cb; (void)priv; (void)fd;
+	(void)ctx; (void)cb; (void)priv; (void)fd;
+	assert(obj == ln.obj_id);
 	assert(timeout == 100 && !blobmsg_parse(p, MAX, tb, blob_data(msg), blob_len(msg)));
 	calls++;
 	assert(usteer_request_count() == (uint32_t)calls);
@@ -81,31 +84,42 @@ int main(void)
 {
 	struct sta_info si = {};
 	struct usteer_node target = {};
+	struct usteer_beacon_request scan = {
+		.mode = BEACON_MEASUREMENT_ACTIVE,
+		.op_class = 1, .channel = 0,
+	};
 	uint64_t id;
 	struct usteer_report_metadata bm = { .present = (1U << REPORT_OP_CLASS) | (1U << REPORT_CHANNEL),
 		.value = { [REPORT_OP_CLASS] = 124, [REPORT_CHANNEL] = 149 } };
 	station.addr[0] = 1;
 	ln.node.bssid[0] = 2;
+	ln.obj_id = 123;
+	avl_init(&local_nodes, avl_strcmp, false, NULL);
+	ln.node.avl.key = "hostapd.lab24";
+	assert(!avl_insert(&local_nodes, &ln.node.avl));
+	scan.obj_id = ln.obj_id;
+	strcpy(scan.ssid, "lab");
 	strcpy(ln.node.ssid, "lab");
 	si.sta = &station; si.node = &ln.node;
 	si.connected = STA_CONNECTED;
 	config.roam_scan_interval = 10000;
 	supported = false;
 	assert(!usteer_ubus_trigger_link_measurement(&si));
-	assert(!usteer_ubus_trigger_client_scan(&si));
+	/* The policy scheduler checks capability before creating a Beacon request. */
+	assert(!usteer_sta_supports_beacon_measurement_mode(&si, BEACON_MEASUREMENT_ACTIVE));
 	assert(!calls && !usteer_request_count());
 	supported = true;
 	assert(!usteer_ubus_trigger_link_measurement(&si));
 	assert(usteer_request_at(0)->rpc_complete && usteer_request_at(0)->rpc_status == 0);
 	rpc_status = 7;
-	assert(usteer_ubus_trigger_client_scan(&si) == 7);
+	assert(usteer_ubus_beacon_request(&station, &scan) == 7);
 	assert(usteer_request_at(1)->rpc_complete && usteer_request_at(1)->rpc_status == 7);
 	assert(usteer_request_at(1)->op_class == 1 && usteer_request_at(1)->duration == 100);
 	rpc_status = 0;
-	assert(!usteer_ubus_trigger_client_scan(&si));
+	scan.op_class = 12;
+	assert(!usteer_ubus_beacon_request(&station, &scan));
 	assert(usteer_request_at(2)->op_class == 12 && usteer_request_at(2)->rpc_status == 0);
 	assert(calls == 3);
-	ln.obj_id = 123;
 	ln.node.freq = 2462; ln.node.channel = 11;
 	target.bssid[0] = 4; target.freq = 5745; target.channel = 149;
 	strcpy(target.ssid, "lab");

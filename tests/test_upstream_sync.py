@@ -42,6 +42,7 @@ class UpstreamContracts(unittest.TestCase):
         self.assertIn("request_id = usteer_request_begin(MEAS_SOURCE_BEACON", b)
         self.assertIn("usteer_request_finish(request_id, ret)", b)
         self.assertNotIn("int usteer_ubus_trigger_client_scan(", b)
+        self.assertIn("usteer_ubus_beacon_request(&station, &scan)", source("tests/request_rpc.c"))
         self.assertIn("_cfg(U32, roam_beacon_req_interval)", b)
         self.assertIn("uint32_t roam_beacon_req_interval;", h)
 

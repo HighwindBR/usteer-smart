@@ -25,3 +25,7 @@
 ### CI #44 fix: preserve Beacon report source identity
 
 First staging CI failed compiling `local_node.c` (`ln` undeclared): upstream removed the explicit local-node argument from the Beacon report handler, but RC2 telemetry uses that origin for correct correlation. Keep `ln` as a handler argument and pass it from the hostapd ubus subscriber; retain upstream report parsing and channel-filtering logic. Add a regression guard. This is a laboratory conflict fix, not evidence of on-device functionality.
+
+### CI #45 fix: update real-RPC regression to the upstream Beacon API
+
+The daemon compiled after restoring the origin-node parameter. The native `tests/request_rpc.c` fixture still linked the removed `usteer_ubus_trigger_client_scan` function, causing a linker error. Adapt the fixture to instantiate the upstream `usteer_beacon_request`, register a realistic local node with the expected `obj_id`, invoke `usteer_ubus_beacon_request` and preserve the assertions for two beacon operating classes, returned RPC errors, source BSSID, request telemetry, and later targeted measurements. Do not re-add the obsolete production helper solely to satisfy a test.
