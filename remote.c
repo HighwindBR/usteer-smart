@@ -35,7 +35,7 @@
 #include "node.h"
 
 static uint32_t local_id;
-static struct uloop_fd remote_fd;
+static struct uloop_fd remote_fd = { .fd = -1 };
 static struct uloop_timeout remote_timer;
 static struct uloop_timeout reload_timer;
 
@@ -75,7 +75,8 @@ static void
 interface_check(struct interface *iface)
 {
 	iface->ifindex = if_nametoindex(interface_name(iface));
-	uloop_timeout_set(&reload_timer, 1);
+	if (!config.local_mode && reload_timer.cb)
+		uloop_timeout_set(&reload_timer, 1);
 }
 
 static void
@@ -213,6 +214,15 @@ interface_add_station(struct usteer_remote_node *node, struct blob_attr *data)
 }
 
 static void
+remote_host_free(struct usteer_remote_host *host)
+{
+	avl_delete(&remote_hosts, &host->avl);
+	free(host->addr);
+	free(host->host_info);
+	free(host);
+}
+
+static void
 remote_node_free(struct usteer_remote_node *node)
 {
 	struct usteer_remote_host *host = node->host;
@@ -222,16 +232,12 @@ remote_node_free(struct usteer_remote_node *node)
 	list_del(&node->host_list);
 	usteer_sta_node_cleanup(&node->node);
 	usteer_measurement_report_node_cleanup(&node->node);
+	free(node->node.rrm_nr);
 	free(node->node.node_info);
 	free(node);
 
-	if (!list_empty(&host->nodes))
-		return;
-
-	avl_delete(&remote_hosts, &host->avl);
-	free(host->addr);
-	free(host->host_info);
-	free(host);
+	if (list_empty(&host->nodes))
+		remote_host_free(host);
 }
 
 static struct usteer_remote_host *
@@ -707,6 +713,8 @@ usteer_update_send(void *c)
 	struct interface *iface;
 
 	blob_nest_end(&buf, c);
+	if (config.local_mode || !remote_fd.registered)
+		return;
 
 	vlist_for_each_element(&interfaces, iface, node)
 		interface_send_msg(iface, buf.head);
@@ -715,7 +723,11 @@ usteer_update_send(void *c)
 void
 usteer_send_sta_update(struct sta_info *si)
 {
-	void *c = usteer_update_init();
+	void *c;
+
+	if (config.local_mode)
+		return;
+	c = usteer_update_init();
 	usteer_send_node(si->node, si);
 	usteer_update_send(c);
 }
@@ -726,11 +738,12 @@ usteer_send_update_timer(struct uloop_timeout *t)
 	struct usteer_node *node;
 	void *c;
 
+	if (config.local_mode)
+		return;
 	usteer_update_time();
 	uloop_timeout_set(t, config.remote_update_interval);
 
-	if (!config.local_mode &&
-	    (!avl_is_empty(&local_nodes) || host_info_blob)) {
+	if (!avl_is_empty(&local_nodes) || host_info_blob) {
 		c = usteer_update_init();
 		for_each_local_node(node)
 			usteer_send_node(node, NULL);
@@ -815,12 +828,17 @@ static int usteer_create_v6_socket() {
 	return fd;
 }
 
-static void usteer_reload_timer(struct uloop_timeout *t) {
-	/* Remove uloop descriptor */
-	if (remote_fd.fd && remote_fd.registered) {
+static void remote_transport_close(void)
+{
+	if (remote_fd.registered)
 		uloop_fd_delete(&remote_fd);
+	if (remote_fd.fd >= 0)
 		close(remote_fd.fd);
-	}
+	remote_fd.fd = -1;
+}
+
+static void usteer_reload_timer(struct uloop_timeout *t) {
+	remote_transport_close();
 
 	if (config.local_mode)
 		return;
@@ -836,21 +854,34 @@ static void usteer_reload_timer(struct uloop_timeout *t) {
 	if (remote_fd.fd < 0)
 		return;
 
-	uloop_fd_add(&remote_fd, ULOOP_READ);
+	if (uloop_fd_add(&remote_fd, ULOOP_READ))
+		remote_transport_close();
 }
 
 int usteer_interface_init(void)
 {
-	if (config.local_mode)
-		return -1;
-	if (usteer_init_local_id())
-		return -1;
+	uloop_timeout_cancel(&reload_timer);
+	uloop_timeout_cancel(&remote_timer);
+	if (config.local_mode) {
+		struct usteer_remote_host *host, *tmp;
 
-	remote_timer.cb = usteer_send_update_timer;
-	remote_timer.cb(&remote_timer);
+		remote_transport_close();
+		/* Remove remote candidates and their station/measurement state.
+		 * Empty hosts can exist after an announcement without nodes. */
+		usteer_check_timeout();
+		avl_for_each_element_safe(&remote_hosts, host, avl, tmp)
+			remote_host_free(host);
+		return 0;
+	}
+	if (usteer_init_local_id()) {
+		remote_transport_close();
+		return -1;
+	}
 
 	reload_timer.cb = usteer_reload_timer;
 	reload_timer.cb(&reload_timer);
+	remote_timer.cb = usteer_send_update_timer;
+	remote_timer.cb(&remote_timer);
 
 	return 0;
 }

@@ -290,6 +290,8 @@ static void test_local_mode_transition(void)
     struct sta station = {};
     struct sta_info si = { .sta = &station, .node = &node };
     uint32_t seq;
+    struct usteer_remote_host *host;
+    struct blob_buf announcement;
     int pair[2];
 
     node.type = NODE_TYPE_LOCAL;
@@ -311,6 +313,13 @@ static void test_local_mode_transition(void)
     /* Positive control: event-driven announcement uses the serializer
      * while remote mode is enabled (there are no configured interfaces). */
     config.local_mode = false;
+    announcement = make_node(1, false);
+    host = interface_get_host("192.0.2.7", 7);
+    assert(host);
+    interface_add_node(host, blob_data(announcement.head));
+    assert(!list_empty(&remote_nodes));
+    assert(interface_get_host("192.0.2.8", 8)); /* empty host */
+    blob_buf_free(&announcement);
     seq = msg_seq;
     usteer_send_sta_update(&si);
     assert(msg_seq == seq + 1);
@@ -328,11 +337,20 @@ static void test_local_mode_transition(void)
     /* A live configuration transition must retire the previous transport
      * and pending timers immediately, not merely ignore received data. */
     (void)usteer_interface_init();
-    assert(!remote_fd.registered && !remote_timer.pending && !reload_timer.pending);
+    assert(!remote_fd.registered && remote_fd.fd == -1 &&
+           !remote_timer.pending && !reload_timer.pending);
+    assert(list_empty(&remote_nodes) && avl_is_empty(&remote_hosts));
     errno = 0;
     assert(fcntl(pair[0], F_GETFD) == -1 && errno == EBADF);
+    /* Repeated local init and stale callbacks cannot reopen or schedule. */
+    assert(!usteer_interface_init());
+    usteer_send_update_timer(&remote_timer);
+    usteer_reload_timer(&reload_timer);
+    assert(remote_fd.fd == -1 && !remote_timer.pending && !reload_timer.pending);
+    assert(msg_seq == seq);
     close(pair[1]);
     blob_buf_free(&buf);
+    puts("PASS: local mode purges remote nodes and empty hosts; repeated shutdown is idle");
     puts("PASS: local mode transition closes transport and cancels timers");
 }
 
