@@ -5,6 +5,47 @@
 #include <assert.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <libubox/avl-cmp.h>
+
+/* Real get_telemetry handler, synthetic station/cache population only.
+ * Static fixture stays alive until the private server is terminated. */
+static void seed_telemetry(void)
+{
+	enum { N = 64 };
+	static struct sta stations[N];
+	static struct sta_info entries[N];
+	static struct usteer_node node;
+	struct usteer_report_metadata m = {};
+	unsigned int i;
+	usteer_init_defaults();
+	current_time = 1000000;
+	avl_init(&local_nodes, avl_strcmp, false, NULL);
+	node.avl.key = "hostapd.synthetic-a02";
+	node.freq = 5745; node.bssid[5] = 0x55;
+	strcpy(node.ssid, "lab");
+	INIT_LIST_HEAD(&node.measurements);
+	INIT_LIST_HEAD(&node.sta_info);
+	assert(!avl_insert(&local_nodes, &node.avl));
+	m.present = (1U << REPORT_OP_CLASS) | (1U << REPORT_CHANNEL) |
+		(1U << REPORT_START_TIME) | (1U << REPORT_DURATION) | (1U << REPORT_MODE);
+	m.value[REPORT_OP_CLASS] = 124; m.value[REPORT_CHANNEL] = 149;
+	m.value[REPORT_DURATION] = 50;
+	for (i = 0; i < N; i++) {
+		struct sta *s = &stations[i];
+		struct sta_info *si = &entries[i];
+		s->addr[0] = 2; s->addr[5] = i;
+		INIT_LIST_HEAD(&s->measurements); INIT_LIST_HEAD(&s->nodes);
+		si->sta = s; si->node = &node; si->connected = STA_CONNECTED;
+		si->signal = -53; si->association_epoch = 1;
+		list_add_tail(&si->list, &s->nodes);
+		list_add_tail(&si->node_list, &node.sta_info);
+		m.value[REPORT_START_TIME] = i + 1;
+		usteer_request_finish(usteer_request_begin(MEAS_SOURCE_BEACON, s->addr, node.bssid,
+			"lab", 1, 124, 149, 50, current_time), 0);
+		assert(usteer_telemetry_add(s, &node, &node, MEAS_SOURCE_BEACON, 138, 0, current_time, &m));
+	}
+	usteer_ubus_init(ubus_ctx);
+}
 
 static struct ubus_request_data deferred;
 static bool held, in_sync, data_seen, removed, notified;
@@ -98,6 +139,7 @@ int main(int argc, char **argv)
 	if (!strcmp(argv[1], "server")) {
 		assert(!ubus_add_object(ubus_ctx, &worker));
 		assert(!ubus_add_object(ubus_ctx, &victim));
+		seed_telemetry();
 		puts("READY"); fflush(stdout);
 		uloop_run();
 		return 0;

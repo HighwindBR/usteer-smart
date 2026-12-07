@@ -460,6 +460,14 @@ struct usteer_measurement_report *usteer_telemetry_add(struct sta *sta, struct u
 		uint16_t rcpi, uint16_t rsni, uint64_t timestamp, const struct usteer_report_metadata *metadata);
 void usteer_telemetry_parse_metadata(enum usteer_measurement_source source,
 		struct blob_attr *msg, struct usteer_report_metadata *metadata);
+/* A response owns a single bounded buffer. Zero-init before first use,
+ * free buf on every outcome. Budget exhaustion is not an allocation error. */
+struct usteer_telemetry_response {
+	struct blob_buf buf;
+	bool budget_exceeded;
+};
+bool usteer_telemetry_build_response(struct usteer_telemetry_response *response,
+	uint64_t now, const struct usteer_telemetry_query *query);
 bool usteer_telemetry_buffer_init(struct blob_buf *b);
 bool usteer_telemetry_dump(struct blob_buf *b, uint64_t now);
 bool usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,

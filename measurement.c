@@ -394,14 +394,18 @@ static uint32_t telemetry_quality(struct usteer_measurement_report *mr,
 
 /* Geometric growth, capped before allocation. Uses libubox's grow contract:
  * minlen is extra capacity needed; libubox repairs its head after realloc. */
-static bool telemetry_buffer_grow(struct blob_buf *b, int minlen)
+static bool telemetry_buffer_grow_checked(struct blob_buf *b, int minlen, bool *budget)
 {
 	unsigned int required, capacity;
 	void *p;
 	if (minlen < 0 || b->buflen < 0 ||
-	    (unsigned int)b->buflen > USTEER_TELEMETRY_MAX_BYTES ||
-	    (unsigned int)minlen > USTEER_TELEMETRY_MAX_BYTES - (unsigned int)b->buflen)
+	    (unsigned int)b->buflen > USTEER_TELEMETRY_MAX_BYTES)
 		return false;
+	if ((unsigned int)minlen > USTEER_TELEMETRY_MAX_BYTES - (unsigned int)b->buflen) {
+		if (budget)
+			*budget = true;
+		return false;
+	}
 	required = (unsigned int)b->buflen + (unsigned int)minlen;
 	capacity = b->buflen ? (unsigned int)b->buflen * 2U : 1024U;
 	if (capacity < required)
@@ -414,6 +418,17 @@ static bool telemetry_buffer_grow(struct blob_buf *b, int minlen)
 	b->buf = p;
 	b->buflen = capacity;
 	return true;
+}
+
+static bool telemetry_buffer_grow(struct blob_buf *b, int minlen)
+{
+	return telemetry_buffer_grow_checked(b, minlen, NULL);
+}
+
+static bool telemetry_response_grow(struct blob_buf *b, int minlen)
+{
+	struct usteer_telemetry_response *r = container_of(b, struct usteer_telemetry_response, buf);
+	return telemetry_buffer_grow_checked(b, minlen, &r->budget_exceeded);
 }
 
 bool usteer_telemetry_buffer_init(struct blob_buf *b)
@@ -640,6 +655,8 @@ static bool telemetry_page_dump(struct blob_buf *b, const char *name,
 	const struct telemetry_page *p)
 {
 	void *t = blobmsg_open_table(b, name);
+	if (!t)
+		return false;
 	TELEMETRY_ADD(blobmsg_add_u32(b, "offset", p->offset));
 	TELEMETRY_ADD(blobmsg_add_u32(b, "returned", p->count));
 	TELEMETRY_ADD(blobmsg_add_u8(b, "has_more", p->more));
@@ -725,8 +742,8 @@ static bool telemetry_request_dump(struct blob_buf *b, uint64_t now,
 	return true;
 }
 
-bool usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
-	const struct usteer_telemetry_query *query)
+static bool telemetry_dump_page(struct blob_buf *b, uint64_t now,
+	const struct usteer_telemetry_query *query, uint32_t requested)
 {
 	struct usteer_measurement_report *mr;
 	struct usteer_node *node;
@@ -826,6 +843,8 @@ bool usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
 	if (!t)
 		return false;
 	TELEMETRY_ADD(blobmsg_add_u32(b, "limit_per_array", q.limit));
+	TELEMETRY_ADD(blobmsg_add_u32(b, "requested_limit_per_array", requested));
+	TELEMETRY_ADD(blobmsg_add_u8(b, "budget_limited", q.limit < requested));
 	TELEMETRY_ADD(blobmsg_add_u32(b, "max_limit_per_array", USTEER_TELEMETRY_MAX_LIMIT));
 	TELEMETRY_ADD(blobmsg_add_u32(b, "max_blob_bytes", USTEER_TELEMETRY_MAX_BYTES));
 	TELEMETRY_ADD(blobmsg_add_string(b, "consistency", "live_best_effort"));
@@ -838,6 +857,41 @@ bool usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
 		return false;
 	blobmsg_close_table(b, t);
 	return true;
+}
+
+bool usteer_telemetry_dump_query(struct blob_buf *b, uint64_t now,
+	const struct usteer_telemetry_query *query)
+{
+	uint32_t requested = query->limit;
+	if (!requested || requested > USTEER_TELEMETRY_MAX_LIMIT)
+		requested = USTEER_TELEMETRY_DEFAULT_LIMIT;
+	return telemetry_dump_page(b, now, query, requested);
+}
+
+/* Retry only on a proven application-budget failure, not on OOM or any
+ * other serialization error. Halving gives at most six attempts (32..1).
+ * Reinitialize the same buffer, including after a failed nested open,
+ * rather than sending an incomplete reply or allocating a second buffer.
+ * No ubus invocation/event dispatch occurs between these attempts. */
+bool usteer_telemetry_build_response(struct usteer_telemetry_response *r,
+	uint64_t now, const struct usteer_telemetry_query *query)
+{
+	struct usteer_telemetry_query q = *query;
+	uint32_t requested;
+	if (!q.limit || q.limit > USTEER_TELEMETRY_MAX_LIMIT)
+		return false;
+	requested = q.limit;
+	r->buf.grow = telemetry_response_grow;
+	for (;;) {
+		r->budget_exceeded = false;
+		if (blob_buf_init(&r->buf, 0))
+			return false;
+		if (telemetry_dump_page(&r->buf, now, &q, requested))
+			return blob_raw_len(r->buf.head) <= USTEER_TELEMETRY_MAX_BYTES;
+		if (!r->budget_exceeded || q.limit == 1)
+			return false;
+		q.limit /= 2;
+	}
 }
 
 bool usteer_telemetry_dump(struct blob_buf *b, uint64_t now)

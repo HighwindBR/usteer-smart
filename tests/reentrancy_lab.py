@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Disposable private ubusd and synthetic hostapd-like object lifecycle."""
 import os
+import json
 import pathlib
 import select
 import subprocess
@@ -27,6 +28,48 @@ try:
                                   stdout=subprocess.PIPE, stderr=slog, text=True, env=env)
         assert select.select([server.stdout], [], [], 10)[0], "server readiness timeout"
         assert server.stdout.readline().strip() == "READY", "server not ready"
+        # Real RPC against the production object seeded by the fixture.
+        def telemetry(payload):
+            p = subprocess.run([str(work / "prefix/bin/ubus"), "-s", socket, "-t", "3",
+                                "call", "usteer", "get_telemetry", json.dumps(payload)],
+                               capture_output=True, text=True, timeout=5)
+            assert p.returncode == 0, p.stderr
+            return json.loads(p.stdout)
+        def rows(data):
+            return {"uplink": data["uplink"], "downlink": data["downlink"],
+                    "requests": data["request_history"]["requests"]}
+        large = telemetry({"limit": 32})
+        pg = large["pagination"]
+        assert pg["requested_limit_per_array"] == 32
+        assert pg["budget_limited"] and 0 < pg["limit_per_array"] < 32
+        seen = {k: [] for k in rows(large)}
+        offsets = {"uplink_offset": 0, "downlink_offset": 0, "request_offset": 0}
+        replies = []
+        for _ in range(64):
+            data = telemetry(dict(offsets, limit=32))
+            replies.append(data)
+            pg = data["pagination"]
+            all_done = True
+            for k, values in rows(data).items():
+                page = pg[k]
+                offset_key = "request_offset" if k == "requests" else k + "_offset"
+                assert page["offset"] == offsets[offset_key]
+                assert page["returned"] == len(values)
+                seen[k].extend(v["id"] if k == "requests" else v["mac"] for v in values)
+                offsets[offset_key] += len(values)
+                if page["has_more"]:
+                    assert values and page["next_offset"] == offsets[offset_key]
+                    all_done = False
+            if all_done:
+                break
+        else:
+            raise AssertionError("adaptive pagination did not terminate")
+        assert all(len(v) == len(set(v)) == 64 for v in seen.values()), seen
+        small = telemetry({"limit": 1})
+        assert not small["pagination"]["budget_limited"]
+        assert all(len(v) == 1 for v in rows(small).values())
+        (out / "adaptive-rpc.json").write_text(json.dumps(replies, indent=2) + "\n")
+        print("PASS: A02 real ubus large response, independent continuation and small query recovery", flush=True)
         result = subprocess.run([str(work / "ubus-reentrancy"), "client", socket],
                                 capture_output=True, text=True, env=env, timeout=15)
         log = result.stdout + result.stderr

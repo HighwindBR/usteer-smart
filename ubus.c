@@ -630,7 +630,7 @@ usteer_ubus_get_telemetry(struct ubus_context *ctx, struct ubus_object *obj,
 			struct ubus_request_data *req, const char *method,
 			struct blob_attr *msg)
 {
-	struct blob_buf telemetry = {};
+	struct usteer_telemetry_response telemetry = {};
 	struct blob_attr *tb[TQ_MAX] = {}, *cur;
 	struct usteer_telemetry_query q = { .limit = USTEER_TELEMETRY_DEFAULT_LIMIT };
 	bool seen[TQ_MAX] = {};
@@ -679,14 +679,12 @@ usteer_ubus_get_telemetry(struct ubus_context *ctx, struct ubus_object *obj,
 	    q.downlink_offset > INT32_MAX - USTEER_TELEMETRY_MAX_LIMIT ||
 	    q.request_offset > INT32_MAX - USTEER_TELEMETRY_MAX_LIMIT)
 		return UBUS_STATUS_INVALID_ARGUMENT;
-	if (!usteer_telemetry_buffer_init(&telemetry) ||
-	    !usteer_telemetry_dump_query(&telemetry, current_time, &q) ||
-	    blob_raw_len(telemetry.head) > USTEER_TELEMETRY_MAX_BYTES) {
-		blob_buf_free(&telemetry);
+	if (!usteer_telemetry_build_response(&telemetry, current_time, &q)) {
+		blob_buf_free(&telemetry.buf);
 		return UBUS_STATUS_UNKNOWN_ERROR;
 	}
-	ret = ubus_send_reply(ctx, req, telemetry.head);
-	blob_buf_free(&telemetry);
+	ret = ubus_send_reply(ctx, req, telemetry.buf.head);
+	blob_buf_free(&telemetry.buf);
 	return ret;
 }
 

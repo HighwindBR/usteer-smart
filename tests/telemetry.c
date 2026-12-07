@@ -12,6 +12,15 @@ struct usteer_config config;
 struct avl_tree local_nodes;
 uint64_t current_time = 1000000;
 
+static unsigned int realloc_calls, fail_realloc_at;
+void *__real_realloc(void *p, size_t n);
+void *__wrap_realloc(void *p, size_t n)
+{
+	realloc_calls++;
+	if (fail_realloc_at && realloc_calls == fail_realloc_at)
+		return NULL;
+	return __real_realloc(p, n);
+}
 static bool (*saved_grow)(struct blob_buf *, int);
 static unsigned int grow_calls, fail_at;
 static bool fault_grow(struct blob_buf *b, int extra)
@@ -45,6 +54,74 @@ static void test_serialization_faults(void)
 	}
 	assert(failures && n <= 32);
 	printf("PASS: serializer grow failures safely rejected (%u fault points)\n", failures);
+}
+
+static void test_adaptive_response(void)
+{
+	static const struct blobmsg_policy policy[] = {
+		{ "pagination", BLOBMSG_TYPE_TABLE },
+	};
+	static const struct blobmsg_policy pages[] = {
+		{ "limit_per_array", BLOBMSG_TYPE_INT32 },
+		{ "requested_limit_per_array", BLOBMSG_TYPE_INT32 },
+		{ "budget_limited", BLOBMSG_TYPE_INT8 },
+		{ "uplink", BLOBMSG_TYPE_TABLE },
+		{ "downlink", BLOBMSG_TYPE_TABLE },
+		{ "requests", BLOBMSG_TYPE_TABLE },
+	};
+	static const struct blobmsg_policy page[] = {
+		{ "offset", BLOBMSG_TYPE_INT32 },
+		{ "returned", BLOBMSG_TYPE_INT32 },
+		{ "has_more", BLOBMSG_TYPE_INT8 },
+		{ "next_offset", BLOBMSG_TYPE_INT64 },
+	};
+	const uint32_t limits[] = { 1, 8, 16, 24, 32 };
+	struct usteer_telemetry_query q = {};
+	unsigned int i, j, n, failures = 0;
+	for (i = 0; i < ARRAY_SIZE(limits); i++) {
+		struct usteer_telemetry_response r = {};
+		struct blob_attr *tb[1], *p[6], *row[4];
+		uint32_t effective;
+		q.limit = limits[i];
+		assert(usteer_telemetry_build_response(&r, current_time, &q));
+		assert(blob_raw_len(r.buf.head) <= USTEER_TELEMETRY_MAX_BYTES);
+		assert(!blobmsg_parse(policy, 1, tb, blob_data(r.buf.head), blob_len(r.buf.head)));
+		assert(tb[0] && !blobmsg_parse_attr(pages, ARRAY_SIZE(pages), p, tb[0]));
+		for (j = 0; j < ARRAY_SIZE(pages); j++) assert(p[j]);
+		effective = blobmsg_get_u32(p[0]);
+		assert(effective >= 1 && effective <= q.limit);
+		assert(blobmsg_get_u32(p[1]) == q.limit);
+		assert(blobmsg_get_bool(p[2]) == (effective < q.limit));
+		if (q.limit == 32) assert(effective < 32);
+		for (j = 3; j < 6; j++) {
+			assert(!blobmsg_parse_attr(page, ARRAY_SIZE(page), row, p[j]));
+			for (n = 0; n < ARRAY_SIZE(page); n++) assert(row[n]);
+			assert(blobmsg_get_u32(row[0]) == 0);
+			assert(blobmsg_get_u32(row[1]) == effective);
+			assert(blobmsg_get_bool(row[2]));
+			assert(blobmsg_get_u64(row[3]) == effective);
+		}
+		printf("ADAPT requested=%u effective=%u bytes=%u\n", q.limit, effective, blob_raw_len(r.buf.head));
+		blob_buf_free(&r.buf);
+	}
+	/* Every actual realloc failure is terminal, never a smaller success. */
+	q.limit = 32;
+	for (n = 1; n <= 16; n++) {
+		struct usteer_telemetry_response r = {};
+		realloc_calls = 0; fail_realloc_at = n;
+		bool ok = usteer_telemetry_build_response(&r, current_time, &q);
+		fail_realloc_at = 0;
+		if (ok) {
+			assert(realloc_calls < n);
+			blob_buf_free(&r.buf);
+			break;
+		}
+		assert(realloc_calls == n && !r.budget_exceeded);
+		failures++;
+		blob_buf_free(&r.buf);
+	}
+	assert(failures >= 2 && n <= 16);
+	printf("PASS: A02 adaptive pages and terminal OOM (%u realloc fault points)\n", failures);
 }
 
 static void benchmark_serialization(void)
@@ -104,6 +181,7 @@ static void benchmark_serialization(void)
 	printf("BENCH struct bytes: measurement_parent=%zu sample=%zu previous_signature=%zu sta_info=%zu request=%zu\n",
 		sizeof(struct usteer_measurement_report), sizeof(struct usteer_telemetry_sample),
 		sizeof(struct usteer_beacon_signature), sizeof(struct sta_info), sizeof(struct usteer_measurement_request));
+	test_adaptive_response();
 	/* Filtered query must succeed even at maximum limit. */
 	b = (struct blob_buf){};
 	q = (struct usteer_telemetry_query){ .limit = 32, .filter_mac = true };

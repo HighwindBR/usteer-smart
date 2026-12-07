@@ -91,7 +91,7 @@ def candidate_tests():
             and c["roam_scan_snr"] == 0, "candidate safe defaults", config=c)
     before = seed()
     d = rpc("get_diagnostics")
-    require(d["version"] == "0.2.0-r15" and d["schema_version"] == 1
+    require(d["version"] == "0.2.0-r16" and d["schema_version"] == 1
             and d["history_capacity"] == 128 and d["history"] == []
             and d["clients"] == [] and all(v == 0 for v in d["counters"].values()),
             "diagnostic schema and empty state", diagnostics=d)
@@ -104,7 +104,9 @@ def candidate_tests():
     require(telemetry["request_history"]["requests"] == [] and telemetry["request_history"]["capacity"] == 128, "empty measurement request history")
     require(not telemetry["target_measurement_enabled"] and telemetry["target_measurement_trigger"] == "manual_only", "target measurement default disabled")
     require(telemetry["pagination"]["limit_per_array"] == 16 and
-            telemetry["pagination"]["max_limit_per_array"] == 32, "default telemetry page limits")
+            telemetry["pagination"]["max_limit_per_array"] == 32 and
+            telemetry["pagination"]["requested_limit_per_array"] == 16 and
+            not telemetry["pagination"]["budget_limited"], "default telemetry page limits")
     page = rpc("get_telemetry", {"mac": "02:00:00:00:00:01", "bssid": "04:00:00:00:00:00",
                                 "limit": 1, "uplink_offset": 1, "downlink_offset": 2, "request_offset": 3})
     require(all(page["pagination"][k]["offset"] == i and not page["pagination"][k]["has_more"]

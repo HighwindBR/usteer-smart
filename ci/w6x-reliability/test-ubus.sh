@@ -69,7 +69,7 @@ cc -std=gnu99 -Os -Wall -ffunction-sections -fdata-sections \
 python3 "$repo/tests/check_diagnostics.py" "$out/steering-policy.log" | tee "$out/diagnostics-test.log"
 cc -std=gnu99 -O1 -g -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fno-pie -no-pie \
     -I"$prefix/include" "$repo/tests/telemetry.c" "$repo/measurement.c" "$repo/timeout.c" "$repo/correlation.c" "$repo/quality.c" \
-    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubox -lblobmsg_json -o "$work/telemetry"
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--wrap=realloc -lubox -lblobmsg_json -o "$work/telemetry"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/telemetry" | tee "$out/telemetry.log"
 python3 "$repo/tests/check_telemetry.py" "$out/telemetry.log" | tee "$out/telemetry-test.log"
 cc -std=c99 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all \
