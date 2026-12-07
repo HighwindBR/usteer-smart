@@ -16,6 +16,9 @@ struct avl_tree local_nodes;
 static int calls, rpc_result, last_count, last_imminent;
 static struct sta_info *change_during_rpc;
 static bool reconnect_during_rpc, kick_rpc;
+static struct sta *policy_change_during_rpc;
+static unsigned int new_aggressiveness;
+static bool disable_band_during_rpc;
 static uint32_t last_timer, last_validity;
 static struct uevent last_event;
 
@@ -90,6 +93,16 @@ int ubus_invoke_fd(struct ubus_context *ctx, uint32_t obj, const char *method,
 	last_validity = blobmsg_get_u32(tb[VALIDITY]);
 	calls++;
 	mutate_association();
+	/* Model a policy change while waiting for the hostapd reply.
+	 * This fixture does not establish real config RPC reentrancy. */
+	if (policy_change_during_rpc) {
+		policy_change_during_rpc->aggressiveness = new_aggressiveness;
+		policy_change_during_rpc = NULL;
+	}
+	if (disable_band_during_rpc) {
+		config.band_steering_interval = 0;
+		disable_band_during_rpc = false;
+	}
 	return rpc_result;
 }
 static void add_node(struct usteer_local_node *ln, const char *name, int freq)
@@ -357,6 +370,37 @@ int main(void)
 	usteer_ubus_kick_client(&si, 1);
 	assert(si.connected == STA_NOT_CONNECTED && si.kick_count == 1);
 	puts("PASS: changed association during BTM and kick RPC, no stale kick or false disconnect on RPC failure");
+
+	/* The original BTM was issued at level one, without imminent
+	 * disassociation. A subsequent level four is not authority to
+	 * arm a forced kick from that older decision. */
+	kick_rpc = false;
+	si.connected = STA_CONNECTED;
+	si.connected_since = current_time - 100000;
+	si.bss_transition = true;
+	si.kick_time = si.roam_transition_request_validity_end = 0;
+	si.roam_kick = 0;
+	sta.aggressiveness = 1;
+	policy_change_during_rpc = &sta;
+	new_aggressiveness = 4;
+	int before = calls;
+	run_cycle(&src);
+	assert(calls == before + 1 && !last_imminent && !last_timer);
+	assert(sta.aggressiveness == 4);
+	puts("PASS: modeled policy change during non-coercive BTM RPC");
+	fflush(stdout);
+	assert(!si.kick_time);
+
+	/* Disabling the band policy while its level-four BTM is pending
+	 * must also prevent a delayed local kick from being armed. */
+	si.roam_transition_request_validity_end = 0;
+	disable_band_during_rpc = true;
+	before = calls;
+	run_cycle(&src);
+	assert(calls == before + 1 && last_imminent && last_timer);
+	assert(!config.band_steering_interval);
+	assert(!si.kick_time);
+	puts("PASS: obsolete BTM completion cannot arm delayed kick");
 	blob_buf_free(&b1); blob_buf_free(&b2);
 	puts("PASS: real policy/BTM functions, candidate limits, levels 0-4, RPC failure and cooldown");
 	test_candidate_policy();
