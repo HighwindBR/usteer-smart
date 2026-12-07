@@ -105,3 +105,7 @@ RC2.11 workflow 47735847731 passed integration and nine offline negative tests b
 ## RC2.12 — synthetic-root APK transaction rehearsal (still 0.2.0-r21)
 
 RC2.11.1 workflow 47736347188 passed both jobs and the new manifest gate. Add a CI-only scratch-root package swap/rollback test using OpenWrt SDK host apk, a genuine compiled candidate, and synthetic baseline/keeper packages. Verify package-set, binary, synthetic config/init, apk world and unrelated marker restoration. Force-broken-world is used **only in the artificial root**, and so real device dependency resolution, package signing, watchdog and radio behavior remain entirely untested. Keep the full deployment gate blocked; no device access.
+
+## RC2.12.1 — unprivileged APK scratch database fix
+
+RC2.12 workflow 47737359677 passed integration and built the ARM candidate, but the scratch-root seed stopped with "Use --usermode to allow creating database as non-root" (recorded in sandbox-seed.log). Initialize the synthetic APK database with --initdb --usermode as required by apk-tools v3 for unprivileged CI runners. This preserves the no-root/empty-repository/no-network boundary and continues to bypass dependency closure *only* inside the synthetic root. Rerun the full CI; no production changes or device access.

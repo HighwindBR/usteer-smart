@@ -38,7 +38,7 @@ a() {
         --no-commit-hooks "$@"
 }
 snap() { a info -v | awk '{print $1}' | sort > "$1"; }
-a add --initdb "$BASELINE" "$KEEP" > "$OUT/sandbox-seed.log" 2>&1
+a add --initdb --usermode "$BASELINE" "$KEEP" > "$OUT/sandbox-seed.log" 2>&1
 snap "$OUT/sandbox-before.txt"
 grep -Fx 'usteer-2025.10.04~1d6524c6-r1' "$OUT/sandbox-before.txt" >/dev/null
 grep -Fx 'w6x-test-keeper-1-r1' "$OUT/sandbox-before.txt" >/dev/null
