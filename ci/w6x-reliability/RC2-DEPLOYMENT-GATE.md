@@ -1,0 +1,31 @@
+# RC2 deployment preparation — BLOCKED
+
+This is a laboratory preparation document, not an installation plan authorized for the physical W6x. The old baseline installer and baseline preflight scripts pin usteer-ng-0.0.1-r1 and earlier official usteer hashes: NEVER reuse them for RC2.10 (0.2.0-r21).
+
+## Available read-only tools
+
+tools/w6x/rc2-artifact-gate.py accepts only capture and verify. It reads an extracted CI build artifact directory, checks exactly one version-matched APK, the SHA256SUMS entry, expected source/build commit, fixed SDK feed pins, recorded source-tree SHA, ELF evidence and evidence-file hashes. In capture mode CI writes an unsigned RC2-LAB-MANIFEST.json. In verify mode the tool reloads that manifest and rejects unexpected changes. The optional --external-apk-sha256 must refer to the individual APK, not the ZIP, and come from a separately trusted channel.
+
+CI automatically tests the gate against synthetic corrupt/symlinked/incorrect fixtures and records the manifest with the lab APK. A manifest generated alongside its own APK is NOT a signature or a provenance attestation. This tool has no install, network, SSH, UCI, service, package manager, rollback or router commands.
+
+Manual verification of a separately downloaded and extracted artifact:
+
+    python3 tools/w6x/rc2-artifact-gate.py verify /path/to/build-bundle --commit VERIFIED_SHA --version 0.2.0-r21 --external-apk-sha256 INDEPENDENT_APK_SHA256
+
+This command checks archived data only. Its success is not authorization for deployment.
+
+## Mandatory steps before any physical deployment
+
+1. Reproduce the latest RC candidate's source, ASan/UBSan and private-ubus tests independently in WSL and compare the actual APK digest and SDK pins with CI. Confirm real upstream/legacy sender interoperability beyond synthetic fixtures.
+2. Collect a NEW **read-only** W6x baseline: firmware exact build and architecture, installed usteer/usteer-ng packages, package keys, dependencies and apk world, LuCI app, init script/service state, hostapd r7, pending UCI changes, wireless interfaces and configured recovery access. Do not assume the baseline from the old scripts is current.
+3. Establish signing/trust policy for the APK and rollback APK; identify independent expected digest for both and validate their contents and ABI. Never use allow-untrusted as a shortcut for production.
+4. Build a disposable-root APK installation AND rollback simulation from the actual current package database, with no network, package scripts or live system changes. Assert exact changes and absence of unrelated removals.
+5. Separately stage and review the UCI config without touching live state. For an initial one-router observation-only pilot, ensure disabled remote exchange, target-measurement requests and automatic steering actions; preserve existing settings unless explicit changes are approved.
+6. Specify watchdog and rollback protections outside the SSH session. Simulate failure, loss of connectivity, lack of confirmation and restoration of package, binary, config, apk world, service enable state and hostapd functionality. Check LAN, Wi-Fi, DNS and SSH recovery.
+7. Obtain fresh explicit authorization for any physical W6x change only after independent audit, signature verification, disposable-root simulation and hardware read-only inventory are accepted.
+
+## Limitations
+
+The CI is a laboratory x86 native suite + Cortex-A53 SDK cross-build. It does not prove physical wireless behavior, real hostapd notification semantics, long-run target resource usage, package signing or rollback readiness. A03 is live_best_effort offset paging, not a consistent snapshot. Remote AP announcements are not cryptographically authenticated: do not expose multi-AP exchange to untrusted networks.
+
+This document intentionally contains no installation commands. The existing baseline installer is not an RC2 installer.

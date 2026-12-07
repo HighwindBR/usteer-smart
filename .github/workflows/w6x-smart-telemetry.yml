@@ -22,6 +22,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libjson-c-dev libpcap-dev python3 git
+      - name: Test offline bundle integrity gate
+        run: python3 -m unittest discover -s tests -p test_artifact_gate.py -v
       - name: Run regression and telemetry tests on a private ubus
         run: bash ci/w6x-reliability/test-ubus.sh
       - name: Upload integration evidence
