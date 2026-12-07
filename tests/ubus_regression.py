@@ -150,6 +150,19 @@ def candidate_tests():
     require(cfg() == dict(before, suppress_btm_query_replies=True), "invalid BTM suppression update atomic")
     rpc("update_config", {"suppress_btm_query_replies": False})
     require(cfg() == before, "BTM suppression opt-out preserves config")
+    # A2: zero is full scan; positive delays must fit the signed uloop API.
+    for value in (0, 1, 1500, 2000, 2147483647):
+        rpc("update_config", {"roam_beacon_req_interval": value})
+        require(cfg() == dict(before, roam_beacon_req_interval=value),
+                "Beacon interval valid boundary", value=value)
+    rpc("update_config", {"roam_beacon_req_interval": before["roam_beacon_req_interval"]})
+    for method in ("update_config", "set_config"):
+        for value in (2147483648, 4294967295, -1):
+            rpc(method, {"roam_beacon_req_interval": value, "debug_level": 3},
+                expect_ok=False)
+            require(cfg() == before, "invalid Beacon interval rejected atomically",
+                    method=method, value=value)
+    print("PASS: Beacon interval signed timer bounds and atomic rejection", flush=True)
     d = rpc("get_diagnostics")
     require(d["version"] == "0.2.0-r21" and d["schema_version"] == 1
             and d["history_capacity"] == 128 and d["history"] == []
