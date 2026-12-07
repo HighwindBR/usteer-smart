@@ -6,6 +6,22 @@
 #include <stdio.h>
 
 static bool fail_alloc, fail_realloc;
+static unsigned int btm_reply_calls;
+static uint8_t btm_reply_token;
+
+/* Only intercept final BTM helper call; exercise real receive and dispatch. */
+int __wrap_usteer_ubus_bss_transition_request(struct sta_info *si,
+		uint8_t dialog_token, bool disassoc_imminent,
+		uint32_t disassoc_timer, bool abridged,
+		uint8_t validity_period, struct usteer_node *target_node)
+{
+	assert(si && si->connected == STA_CONNECTED);
+	assert(!disassoc_imminent && !disassoc_timer && abridged);
+	assert(validity_period && !target_node);
+	btm_reply_calls++;
+	btm_reply_token = dialog_token;
+	return 0;
+}
 
 /* Intercept only the final radio RPC, keeping the production queue,
  * scheduler, monotonic clock and uloop callbacks in the test. */
@@ -543,6 +559,63 @@ int main(void)
 	assert(!usteer_handle_bss_tm_query(&ln, msg.head));
 	assert(list_empty(&ln.bss_tm_queries));
 	blob_buf_free(&msg);
+
+	/* Strict observation-profile contract: a queued client-initiated BTM
+	 * reply must not transmit after switching to passive settings.
+	 * Positive control demonstrates the ordinary solicited reply path. */
+	{
+		struct usteer_config saved = config;
+		uint32_t saved_aggression = sta->aggressiveness;
+		ln.bss_tm_queries_timeout.cb = usteer_local_node_process_bss_tm_queries;
+		si->connected = STA_CONNECTED;
+		si->bss_transition = true;
+		usteer_sta_info_update_timeout(si, 0);
+		config.aggressiveness = sta->aggressiveness = 1;
+		btm_reply_calls = 0;
+		blob_buf_init(&msg, 0);
+		blobmsg_add_string(&msg, "address", "02:00:00:00:00:01");
+		blobmsg_add_u8(&msg, "dialog-token", 91);
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		assert(btm_reply_calls == 1 && btm_reply_token == 91);
+		assert(list_empty(&ln.bss_tm_queries));
+
+		blob_buf_init(&msg, 0);
+		blobmsg_add_string(&msg, "address", "02:00:00:00:00:01");
+		blobmsg_add_u8(&msg, "dialog-token", 92);
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		config.aggressiveness = sta->aggressiveness = 0;
+		config.aggressiveness_mac_list = NULL;
+		config.probe_steering = config.assoc_steering = false;
+		config.band_steering_interval = 0;
+		config.min_snr = 0;
+		config.load_kick_enabled = false;
+		config.roam_scan_snr = config.roam_trigger_snr = 0;
+		config.link_measurement_interval = 0;
+		config.target_measurement_enabled = false;
+		config.local_mode = true;
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		puts("PASS: normal solicited BTM reply positive control");
+		fflush(stdout);
+		assert(btm_reply_calls == 1);
+		assert(list_empty(&ln.bss_tm_queries));
+
+		/* Fresh query in passive settings must also produce no reply. */
+		blob_buf_init(&msg, 0);
+		blobmsg_add_string(&msg, "address", "02:00:00:00:00:01");
+		blobmsg_add_u8(&msg, "dialog-token", 93);
+		usteer_handle_bss_tm_query(&ln, msg.head);
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		assert(btm_reply_calls == 1 && list_empty(&ln.bss_tm_queries));
+		blob_buf_free(&msg);
+		config = saved;
+		sta->aggressiveness = saved_aggression;
+		usteer_sta_disconnected(si);
+		puts("PASS: strict observation profile suppresses queued and fresh BTM replies");
+	}
 	usteer_sta_node_cleanup(&ln.node);
 	assert(!usteer_sta_get(mac, false));
 	/* IDLE does not imply there is no scheduled start callback. */
