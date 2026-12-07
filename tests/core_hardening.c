@@ -758,7 +758,9 @@ int main(void)
 		usteer_sta_load_each_aggressiveness();
 		assert(sta->aggressiveness == 4);
 		usteer_update_time();
+		config.band_steering_interval = 1000;
 		si->kick_time = current_time;
+		si->kick_origin = USTEER_KICK_BAND;
 		config_set_aggressiveness_mac_list(NULL);
 		usteer_sta_load_each_aggressiveness();
 		assert(!sta->aggressiveness);
@@ -773,6 +775,7 @@ int main(void)
 		/* Preserve a legitimately scheduled kick if effective level
 		 * remains four, including when an override masks a global change. */
 		si->kick_time = current_time + 10000;
+		si->kick_origin = USTEER_KICK_BAND;
 		uint64_t scheduled = si->kick_time;
 		usteer_sta_load_each_aggressiveness();
 		assert(si->kick_time == scheduled);
@@ -788,9 +791,11 @@ int main(void)
 		assert(!si->kick_time);
 		/* Positive control: a fresh eligible kick is still dispatched. */
 		si->kick_time = current_time;
+		si->kick_origin = USTEER_KICK_BAND;
 		usteer_local_node_kick(&ln);
 		assert(kick_calls == 1);
-		si->kick_time = 0;
+		usteer_pending_kick_cancel(si);
+		config.band_steering_interval = 0;
 		puts("PASS: kick cancellation respects effective level and preserves fresh active policy");
 
 		/* Directed roaming reaches actual policy state machine with a
@@ -831,6 +836,14 @@ int main(void)
 			assert(si->roam_transition_request_validity_end > current_time);
 			assert(si->roam_state == ROAM_TRIGGER_IDLE);
 		}
+		assert(si->kick_origin == USTEER_KICK_ROAM);
+		uint64_t roam_deadline = si->kick_time;
+		config.band_steering_interval = 1000;
+		usteer_sta_load_each_aggressiveness();
+		config.band_steering_interval = 0;
+		usteer_sta_load_each_aggressiveness();
+		assert(si->kick_time == roam_deadline && si->kick_origin == USTEER_KICK_ROAM);
+
 		/* A3: the actual directed BTM above armed a delayed kick. A
 		 * retained MAC override must not keep that authorization alive
 		 * after roaming is disabled and re-enabled before a policy tick. */
@@ -845,9 +858,40 @@ int main(void)
 		assert(sta->aggressiveness == 4);
 		puts("A3: disable/re-enable directed roaming with retained MAC override");
 		fflush(stdout);
-		assert(!si->kick_time);
+		assert(!si->kick_time && si->kick_origin == USTEER_KICK_NONE);
+
+		/* Band origin: model an already-armed BTM deadline; real band
+		 * arming is verified separately in steering_policy.c. */
+		config.band_steering_interval = 1000;
+		si->kick_time = current_time + 10000;
+		si->kick_origin = USTEER_KICK_BAND;
+		uint64_t band_deadline = si->kick_time;
+		config.roam_scan_snr = config.roam_trigger_snr = 0;
+		usteer_sta_load_each_aggressiveness();
+		assert(si->kick_time == band_deadline && si->kick_origin == USTEER_KICK_BAND);
+		config.band_steering_interval = 0;
+		usteer_sta_load_each_aggressiveness();
+		config.band_steering_interval = 1000;
+		usteer_sta_load_each_aggressiveness();
+		assert(!si->kick_time && si->kick_origin == USTEER_KICK_NONE);
+
+		/* Dispatch must also fail closed if reload has not run. */
+		si->kick_time = current_time;
+		si->kick_origin = USTEER_KICK_BAND;
+		config.band_steering_interval = 0;
+		unsigned int previous_kicks = kick_calls;
+		usteer_local_node_kick(&ln);
+		assert(kick_calls == previous_kicks && !si->kick_time);
+		si->kick_time = current_time;
+		si->kick_origin = USTEER_KICK_ROAM;
+		usteer_local_node_kick(&ln);
+		assert(kick_calls == previous_kicks && !si->kick_time);
+		si->kick_time = current_time;
+		usteer_local_node_kick(&ln);
+		assert(kick_calls == previous_kicks && !si->kick_time);
+		puts("PASS: origin-specific kick cancellation, re-enable and dispatch guards");
 		config_set_aggressiveness_mac_list(NULL);
-		si->kick_time = 0;
+		usteer_pending_kick_cancel(si);
 		list_del(&candidate.list);
 		expected_target = NULL;
 		puts("PASS: directed roaming policy change guards and unchanged active control");

@@ -745,8 +745,10 @@ usteer_roam_trigger_sm(struct usteer_local_node *ln, struct sta_info *si)
 			if (!ret && si->bss_transition && aggression == 4 &&
 			    si->sta->aggressiveness == aggression &&
 			    generation == usteer_policy_config_generation &&
-			    (config.roam_scan_snr || config.roam_trigger_snr))
+			    (config.roam_scan_snr || config.roam_trigger_snr)) {
 				si->kick_time = deadline;
+				si->kick_origin = USTEER_KICK_ROAM;
+			}
 			si->roam_transition_start = 0;
 			usteer_roam_set_state(si, ROAM_TRIGGER_IDLE, &ev);
 		}
@@ -978,11 +980,11 @@ usteer_local_node_perform_kick(struct usteer_local_node *ln)
 	struct sta_info *si;
 
 	list_for_each_entry(si, &ln->node.sta_info, node_list) {
-		if (si->connected != STA_CONNECTED || si->sta->aggressiveness < 4) {
-			si->kick_time = 0;
+		if (!usteer_pending_kick_allowed(si)) {
+			usteer_pending_kick_cancel(si);
 			continue;
 		}
-		if (!si->kick_time || si->kick_time > current_time)
+		if (si->kick_time > current_time)
 			continue;
 
 		usteer_ubus_kick_client(si, KICK_REASON_BSS_TRANSITION);

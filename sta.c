@@ -104,15 +104,14 @@ usteer_sta_update_aggressiveness(struct sta *sta)
 		break;
 	}
 
-	/* Apply the same cancellation rule as the periodic kick policy at
-	 * config reload, after resolving the effective per-MAC override.
-	 * A quick 4 -> lower -> 4 transition must not revive an old kick. */
-	if (sta->aggressiveness < 4) {
-		struct sta_info *si;
+	/* Revoke stale authorization on every accepted config reload, even
+	 * if the effective MAC override remains four or the policy is
+	 * re-enabled before the next periodic kick cycle. */
+	struct sta_info *si;
 
-		list_for_each_entry(si, &sta->nodes, list)
-			si->kick_time = 0;
-	}
+	list_for_each_entry(si, &sta->nodes, list)
+		if (!usteer_pending_kick_allowed(si))
+			usteer_pending_kick_cancel(si);
 }
 
 void
@@ -216,7 +215,7 @@ void usteer_sta_disconnected(struct sta_info *si)
 	si->rrm = 0;
 	si->bss_transition = false;
 	si->mbo = false;
-	si->kick_time = 0;
+	usteer_pending_kick_cancel(si);
 	si->connected_since = 0;
 	si->band_steering.signal_threshold = NO_SIGNAL;
 	si->band_steering.below_snr = false;

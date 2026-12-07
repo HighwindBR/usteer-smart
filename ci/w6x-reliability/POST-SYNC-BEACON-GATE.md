@@ -83,3 +83,7 @@ Independent audit of 989902e reproduced native tests and CI #67 APK byte-for-byt
 ## Audit A2 — signed Beacon interval
 
 CI #69 (47918316037), test-only 6980944, RED: JSON -1 accepted with status 0; positive values above INT32_MAX rejected by pinned JSON converter's INT64 type, not scalar validation. Add daemon U32 bound before mutation (zero preserved), defensively clamp 64-bit remaining delay before signed uloop call. Add binary INT32 high-bit tests for both RPC methods and modeled UCI/jshn round-trip invalid values, plus scalar boundary tests. Await GREEN; no target RF or procd claim.
+
+## Audit A3 — origin-specific pending kick authorization
+
+CI #68 and #70 both GREEN; actual extracted candidate init 0755, config 0644, same-name scratch transaction passed. A2 bounds and atomic rejection PASS. Test-only commit 81386e0 (CI #71) reproduces directed roaming disable/re-enable while effective MAC aggression stays four; run was pending at correction preparation. Track band/roam origin on actual BTM arming; reject unknown or disabled origin at both config reload and periodic dispatch, clear origin together with deadline on cancellation/disconnect/failed kick. Fixtures verify actual band/roam arming, retained MAC override, cross-policy preservation, disable/re-enable, dispatch fallback and unchanged active control. No RF or production deployment evidence. CI pending.

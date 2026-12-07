@@ -48,7 +48,7 @@ void usteer_sta_disconnected(struct sta_info *si)
 	si->association_epoch++;
 	si->connected = STA_NOT_CONNECTED;
 	si->connected_since = 0;
-	si->kick_time = 0;
+	usteer_pending_kick_cancel(si);
 	si->bss_transition = false;
 	si->diag_band = DIAG_NOT_EVALUATED;
 	si->roam_state = ROAM_TRIGGER_IDLE;
@@ -418,6 +418,7 @@ int main(void)
 	before = calls;
 	run_cycle(&src);
 	assert(calls == before + 1 && si.kick_time);
+	assert(si.kick_origin == USTEER_KICK_BAND);
 	puts("PASS: obsolete BTM completion cannot arm delayed kick");
 	puts("PASS: unchanged active BTM policy preserves valid delayed kick");
 	blob_buf_free(&b1); blob_buf_free(&b2);

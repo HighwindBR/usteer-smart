@@ -1131,7 +1131,7 @@ void usteer_ubus_kick_client(struct sta_info *si, uint32_t kick_reason_code)
 	/* A failed RPC is not evidence of a disconnect. Consume an armed
 	 * delayed kick rather than repeating that old decision every tick. */
 	if (ret) {
-		si->kick_time = 0;
+		usteer_pending_kick_cancel(si);
 		return;
 	}
 	usteer_sta_disconnected(si);

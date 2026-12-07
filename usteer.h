@@ -250,6 +250,12 @@ enum roam_trigger_state {
 	ROAM_TRIGGER_SCAN_DONE,
 };
 
+enum usteer_pending_kick_origin {
+	USTEER_KICK_NONE,
+	USTEER_KICK_BAND,
+	USTEER_KICK_ROAM,
+};
+
 struct sta_info {
 	struct list_head list;
 	struct list_head node_list;
@@ -298,6 +304,7 @@ struct sta_info {
 	enum usteer_diag_reason diag_band, diag_roam;
 	uint64_t diag_band_time, diag_roam_time;
 	uint64_t kick_time;
+	enum usteer_pending_kick_origin kick_origin;
 
 	int kick_count;
 
@@ -371,6 +378,28 @@ struct usteer_measurement_report {
 
 extern struct ubus_context *ubus_ctx;
 extern struct usteer_config config;
+
+/* A delayed local kick is authorized only by its originating policy. */
+static inline void usteer_pending_kick_cancel(struct sta_info *si)
+{
+	si->kick_time = 0;
+	si->kick_origin = USTEER_KICK_NONE;
+}
+
+static inline bool usteer_pending_kick_allowed(const struct sta_info *si)
+{
+	if (!si->kick_time || si->connected != STA_CONNECTED ||
+	    si->sta->aggressiveness < 4)
+		return false;
+	switch (si->kick_origin) {
+	case USTEER_KICK_BAND:
+		return config.band_steering_interval != 0;
+	case USTEER_KICK_ROAM:
+		return config.roam_scan_snr || config.roam_trigger_snr;
+	default:
+		return false;
+	}
+}
 extern struct list_head node_handlers;
 extern struct avl_tree stations;
 extern struct ubus_object usteer_obj;

@@ -162,8 +162,10 @@ void usteer_band_steering_perform_steer(struct usteer_local_node *ln)
 			if (!ret && si->bss_transition && aggression == 4 &&
 			    si->sta->aggressiveness == aggression &&
 			    generation == usteer_policy_config_generation &&
-			    config.band_steering_interval)
+			    config.band_steering_interval) {
 				si->kick_time = deadline;
+				si->kick_origin = USTEER_KICK_BAND;
+			}
 		} else {
 			si->diag_band = DIAG_NO_BTM_SUPPORT;
 		}
