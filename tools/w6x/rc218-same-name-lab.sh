@@ -49,7 +49,7 @@ fi
 add "$NEW" > "$OUT/rc218-upgrade.log" 2>&1
 a info -v | sort > "$OUT/rc218-upgraded.txt"
 cp "$R/etc/apk/world" "$OUT/rc218-world-after-upgrade.txt"
-grep -qx 'usteer-ng-0.2.0-r21' "$OUT/rc218-upgraded.txt"
+grep -qx 'usteer-ng-0.2.0-r22' "$OUT/rc218-upgraded.txt"
 if add --simulate "$OLD" > "$OUT/rc218-downgrade.plan" 2>&1; then
   add "$OLD" > "$OUT/rc218-downgrade.log" 2>&1
 else

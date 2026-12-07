@@ -17,7 +17,7 @@ enum usteer_diag_event {
 	DIAG_NO_CANDIDATE, DIAG_EVENT_MAX
 };
 #define USTEER_DIAG_CAPACITY 128
-#define USTEER_DIAG_VERSION "0.2.0-r21"
+#define USTEER_DIAG_VERSION "0.2.0-r22"
 enum usteer_diag_reason usteer_policy_roam_reason(struct sta_info *si, uint64_t *remaining);
 void usteer_diag_record(struct sta_info *si, enum usteer_diag_event event, int status);
 void usteer_diag_dump(struct blob_buf *b);

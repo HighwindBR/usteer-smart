@@ -13,7 +13,7 @@ FILES = ("SHA256SUMS", "source-commit.txt", "build-commit.txt",
          "source-tree.txt", "source.sha256", "base-feed-commit.txt",
          "packages-feed-commit.txt", "feeds.buildinfo", "feeds.conf",
          "usteerd-elf.txt", "apk-metadata.txt", "build-environment.txt",
-         "RC2-ABI-REPORT.json")
+         "RC2-ABI-REPORT.json", "apk-payload-modes.txt")
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 SHA64 = re.compile(r"[0-9a-f]{64}\Z")
 VERSION = re.compile(r"0\.2\.0-r[1-9][0-9]*\Z")
@@ -81,6 +81,9 @@ def snapshot(folder, commit, version):
             "target ELF evidence absent")
     apk_metadata = textfile(folder, "apk-metadata.txt")
     require(bool(apk_metadata), "empty APK metadata record")
+    require(textfile(folder, "apk-payload-modes.txt").splitlines() == [
+        "755 etc/init.d/usteer", "755 sbin/usteerd", "644 etc/config/usteer"],
+        "unexpected extracted APK payload modes")
     filenames = FILES + (apk_name,)
     return {
         "schema_version": 1,
