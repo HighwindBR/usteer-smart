@@ -282,6 +282,88 @@ python3 "$MONITOR" watch "$WATCHOK" --poll-ms 10 \
 assert_restored "$OUT/sandbox-watch-confirm-no-mutation.txt"
 echo "PASS: correct confirmation did not trigger package rollback"
 
+# RC2.15 separate process directly executes the recovery; no Bash rollback
+# function is invoked by the parent in this exercise. Lab /tmp usermode only.
+RECOVERY_ACTOR="$REPO_ROOT/tools/w6x/rc2-lab-recovery.py"
+config_hash="$(sha256sum "$WORK/config.backup" | cut -d' ' -f1)"
+init_hash="$(sha256sum "$WORK/init.backup" | cut -d' ' -f1)"
+world_hash="$(sha256sum "$WORK/world.backup" | cut -d' ' -f1)"
+binary_hash="$(sha256sum "$WORK/binary.backup" | cut -d' ' -f1)"
+actor_run() {
+    python3 "$RECOVERY_ACTOR" --scratch "$WORK" --apk-bin "$APK_BIN" \
+        --baseline "$BASELINE" --candidate "$CANDIDATE" \
+        --journal "$1" --supervisor "$MONITOR" \
+        --sha-old "$baseline_digest" --sha-new "$candidate_digest" \
+        --sha-config "$config_hash" --sha-init "$init_hash" \
+        --sha-world "$world_hash" --sha-binary "$binary_hash" \
+        --max-seconds 5 --poll-ms 20
+}
+arm_lab() {
+    local rc=0
+    python3 "$MONITOR" arm "$1" --timeout-ms "$2" \
+        --token-file "$TOKENFILE" > "$3" 2>&1 || rc=$?
+    [[ "$rc" -eq 10 ]] || { echo "FAIL: watchdog arm returned $rc" >&2; return 1; }
+}
+RC215_DIR="$WORK/rc215-watch"
+mkdir -m 700 "$RC215_DIR"
+arm_lab "$RC215_DIR" 450 "$OUT/sandbox-rc215-arm.log"
+actor_run "$RC215_DIR" > "$OUT/sandbox-rc215-auto.log" 2>&1 &
+actor_pid=$!
+if (
+    txdel usteer > "$OUT/sandbox-rc215-worker.log" 2>&1
+    kill -KILL "$BASHPID"
+) 2>>"$OUT/sandbox-rc215-worker.log"; then
+    echo "FAIL: simulated worker did not die" >&2; exit 1
+else
+    worker_status=$?
+fi
+[[ "$worker_status" -eq 137 ]] || { echo "FAIL: worker rc=$worker_status" >&2; exit 1; }
+if ! wait "$actor_pid"; then
+    cat "$OUT/sandbox-rc215-auto.log"
+    echo "FAIL: recovery executor did not restore package" >&2
+    exit 1
+fi
+grep -Fx 'PASS: independent lab actor restored the synthetic old APK' \
+    "$OUT/sandbox-rc215-auto.log"
+assert_restored "$OUT/sandbox-rc215-autonomous.txt"
+echo "PASS: standalone recovery executor restored the old package without harness rollback"
+# Re-running on the same expired journal is idempotent.
+actor_run "$RC215_DIR" > "$OUT/sandbox-rc215-repeat.log" 2>&1
+assert_restored "$OUT/sandbox-rc215-repeat.txt"
+echo "PASS: standalone executor repeat left original state unchanged"
+# Corruption must be rejected before any package mutation.
+BAD_DIR="$WORK/rc215-bad"
+mkdir -m 700 "$BAD_DIR"
+arm_lab "$BAD_DIR" 80 "$OUT/sandbox-rc215-bad-arm.log"
+txdel usteer > "$OUT/sandbox-rc215-bad-remove.log" 2>&1
+snap "$OUT/sandbox-rc215-before-bad.txt"
+cp "$WORK/config.backup" "$WORK/config.backup.safe"
+printf 'tampered\n' > "$WORK/config.backup"
+if actor_run "$BAD_DIR" > "$OUT/sandbox-rc215-bad.log" 2>&1; then
+    echo "FAIL: recovery actor accepted corrupted backup" >&2; exit 1
+else
+    bad_status=$?
+fi
+[[ "$bad_status" -eq 21 ]] || exit 1
+snap "$OUT/sandbox-rc215-after-bad.txt"
+cmp "$OUT/sandbox-rc215-before-bad.txt" "$OUT/sandbox-rc215-after-bad.txt"
+mv "$WORK/config.backup.safe" "$WORK/config.backup"
+actor_run "$BAD_DIR" > "$OUT/sandbox-rc215-after-repair.log" 2>&1
+assert_restored "$OUT/sandbox-rc215-after-repair.txt"
+echo "PASS: standalone executor rejected tampering and recovered after backup repair"
+# Confirmed journal prevents mutations by an entirely separate actor.
+OK_DIR="$WORK/rc215-ok"
+mkdir -m 700 "$OK_DIR"
+arm_lab "$OK_DIR" 1500 "$OUT/sandbox-rc215-ok-arm.log"
+python3 "$MONITOR" confirm "$OK_DIR" --token-file "$TOKENFILE" \
+    > "$OUT/sandbox-rc215-ok-confirm.log" 2>&1
+actor_run "$OK_DIR" > "$OUT/sandbox-rc215-ok.log" 2>&1
+grep -Fx 'PASS: confirmed journal; independent actor left APK unchanged' \
+    "$OUT/sandbox-rc215-ok.log"
+assert_restored "$OUT/sandbox-rc215-ok-unchanged.txt"
+echo "PASS: standalone executor performed no package changes when confirmed"
+
+
 
 cat > "$OUT/sandbox-scope.txt" <<'EOF'
 PASS: scratch-root two-phase APK package switching and restoration.
@@ -289,6 +371,8 @@ PASS: three controlled worker SIGKILL checkpoints with parent recovery.
 PASS: corrupted backup rejected; repeated recovery idempotent.
 PASS: separate watchdog persisted timeout and prompted harness-only recovery.
 PASS: early confirmation did not trigger package rollback.
+PASS: independent lab executor restored synthetic baseline, idempotently.
+PASS: corrupted backup refused without package mutation and confirmed journal no-op.
 LIMITED: TWO SEPARATE remove/install operations, NOT atomic or crash-safe.
 LIMITED: candidate is a real W6x ARM APK; previous package is synthetic.
 LIMITED: the APK resolved six ABI-named dependencies using synthetic stubs;
