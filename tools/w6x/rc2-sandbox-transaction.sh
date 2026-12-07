@@ -51,6 +51,7 @@ a() {
 }
 # Transaction-only flags: apk info does not accept commit/script options.
 txn() { a add --no-scripts --no-commit-hooks "$@"; }
+txdel() { a del --no-scripts --no-commit-hooks "$@"; }
 snap() { a info -v | awk '{print $1}' | sort > "$1"; }
 txn --initdb --usermode "${PREREQ_APKS[@]}" "$BASELINE" "$KEEP" > "$OUT/sandbox-seed.log" 2>&1
 snap "$OUT/sandbox-before.txt"
@@ -63,14 +64,20 @@ cp "$ROOT/etc/init.d/usteer" "$WORK/init.backup"
 cp "$ROOT/etc/apk/world" "$WORK/world.backup"
 cp "$ROOT/sbin/usteerd" "$WORK/binary.backup"
 sha256sum "$ROOT/sbin/usteerd" > "$OUT/sandbox-before-binary.sha256"
-# Candidate dependency names are resolved by APK, but against synthetic stubs.
-# This DOES NOT test actual shared-library ABI compatibility.
+# The synthetic old package was installed from a file and is world-pinned
+# by package hash. We test a deliberately NON-ATOMIC two-phase swap here.
+# Do not use these removal/install steps on the physical W6x.
+txdel --simulate usteer > "$OUT/sandbox-remove-old.plan" 2>&1
+grep -E 'Purging usteer \\(' "$OUT/sandbox-remove-old.plan" >/dev/null
+[[ "$(grep -Ec '^\\([0-9]+/[0-9]+\\)' "$OUT/sandbox-remove-old.plan")" -eq 1 ]]
+txdel usteer > "$OUT/sandbox-remove-old.log" 2>&1
+snap "$OUT/sandbox-after-remove-old.txt"
+[[ "$(wc -l < "$OUT/sandbox-after-remove-old.txt")" -eq 7 ]]
+# Candidate dependencies resolve through six synthetic stubs, not real ABI.
 txn --simulate "$CANDIDATE" > "$OUT/sandbox-install.plan" 2>&1
 cat "$OUT/sandbox-install.plan"
-grep -E 'Purging usteer |Installing usteer-ng ' "$OUT/sandbox-install.plan"
-grep -E 'Purging usteer \(' "$OUT/sandbox-install.plan" >/dev/null
-grep -E 'Installing usteer-ng \(' "$OUT/sandbox-install.plan" >/dev/null
-[[ "$(grep -Ec '^\([0-9]+/[0-9]+\)' "$OUT/sandbox-install.plan")" -eq 2 ]]
+grep -E 'Installing usteer-ng ' "$OUT/sandbox-install.plan" >/dev/null
+[[ "$(grep -Ec '^\([0-9]+/[0-9]+\)' "$OUT/sandbox-install.plan")" -eq 1 ]]
 txn "$CANDIDATE" > "$OUT/sandbox-install.log" 2>&1
 snap "$OUT/sandbox-after-install.txt"
 grep -Fx 'usteer-ng-0.2.0-r21' "$OUT/sandbox-after-install.txt" >/dev/null
@@ -79,13 +86,17 @@ for dep in "${DEPS[@]}"; do grep -Fx "$dep-1-r1" "$OUT/sandbox-after-install.txt
 [[ "$(wc -l < "$OUT/sandbox-after-install.txt")" -eq 8 ]]
 [[ -s "$ROOT/sbin/usteerd" ]]
 ! cmp -s "$WORK/binary.backup" "$ROOT/sbin/usteerd"
-txn --simulate "$BASELINE" '!usteer-ng' > "$OUT/sandbox-rollback.plan" 2>&1
+txdel --simulate usteer-ng > "$OUT/sandbox-remove-new.plan" 2>&1
+grep -E 'Purging usteer-ng \\(' "$OUT/sandbox-remove-new.plan" >/dev/null
+[[ "$(grep -Ec '^\\([0-9]+/[0-9]+\\)' "$OUT/sandbox-remove-new.plan")" -eq 1 ]]
+txdel usteer-ng > "$OUT/sandbox-remove-new.log" 2>&1
+snap "$OUT/sandbox-after-remove-new.txt"
+[[ "$(wc -l < "$OUT/sandbox-after-remove-new.txt")" -eq 7 ]]
+txn --simulate "$BASELINE" > "$OUT/sandbox-rollback.plan" 2>&1
 cat "$OUT/sandbox-rollback.plan"
-grep -E 'Purging usteer-ng |Installing usteer ' "$OUT/sandbox-rollback.plan"
-grep -E 'Purging usteer-ng \(' "$OUT/sandbox-rollback.plan" >/dev/null
-grep -E 'Installing usteer \(' "$OUT/sandbox-rollback.plan" >/dev/null
-[[ "$(grep -Ec '^\([0-9]+/[0-9]+\)' "$OUT/sandbox-rollback.plan")" -eq 2 ]]
-txn "$BASELINE" '!usteer-ng' > "$OUT/sandbox-rollback.log" 2>&1
+grep -E 'Installing usteer ' "$OUT/sandbox-rollback.plan" >/dev/null
+[[ "$(grep -Ec '^\([0-9]+/[0-9]+\)' "$OUT/sandbox-rollback.plan")" -eq 1 ]]
+txn "$BASELINE" > "$OUT/sandbox-rollback.log" 2>&1
 cp "$WORK/config.backup" "$ROOT/etc/config/usteer"
 cp "$WORK/init.backup" "$ROOT/etc/init.d/usteer"
 cp "$WORK/world.backup" "$ROOT/etc/apk/world"
@@ -97,7 +108,8 @@ cmp "$WORK/init.backup" "$ROOT/etc/init.d/usteer"
 cmp "$WORK/world.backup" "$ROOT/etc/apk/world"
 printf 'unrelated-package-survives\n' | cmp - "$ROOT/etc/w6x-keeper"
 cat > "$OUT/sandbox-scope.txt" <<'EOF'
-PASS: scratch-root APK package switching and restoration with synthetic baseline.
+PASS: scratch-root two-phase APK package switching and restoration.
+LIMITED: TWO SEPARATE remove/install operations, NOT atomic or crash-safe.
 LIMITED: candidate is a real W6x ARM APK; previous package is synthetic.
 LIMITED: the APK resolved six ABI-named dependencies using synthetic stubs;
          real target dependencies and library ABI remain UNVERIFIED.

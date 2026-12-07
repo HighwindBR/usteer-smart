@@ -121,3 +121,7 @@ RC2.12.2 workflow 47738528324 compiled the ARM APK, but its forced-broken-world 
 ## RC2.12.4 — correct APK versioned-provider transaction rehearsal
 
 The r21 candidate's metadata provides usteer=0.2.0-r21. In the synthetic scratch root, '!usteer' incorrectly excludes the candidate and yields unsatisfiable world state (run 47739127085). Remove this negative constraint during forward installation; rely on normal APK solver selection and require a strict two-operation plan with only one old-package purge and one candidate install. Rollback explicitly excludes the distinct concrete name usteer-ng. Both package-set and old-file restoration remain mandatory. This is a protocol/package-manager behavior test, not a production transaction design or device approval.
+
+## RC2.12.5 — reject unproven atomic swap; rehearse two-phase scratch restore
+
+The latest scratch-root run 47739730570 found the file-installed synthetic old package was world-pinned by an identity hash, preventing its substitution by a new virtual provider through one apk add. Stop assuming a single-operation atomic swap. Test two explicit offline phases in a usermode scratch root: remove synthetic old (7 packages), install real candidate (8), remove candidate (7), restore old (8), while asserting exact action plans, unchanged dependency stubs/keeper, saved binary/config/init/world. This is deliberately NOT atomic or safe for physical production. Rollback watchdog, both authentic signed packages and real on-device state remain release blockers.
