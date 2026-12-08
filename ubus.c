@@ -259,14 +259,11 @@ usteer_ubus_get_config(struct ubus_context *ctx, struct ubus_object *obj,
 	return 0;
 }
 
-static int
-usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
-		      struct ubus_request_data *req, const char *method,
-		      struct blob_attr *msg)
+int
+usteer_config_apply(struct blob_attr *msg, bool full, bool validate_only)
 {
 	struct blob_attr *tb[__CFG_MAX], *cur;
 	unsigned int rem;
-	bool full = !strcmp(method, "set_config");
 	bool was_btm_suppressed = config.suppress_btm_query_replies;
 	bool was_roam_enabled = config.roam_scan_snr || config.roam_trigger_snr;
 	bool seen[__CFG_MAX] = {};
@@ -328,6 +325,8 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 				return UBUS_STATUS_INVALID_ARGUMENT;
 		}
 	}
+	if (validate_only)
+		return 0;
 	if (full)
 		usteer_init_defaults();
 	for (i = 0; i < __CFG_MAX; i++) {
@@ -368,6 +367,14 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 	usteer_interface_init();
 
 	return 0;
+}
+
+static int
+usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
+			      struct ubus_request_data *req, const char *method,
+			      struct blob_attr *msg)
+{
+	return usteer_config_apply(msg, !strcmp(method, "set_config"), false);
 }
 
 void usteer_dump_node(struct blob_buf *buf, struct usteer_node *node)

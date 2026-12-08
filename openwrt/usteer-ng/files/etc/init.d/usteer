@@ -39,8 +39,13 @@ uci_option_to_json_bool() {
 	local option="$2"
 	local val
 
-	config_get_bool val "$cfg" $option
-	[ -n "$val" ] && json_add_boolean $option $val
+	config_get val "$cfg" "$option"
+	case "$val" in
+		"") ;;
+		1|on|true|yes|enabled) json_add_boolean "$option" 1 ;;
+		0|off|false|no|disabled) json_add_boolean "$option" 0 ;;
+		*) CONFIG_INVALID=1 ;;
+	esac
 }
 
 uci_option_to_json_string() {
@@ -55,14 +60,23 @@ uci_option_to_json_string() {
 uci_option_to_json() {
 	local cfg="$1"
 	local option="$2"
-	local val
+	local val digits
 
-	config_get val "$cfg" $option
-	[ -n "$val" ] && json_add_int $option $val
+	config_get val "$cfg" "$option"
+	[ -n "$val" ] || return 0
+	digits="${val#-}"
+	# jshn uses atoll: reject nondecimal and oversized input before
+	# serialization can silently coerce or overflow it. C checks bounds.
+	case "$digits" in
+		""|*[!0-9]*) CONFIG_INVALID=1; return 1 ;;
+	esac
+	[ "${#digits}" -le 10 ] || { CONFIG_INVALID=1; return 1; }
+	json_add_int "$option" "$val"
 }
 
 uci_usteer() {
 	local cfg="$1"
+	CONFIG_SEEN=1
 
 	uci_option_to_json_bool "$cfg" syslog
 	uci_option_to_json_bool "$cfg" ipv6
@@ -98,10 +112,8 @@ uci_usteer() {
 }
 
 
-load_config() {
-	[ "$ENABLED" -gt 0 ] || return
-
-	ubus -t 10 wait_for usteer || return 1
+build_config() {
+	local CONFIG_INVALID=0 CONFIG_SEEN=0 i
 
 	json_init
 	json_add_array interfaces
@@ -112,17 +124,48 @@ load_config() {
 
 	config_load usteer || return 1
 	config_foreach uci_usteer usteer
+	[ "$CONFIG_SEEN" = 1 ] && [ "$CONFIG_INVALID" = 0 ] || return 2
+	json_dump
+}
 
-	ubus call usteer set_config "$(json_dump)"
+load_config() {
+	local payload
+	payload="$(build_config)" || return $?
+	ubus -t 10 wait_for usteer || return 1
+	ubus call usteer set_config "$payload"
+}
+
+read_enabled() {
+	ENABLED="$(uci -q get usteer.@usteer[-1].enabled)"
+	ENABLED="${ENABLED:-1}"
+	case "$ENABLED" in
+		1|on|true|yes|enabled) ENABLED=1 ;;
+		0|off|false|no|disabled) ENABLED=0 ;;
+		*) return 2 ;;
+	esac
 }
 
 reload_service() {
-	# start already invokes service_started/load_config.
-	start
+	read_enabled || return $?
+	if [ "$ENABLED" = 0 ] || ! service_running; then
+		start
+	else
+		# Do not replace procd command/instance on a config-only reload.
+		# A rejected transaction leaves the previous process/profile intact.
+		load_config
+	fi
 }
 
 service_started() {
-	load_config
+	# rc.common ignores start_service's status when closing the service.
+	[ "${START_STATUS:-1}" = 0 ] || return "${START_STATUS:-1}"
+	[ "$ENABLED" = 1 ] || return 0
+	if ! ubus -t 10 wait_for usteer ||
+	   ! ubus -t 3 call usteer get_config >/dev/null; then
+		procd_kill "$NAME"
+		return 1
+	fi
+	return 0
 }
 
 service_triggers() {
@@ -132,13 +175,15 @@ service_triggers() {
 
 start_service()
 {
-	local network="$(uci -q get usteer.@usteer[-1].network)"
-	ENABLED="$(uci -q get usteer.@usteer[-1].enabled)"
-	ENABLED="${ENABLED:-1}"
+	local payload
+	START_STATUS=0
+	read_enabled || { START_STATUS=$?; return "$START_STATUS"; }
+	[ "$ENABLED" = 1 ] || return 0
 
-	[ "$ENABLED" -gt 0 ] || return
-
+	# Subshell isolates jshn from procd's service JSON under construction.
+	payload="$(build_config)" || { START_STATUS=$?; return "$START_STATUS"; }
+	"$PROG" -C "$payload" || { START_STATUS=$?; return "$START_STATUS"; }
 	procd_open_instance
-	procd_set_param command "$PROG"
+	procd_set_param command "$PROG" -c "$payload"
 	procd_close_instance
 }

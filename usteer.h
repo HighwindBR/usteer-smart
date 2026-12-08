@@ -409,6 +409,7 @@ extern struct blob_attr *host_info_blob;
 
 void usteer_update_time(void);
 void usteer_init_defaults(void);
+int usteer_config_apply(struct blob_attr *msg, bool full, bool validate_only);
 bool usteer_handle_sta_event(struct usteer_node *node, const uint8_t *addr,
 			    enum usteer_event_type type, int freq, int signal);
 

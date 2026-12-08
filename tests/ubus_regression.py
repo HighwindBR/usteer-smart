@@ -113,17 +113,25 @@ def managed_startup_tests(dlog):
                 roam_scan_snr=0, roam_trigger_snr=0,
                 link_measurement_interval=0, suppress_btm_query_replies=1)
 
-    def launch(values):
+    def launch(values, expect_ok=True):
         p = subprocess.run(["bash", str(fixture)], env={
             **env, "LAB_MODE": "startup-command", "LAB_DAEMON": str(exe),
             **{"UCI_" + k: str(v) for k, v in values.items()}
         }, capture_output=True, timeout=10)
+        if not expect_ok and p.returncode:
+            require(not p.stdout, "A5 rejected preflight registers no procd command", rc=p.returncode)
+            return None
         assert p.returncode == 0, p.stderr
         argv = [os.fsdecode(x) for x in p.stdout.split(b"\0") if x]
         assert argv and argv[0] == str(exe), argv
         return subprocess.Popen(argv, stdout=dlog, stderr=subprocess.STDOUT)
 
-    proc = launch(dict(base, aggressiveness=2, roam_beacon_req_interval=-1))
+    invalid = dict(base, aggressiveness=2, roam_beacon_req_interval=-1)
+    proc = launch(invalid, expect_ok=False)
+    if proc is None:
+        # Bypass preflight to prove the daemon itself rejects the snapshot.
+        proc = subprocess.Popen([str(exe), "-c", json.dumps(invalid)],
+                                stdout=dlog, stderr=subprocess.STDOUT)
     try:
         # A rejected managed launch must not expose the operational object
         # with defaults even before any later service_started callback.
@@ -141,6 +149,14 @@ def managed_startup_tests(dlog):
                 "A5 invalid managed startup exits nonzero", rc=proc.poll())
     finally:
         stop(proc)
+
+    for malformed in ("not-json", "[]", '{"roam_beacon_req_interval":-1}'):
+        p = subprocess.run([str(exe), "-C", malformed],
+                           capture_output=True, timeout=5)
+        require(p.returncode != 0, "A5 preflight rejects invalid snapshot", payload=malformed)
+    for bad in ("abc", "18446744073709551616", "12x"):
+        require(launch(dict(base, roam_beacon_req_interval=bad), expect_ok=False) is None,
+                "A5 malformed UCI scalar rejected before registration", value=bad)
 
     proc = launch(dict(base, roam_beacon_req_interval=1500))
     try:
