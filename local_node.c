@@ -209,8 +209,8 @@ usteer_handle_bss_tm_response(struct usteer_local_node *ln, struct blob_attr *ms
 	usteer_diag_record(si, DIAG_RESPONSE, si->bss_transition_response.status_code);
 
 	if (si->bss_transition_response.status_code && si->kick_time && si->sta->aggressiveness) {
-		/* Cancel imminent kick in case BSS transition was rejected */
-		si->kick_time = 0;
+		/* Revoke the entire pending authorization on BTM refusal. */
+		usteer_pending_kick_cancel(si);
 		MSG(VERBOSE, "Kick canceled because transition rejected by station " MAC_ADDR_FMT "\n", MAC_ADDR_DATA(si->sta->addr));
 	}
 
