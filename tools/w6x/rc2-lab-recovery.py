@@ -19,7 +19,7 @@ import sys
 import time
 
 OLD = "usteer-2025.10.04~1d6524c6-r1"
-NEW = "usteer-ng-0.2.0-r22"
+NEW = "usteer-ng-0.2.0-r23"
 OTHER = frozenset(["w6x-test-keeper-1-r1"] +
     [p + "-1-r1" for p in ("libblobmsg-json20260213", "libc", "libjson-c5",
                          "libnl-tiny1", "libubox20260213", "libubus20251202")])

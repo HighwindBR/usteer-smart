@@ -85,7 +85,7 @@ class UpstreamContracts(unittest.TestCase):
     def test_staging_only_unchanged_release_version(self):
         m = source("ci/w6x-reliability/Makefile")
         self.assertIn("PKG_VERSION:=0.2.0", m)
-        self.assertIn("PKG_RELEASE:=22", m)
+        self.assertIn("PKG_RELEASE:=23", m)
         self.assertIn("laboratory only", m)
 
 

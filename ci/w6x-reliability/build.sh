@@ -146,4 +146,4 @@ printf '%s  %s\n' \
   "$old_apk" | sha256sum -c -
 echo 'PASS: recompiled old reference APK matches original pinned APK hash'
 bash "$repo/tools/w6x/rc218-same-name-lab.sh" \
-  "$apk_bin" "$old_apk" "$out/usteer-ng-0.2.0-r22.apk" "$out"
+  "$apk_bin" "$old_apk" "$out/usteer-ng-0.2.0-r23.apk" "$out"

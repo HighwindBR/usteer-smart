@@ -10,7 +10,7 @@ import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "tools/w6x/rc2-artifact-gate.py"
 COMMIT = "1" * 40
-VERSION = "0.2.0-r22"
+VERSION = "0.2.0-r23"
 APK = "usteer-ng-" + VERSION + ".apk"
 
 
@@ -34,7 +34,7 @@ class GateTests(unittest.TestCase):
             "feeds.buildinfo": "test fixtures, not real feed pins",
             "feeds.conf": "test fixture feeds",
             "usteerd-elf.txt": "Machine: AArch64\ninterpreter ld-musl-aarch64.so.1",
-            "apk-metadata.txt": "name:usteer-ng\nversion:0.2.0-r22",
+            "apk-metadata.txt": "name:usteer-ng\nversion:0.2.0-r23",
             "build-environment.txt": "test runner",
             "RC2-ABI-REPORT.json": "synthetic gate report",
             "apk-payload-modes.txt": "755 etc/init.d/usteer\n755 sbin/usteerd\n644 etc/config/usteer\n",
