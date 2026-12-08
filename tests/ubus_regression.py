@@ -119,7 +119,7 @@ def managed_startup_tests(dlog):
             **{"UCI_" + k: str(v) for k, v in values.items()}
         }, capture_output=True, timeout=10)
         assert p.returncode == 0, p.stderr
-        argv = [os.fsdecode(x) for x in p.stdout.split(b"\\0") if x]
+        argv = [os.fsdecode(x) for x in p.stdout.split(b"\0") if x]
         assert argv and argv[0] == str(exe), argv
         return subprocess.Popen(argv, stdout=dlog, stderr=subprocess.STDOUT)
 
