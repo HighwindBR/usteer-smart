@@ -165,6 +165,30 @@ def managed_startup_tests(dlog):
         require(actual["local_mode"] is True and actual["aggressiveness"] == 0
                 and actual["roam_beacon_req_interval"] == 1500,
                 "A5 first operational snapshot reflects managed UCI", config=actual)
+
+        def reload(values):
+            return subprocess.run(["bash", str(fixture)], env={
+                **env, "LAB_MODE": "reload-running", "LAB_UBUS": str(ubus),
+                "LAB_SOCKET": str(socket),
+                **{"UCI_" + k: str(v) for k, v in values.items()}
+            }, capture_output=True, text=True, timeout=15)
+
+        pid = proc.pid
+        p = reload(invalid)
+        require(p.returncode == 2 and proc.poll() is None and proc.pid == pid
+                and cfg() == actual,
+                "A5 real init reload rejects invalid UCI and preserves live snapshot",
+                rc=p.returncode, stderr=p.stderr)
+        p = reload(dict(base, roam_beacon_req_interval=1750))
+        require(p.returncode == 0 and proc.poll() is None and proc.pid == pid
+                and cfg() == dict(actual, roam_beacon_req_interval=1750),
+                "A5 real init reload applies valid UCI without replacing process",
+                rc=p.returncode, stderr=p.stderr)
+        p = reload(dict(base, roam_beacon_req_interval="abc"))
+        require(p.returncode == 2 and proc.poll() is None
+                and cfg() == dict(actual, roam_beacon_req_interval=1750),
+                "A5 malformed UCI reload rejected before RPC and preserves live snapshot",
+                rc=p.returncode, stderr=p.stderr)
     finally:
         stop(proc)
     print("PASS: managed startup rejects invalid config before operational registration", flush=True)

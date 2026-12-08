@@ -46,6 +46,13 @@ if [ "${LAB_MODE-}" = startup-command ]; then
         printf '%s\0' "$@"
     }
     start_service
+elif [ "${LAB_MODE-}" = reload-running ]; then
+    # Real reload_service and real private ubus; only procd running state
+    # is modeled. Any attempt to replace an existing service is a failure.
+    service_running() { return 0; }
+    start() { printf '%s\n' 'unexpected start during running reload' >&2; return 99; }
+    ubus() { "$LAB_UBUS" -s "$LAB_SOCKET" "$@"; }
+    reload_service
 else
     ENABLED=1
     load_config
