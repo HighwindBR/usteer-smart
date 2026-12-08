@@ -890,6 +890,31 @@ int main(void)
 		usteer_local_node_kick(&ln);
 		assert(kick_calls == previous_kicks && !si->kick_time);
 		puts("PASS: origin-specific kick cancellation, re-enable and dispatch guards");
+		/* Audit r22: a real refusal callback must clear both members
+		 * of the pending authorization; acceptance preserves them. */
+		struct blob_buf response = {};
+		for (unsigned int origin = USTEER_KICK_BAND; origin <= USTEER_KICK_ROAM; origin++) {
+			for (unsigned int status = 0; status <= 1; status++) {
+				uint64_t deadline = current_time + 10000;
+				si->kick_time = deadline;
+				si->kick_origin = origin;
+				assert(!blob_buf_init(&response, 0));
+				assert(!blobmsg_add_string(&response, "address", "02:00:00:00:00:01"));
+				assert(!blobmsg_add_u8(&response, "status-code", status));
+				usteer_handle_bss_tm_response(&ln, response.head);
+				assert(si->bss_transition_response.status_code == status);
+				if (!status) {
+					assert(si->kick_time == deadline && si->kick_origin == origin);
+				} else {
+					assert(!si->kick_time);
+					puts("A3 residual: rejected BTM clears kick origin");
+					fflush(stdout);
+					assert(si->kick_origin == USTEER_KICK_NONE);
+				}
+			}
+		}
+		blob_buf_free(&response);
+		puts("PASS: accepted BTM preserves pending authorization; refusal clears deadline and origin");
 		config_set_aggressiveness_mac_list(NULL);
 		usteer_pending_kick_cancel(si);
 		list_del(&candidate.list);
