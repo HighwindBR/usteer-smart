@@ -18,7 +18,12 @@ config_list_foreach() {
         aggressiveness_mac_list|event_log_types) : ;;
     esac
 }
-uci() { printf '%s\n' lan; }
+uci() {
+    case "$*" in
+        *'.enabled') printf '%s\n' 1 ;;
+        *) printf '%s\n' lan ;;
+    esac
+}
 ifstatus() { printf '%s\n' '{"l3_device":"lab0"}'; }
 config_load() { [ "$1" = usteer ]; }
 config_foreach() { "$1" fixture; }
@@ -29,5 +34,19 @@ ubus() {
     [ "$1" = call ] && [ "$2" = usteer ] && [ "$3" = set_config ] || return 1
     printf '%s\n' "$4"
 }
-ENABLED=1
-load_config
+if [ "${LAB_MODE-}" = startup-command ]; then
+    # Model only procd command registration. Capture the actual init's argv
+    # without shell re-parsing; the Python test launches the real daemon.
+    PROG="$LAB_DAEMON"
+    procd_open_instance() { :; }
+    procd_close_instance() { :; }
+    procd_set_param() {
+        [ "$1" = command ] || return 0
+        shift
+        printf '%s\0' "$@"
+    }
+    start_service
+else
+    ENABLED=1
+    load_config
+fi

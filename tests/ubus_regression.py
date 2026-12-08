@@ -85,7 +85,7 @@ def baseline_tests():
             not after.get("aggressiveness_mac_list"), "baseline list loss reproduced",
             before=before, after=after)
 
-def uci_profile_tests():
+def uci_fixture_env():
     # Remove only the absolute OpenWrt library imports from a disposable copy.
     # Config source and interface status are fixture inputs; jshn and daemon
     # are real pinned native components. No procd or actual UCI DB is exercised.
@@ -100,6 +100,61 @@ def uci_profile_tests():
     env = {**os.environ, "LAB_INIT": str(init),
            "LAB_JSHN": str(work / "libubox/sh/jshn.sh"),
            "PATH": str(work / "prefix/bin") + ":" + os.environ["PATH"]}
+    return fixture, env
+
+def managed_startup_tests(dlog):
+    # Real candidate daemon + private ubus, actual init command construction,
+    # modeled procd/UCI inputs. Not a real service lifecycle or RF test.
+    fixture, env = uci_fixture_env()
+    exe = work / "candidate-build/usteerd"
+    query = [str(ubus), "-s", str(socket), "-t", "1", "call", "usteer", "get_config"]
+    base = dict(local_mode=1, syslog=0, aggressiveness=0, probe_steering=0,
+                assoc_steering=0, band_steering_interval=0,
+                roam_scan_snr=0, roam_trigger_snr=0,
+                link_measurement_interval=0, suppress_btm_query_replies=1)
+
+    def launch(values):
+        p = subprocess.run(["bash", str(fixture)], env={
+            **env, "LAB_MODE": "startup-command", "LAB_DAEMON": str(exe),
+            **{"UCI_" + k: str(v) for k, v in values.items()}
+        }, capture_output=True, timeout=10)
+        assert p.returncode == 0, p.stderr
+        argv = [os.fsdecode(x) for x in p.stdout.split(b"\\0") if x]
+        assert argv and argv[0] == str(exe), argv
+        return subprocess.Popen(argv, stdout=dlog, stderr=subprocess.STDOUT)
+
+    proc = launch(dict(base, aggressiveness=2, roam_beacon_req_interval=-1))
+    try:
+        # A rejected managed launch must not expose the operational object
+        # with defaults even before any later service_started callback.
+        exposed = None
+        for _ in range(30):
+            q = subprocess.run(query, capture_output=True, text=True, timeout=3)
+            if q.returncode == 0:
+                exposed = json.loads(q.stdout)
+                break
+            if proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        require(exposed is None, "A5 invalid managed startup never publishes defaults", config=exposed)
+        require(proc.poll() is not None and proc.returncode != 0,
+                "A5 invalid managed startup exits nonzero", rc=proc.poll())
+    finally:
+        stop(proc)
+
+    proc = launch(dict(base, roam_beacon_req_interval=1500))
+    try:
+        ready(proc, query)
+        actual = cfg()
+        require(actual["local_mode"] is True and actual["aggressiveness"] == 0
+                and actual["roam_beacon_req_interval"] == 1500,
+                "A5 first operational snapshot reflects managed UCI", config=actual)
+    finally:
+        stop(proc)
+    print("PASS: managed startup rejects invalid config before operational registration", flush=True)
+
+def uci_profile_tests():
+    fixture, env = uci_fixture_env()
     base = dict(local_mode=1, syslog=0, aggressiveness=0, probe_steering=0,
                 assoc_steering=0, min_snr=0, load_kick_enabled=0,
                 roam_scan_snr=0, roam_trigger_snr=0, band_steering_interval=0,
@@ -258,6 +313,8 @@ for name, test in [("baseline", baseline_tests), ("candidate", candidate_tests)]
             broker = subprocess.Popen([str(ubusd), "-A", str(work / "acl"), "-s", str(socket)],
                                       stdout=blog, stderr=subprocess.STDOUT)
             ready(broker, [str(ubus), "-s", str(socket), "-t", "1", "list"])
+            if name == "candidate":
+                managed_startup_tests(dlog)
             daemon = subprocess.Popen([str(work / f"{name}-build/usteerd")], stdout=dlog, stderr=subprocess.STDOUT)
             ready(daemon, [str(ubus), "-s", str(socket), "-t", "1", "call", "usteer", "get_config"])
             test()
