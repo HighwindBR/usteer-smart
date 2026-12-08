@@ -175,10 +175,14 @@ def managed_startup_tests(dlog):
 
         pid = proc.pid
         p = reload(invalid)
-        require(p.returncode == 2 and proc.poll() is None and proc.pid == pid
-                and cfg() == actual,
+        # Pinned native ubus CLI translates a rejected call to -2
+        # (shell status 254); OpenWrt's packaged CLI can return status 2.
+        # Capture the effective configuration independently of the exit code.
+        after = cfg()
+        require(p.returncode in (2, 254) and "Invalid argument" in p.stderr
+                and proc.poll() is None and proc.pid == pid and after == actual,
                 "A5 real init reload rejects invalid UCI and preserves live snapshot",
-                rc=p.returncode, stderr=p.stderr)
+                rc=p.returncode, stderr=p.stderr, before=actual, after=after)
         p = reload(dict(base, roam_beacon_req_interval=1750))
         require(p.returncode == 0 and proc.poll() is None and proc.pid == pid
                 and cfg() == dict(actual, roam_beacon_req_interval=1750),
