@@ -9,10 +9,14 @@ install)
     # The original Filogic APK is aarch64_cortex-a53; the QEMU armsr guest
     # is aarch64_generic. Allow both for THIS transaction only. No repackaging,
     # signature change, persistent arch override or production modifications.
-    # apk-tools selects candidate architecture from its first --arch;
-    # keep the original generic packages as the compatible secondary ABI.
-    apk --arch aarch64_cortex-a53 --arch aarch64_generic \
-        --repositories-file /dev/null --no-network --no-cache \
+    # The OpenWrt apk v3 local-package solver did not accept repeated
+    # --arch flags (CI #12/#13). Mark the Cortex-A53 native ARM64 package
+    # architecture as primary in the *disposable guest database* only.
+    # Keep its original aarch64_generic ABI compatible. No package changes.
+    cp -p /etc/apk/arch /tmp/a6-apk-original-arch || exit 1
+    printf 'aarch64_cortex-a53\naarch64_generic\nall\n' > /etc/apk/arch || exit 1
+    printf 'GUEST_LAB_ONLY_ARCH_OVERLAY: '; cat /etc/apk/arch
+    apk --repositories-file /dev/null --no-network --no-cache \
         --allow-untrusted --force-non-repository -vv add \
         /mnt/lab/usteer-ng-0.2.0-r24.apk || exit 1
     [ -x /sbin/usteerd ] || exit 1
