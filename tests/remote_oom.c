@@ -5,9 +5,9 @@
 #define _GNU_SOURCE
 #include <stdbool.h>
 #include <libubox/utils.h>
-static bool fail_calloc_a;
+static unsigned int calloc_a_calls, fail_calloc_a_at;
 #undef calloc_a
-#define calloc_a(...) (fail_calloc_a ? (fail_calloc_a = false, (void *)0) : __calloc_a(__VA_ARGS__, NULL))
+#define calloc_a(...) ((fail_calloc_a_at && ++calloc_a_calls == fail_calloc_a_at) ? (void *)0 : __calloc_a(__VA_ARGS__, NULL))
 #include "../remote.c"
 #undef calloc_a
 #include <assert.h>
@@ -31,6 +31,15 @@ static void run_lab_loop(int ms)
 }
 
 static bool fail_calloc, fail_strdup;
+static unsigned int memdup_calls, fail_memdup_at;
+struct blob_attr *__real_blob_memdup(const struct blob_attr *a);
+struct blob_attr *__wrap_blob_memdup(const struct blob_attr *a)
+{
+    memdup_calls++;
+    if (fail_memdup_at && memdup_calls == fail_memdup_at)
+        return NULL;
+    return __real_blob_memdup(a);
+}
 static bool fail_socket;
 static unsigned int socket_calls;
 
@@ -492,9 +501,11 @@ static void test_config_interface_oom(void)
     a = blobmsg_open_array(&next, "interfaces");
     assert(a && !blobmsg_add_string(&next, NULL, "lab-new"));
     blobmsg_close_array(&next, a);
-    fail_calloc_a = true;
+    calloc_a_calls = 0;
+    fail_calloc_a_at = 1;
     ret = usteer_config_apply(next.head, true, false);
-    assert(!fail_calloc_a);
+    fail_calloc_a_at = 0;
+    assert(calloc_a_calls == 1);
     printf("A6: config interface allocation failure returns %d\n", ret);
     fflush(stdout);
     assert(ret != 0);
@@ -512,6 +523,104 @@ static void test_config_interface_oom(void)
     blob_buf_free(&initial);
     blob_buf_free(&next);
     puts("PASS: config interface allocation rejection is atomic and recovery succeeds");
+}
+
+/* Verify all resource-owning callbacks participate in the same transaction.
+ * These tests target real libubox allocations through the daemon objects. */
+static void assert_script(const char *expected)
+{
+    struct blob_buf b = {};
+    struct blob_attr *a;
+    assert(!blob_buf_init(&b, 0));
+    config_get_node_up_script(&b);
+    a = blobmsg_lookup(b.head, "node_up_script");
+    assert(a && !strcmp(blobmsg_get_string(a), expected));
+    blob_buf_free(&b);
+}
+
+static void test_config_resource_oom(void)
+{
+    struct blob_buf initial = {}, next = {};
+    struct blob_attr *ssid, *mac;
+    struct interface *iface;
+    uint64_t generation;
+    unsigned int sockets;
+    void *arr;
+    int full, fault, ret;
+
+    assert(!blob_buf_init(&initial, 0));
+    assert(!blobmsg_add_u8(&initial, "local_mode", true));
+    assert(!blobmsg_add_u32(&initial, "aggressiveness", 0));
+    arr = blobmsg_open_array(&initial, "interfaces");
+    assert(arr && !blobmsg_add_string(&initial, NULL, "lab-orig"));
+    blobmsg_close_array(&initial, arr);
+    arr = blobmsg_open_array(&initial, "ssid_list");
+    assert(arr && !blobmsg_add_string(&initial, NULL, "ssid-orig"));
+    blobmsg_close_array(&initial, arr);
+    arr = blobmsg_open_array(&initial, "aggressiveness_mac_list");
+    assert(arr && !blobmsg_add_string(&initial, NULL, "02:00:00:00:00:01,1"));
+    blobmsg_close_array(&initial, arr);
+    assert(!blobmsg_add_string(&initial, "node_up_script", "/bin/true"));
+
+    assert(!blob_buf_init(&next, 0));
+    assert(!blobmsg_add_u8(&next, "local_mode", true));
+    assert(!blobmsg_add_u32(&next, "aggressiveness", 2));
+    arr = blobmsg_open_array(&next, "interfaces");
+    assert(arr && !blobmsg_add_string(&next, NULL, "lab-next0"));
+    assert(!blobmsg_add_string(&next, NULL, "lab-next1"));
+    blobmsg_close_array(&next, arr);
+    arr = blobmsg_open_array(&next, "ssid_list");
+    assert(arr && !blobmsg_add_string(&next, NULL, "ssid-next"));
+    blobmsg_close_array(&next, arr);
+    arr = blobmsg_open_array(&next, "aggressiveness_mac_list");
+    assert(arr && !blobmsg_add_string(&next, NULL, "02:00:00:00:00:01,2"));
+    blobmsg_close_array(&next, arr);
+    assert(!blobmsg_add_string(&next, "node_up_script", "/bin/false"));
+
+    for (full = 0; full <= 1; full++) {
+        for (fault = 0; fault < 5; fault++) {
+            assert(!usteer_config_apply(initial.head, true, false));
+            assert(interfaces.avl.count == 1);
+            iface = vlist_find(&interfaces, "lab-orig", iface, node);
+            assert(iface);
+            assert_script("/bin/true");
+            ssid = config.ssid_list;
+            mac = config.aggressiveness_mac_list;
+            assert(ssid && mac);
+            generation = usteer_policy_config_generation;
+            sockets = socket_calls;
+            memdup_calls = calloc_a_calls = 0;
+            fail_memdup_at = fault == 0 ? 1 : fault == 1 ? 2 : 0;
+            fail_strdup = fault == 2;
+            fail_calloc_a_at = fault == 3 ? 2 : 0;
+            fail_calloc = fault == 4;
+            ret = usteer_config_apply(next.head, full, false);
+            assert(ret == UBUS_STATUS_NO_MEMORY);
+            assert(!fail_strdup && !fail_calloc);
+            assert(config.aggressiveness == 0 && config.local_mode);
+            assert(usteer_policy_config_generation == generation);
+            assert(interfaces.avl.count == 1);
+            assert(vlist_find(&interfaces, "lab-orig", iface, node) == iface);
+            assert(config.ssid_list == ssid && config.aggressiveness_mac_list == mac);
+            assert_script("/bin/true");
+            assert(socket_calls == sockets && !remote_timer.pending && remote_fd.fd == -1);
+            fail_memdup_at = fail_calloc_a_at = 0;
+            assert(!usteer_config_apply(next.head, full, false));
+            assert(config.aggressiveness == 2 && config.local_mode);
+            assert(interfaces.avl.count == 2);
+            assert(vlist_find(&interfaces, "lab-next0", iface, node));
+            assert(vlist_find(&interfaces, "lab-next1", iface, node));
+            assert(config.ssid_list && config.aggressiveness_mac_list);
+            assert_script("/bin/false");
+        }
+    }
+    config_commit_node_up_script(NULL);
+    usteer_init_defaults();
+    vlist_update(&interfaces);
+    vlist_flush(&interfaces);
+    blob_buf_free(&initial);
+    blob_buf_free(&next);
+    puts("PASS: A6 full/partial OOM rejects all staged lists, script and late interface allocation");
 }
 
 int main(void)
@@ -595,6 +704,7 @@ int main(void)
     puts("PASS: remote A04 OOM staging, host allocation, partial channel and recovery");
     test_local_mode_transition();
     test_config_interface_oom();
+    test_config_resource_oom();
     uloop_done();
     return 0;
 }
