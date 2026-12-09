@@ -530,10 +530,14 @@ static void test_config_interface_oom(void)
 static void assert_script(const char *expected)
 {
     struct blob_buf b = {};
-    struct blob_attr *a;
+    struct blob_attr *a = NULL, *cur;
+    int rem;
     assert(!blob_buf_init(&b, 0));
     config_get_node_up_script(&b);
-    a = blobmsg_lookup(b.head, "node_up_script");
+    blobmsg_for_each_attr(cur, b.head, rem) {
+        if (!strcmp(blobmsg_name(cur), "node_up_script"))
+            a = cur;
+    }
     assert(a && !strcmp(blobmsg_get_string(a), expected));
     blob_buf_free(&b);
 }
