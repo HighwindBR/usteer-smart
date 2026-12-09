@@ -45,7 +45,7 @@ settled)
         exit 1
     fi
     ;;
-baseline|smoke|direct|procd|rpc|restore)
+baseline|smoke|direct|procd|rpc|startup_oom|restore)
     exec /bin/sh /mnt/lab/guest-probe.sh "$1"
     ;;
 *) echo 'unknown phase' >&2; exit 2;;

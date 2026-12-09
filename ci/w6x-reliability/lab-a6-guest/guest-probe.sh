@@ -112,22 +112,64 @@ rpc() {
     [ -f "$BACKUP" ] || fatal NO_PROCD_TEST
     pid=$(pidof usteerd) || fatal NO_PROCD_DAEMON
     grep -Fq 'a6_guest_inject.so' "/proc/$pid/maps" || fatal NO_PROCD_PRELOAD
-    ubus -t 3 call usteer set_config "$PASSIVE" >/dev/null || fatal BASELINE_SET_CONFIG
-    ubus -t 3 call usteer get_config >/tmp/a6-before || fatal BEFORE_CONFIG
-    rm -f /tmp/a6-trace /tmp/a6-arm
-    printf 'blob_memdup 1 rpc-%s\n' "$" >/tmp/a6-arm
-    ubus -t 3 call usteer update_config "$NEW" >/tmp/a6-rpc.out 2>/tmp/a6-rpc.err
+    full='{"local_mode":true,"aggressiveness":2,"interfaces":["lab-next0","lab-next1"],"ssid_list":["a6-test-ssid"],"aggressiveness_mac_list":["02:00:00:00:00:01,2"],"node_up_script":"/bin/true"}'
+    partial='{"aggressiveness":2,"interfaces":["lab-next0","lab-next1"],"ssid_list":["a6-test-ssid"],"aggressiveness_mac_list":["02:00:00:00:00:01,2"],"node_up_script":"/bin/true"}'
+    for spec in 'set_config 1' 'set_config 2' 'update_config 1' 'update_config 2'; do
+        set -- $spec
+        method=$1
+        ordinal=$2
+        case "$method" in
+            set_config) payload=$full ;;
+            update_config) payload=$partial ;;
+        esac
+        ubus -t 3 call usteer set_config "$PASSIVE" >/dev/null || fatal BASELINE_SET_CONFIG
+        ubus -t 3 call usteer get_config >/tmp/a6-before || fatal BEFORE_CONFIG
+        pid=$(pidof usteerd) || fatal BEFORE_PID
+        rm -f /tmp/a6-arm /tmp/a6-trace
+        printf 'blob_memdup %s rpc-%s-%s-%s\n' "$ordinal" "$method" "$ordinal" "$$" >/tmp/a6-arm
+        ubus -t 3 call usteer "$method" "$payload" >/tmp/a6-rpc.out 2>/tmp/a6-rpc.err
+        rc=$?
+        ubus -t 3 call usteer get_config >/tmp/a6-after || fatal AFTER_CONFIG
+        echo "OBS RPC method=$method ordinal=$ordinal rc=$rc pid=$pid"
+        cat /tmp/a6-rpc.out /tmp/a6-rpc.err /tmp/a6-trace
+        sha256sum /tmp/a6-before /tmp/a6-after
+        [ "$rc" -ne 0 ] || fatal RPC_ACCEPTED_AFTER_OOM
+        grep -q "^blob_memdup $ordinal FAIL pid=$pid$" /tmp/a6-trace || fatal RPC_FAULT_NOT_REACHED
+        grep -q "^A6_CALLER module=.*/usteerd pid=$pid$" /tmp/a6-trace || fatal RPC_WRONG_MODULE
+        cmp -s /tmp/a6-before /tmp/a6-after || fatal RPC_CHANGED_PROFILE
+        [ "$(pidof usteerd)" = "$pid" ] || fatal RPC_CHANGED_PID
+        [ ! -e /tmp/a6-arm ] || fatal RPC_FAULT_NOT_CONSUMED
+        ubus -t 3 call usteer "$method" "$payload" >/dev/null || fatal RPC_RECOVERY
+        ubus -t 3 call usteer get_config | grep -q a6-test-ssid || fatal RPC_RECOVERY_STATE
+        echo "RESULT LIVE_$method""_BLOB_MEMDUP_$ordinal""_PASS pid=$pid"
+    done
+}
+startup_oom() {
+    [ -f "$BACKUP" ] || fatal NO_PROCD_TEST
+    uci set 'usteer.@usteer[0].local_mode=1' || fatal UCI_MODE
+    uci -q delete 'usteer.@usteer[0].ssid_list' || :
+    uci add_list 'usteer.@usteer[0].ssid_list=a6-boot-ssid' || fatal UCI_SSID
+    uci commit usteer || fatal UCI_COMMIT
+    "$INIT" restart >/tmp/a6-start-valid.out 2>/tmp/a6-start-valid.err || fatal START_VALID_CONTROL
+    ubus -t 3 call usteer get_config >/tmp/a6-start-control || fatal START_VALID_CONFIG
+    pid=$(pidof usteerd) || fatal START_VALID_PID
+    grep -Fq 'a6_guest_inject.so' "/proc/$pid/maps" || fatal START_PRELOAD
+    rm -f /tmp/a6-arm /tmp/a6-trace
+    printf 'blob_memdup 1 startup-%s\n' "$$" >/tmp/a6-arm
+    "$INIT" restart >/tmp/a6-start-oom.out 2>/tmp/a6-start-oom.err
     rc=$?
-    ubus -t 3 call usteer get_config >/tmp/a6-after || fatal AFTER_CONFIG
-    echo "OBS OOM_RPC_RC=$rc"
-    [ "$rc" -ne 0 ] || fatal RPC_ACCEPTED_AFTER_OOM
-    grep -q '^blob_memdup 1 FAIL ' /tmp/a6-trace || fatal RPC_FAULT_NOT_REACHED
-    cmp -s /tmp/a6-before /tmp/a6-after || fatal RPC_CHANGED_PROFILE
-    [ "$(pidof usteerd)" = "$pid" ] || fatal RPC_CHANGED_PID
+    echo "OBS MANAGED_OOM_RESTART_RC=$rc"
+    cat /tmp/a6-start-oom.out /tmp/a6-start-oom.err /tmp/a6-trace
+    [ "$rc" -ne 0 ] || fatal START_OOM_ACCEPTED
+    grep -q '^blob_memdup 1 FAIL pid=' /tmp/a6-trace || fatal START_OOM_NOT_TRIGGERED
+    grep -q '^A6_CALLER module=.*/usteerd pid=' /tmp/a6-trace || fatal START_OOM_WRONG_MODULE
+    if pidof usteerd >/dev/null 2>&1; then fatal START_OOM_LEFT_DAEMON; fi
+    if ubus -t 2 call usteer get_config >/dev/null 2>&1; then fatal START_OOM_LEFT_UBUS; fi
+    echo 'RESULT MANAGED_START_OOM_FAIL_CLOSED PASS'
     rm -f /tmp/a6-arm
-    ubus -t 3 call usteer update_config "$NEW" >/dev/null || fatal RPC_RECOVERY
-    ubus -t 3 call usteer get_config | grep -q a6-test-ssid || fatal RPC_RECOVERY_STATE
-    echo "RESULT REAL_DAEMON_UBUS_OOM PASS pid=$pid"
+    "$INIT" start >/tmp/a6-start-recovered.out 2>/tmp/a6-start-recovered.err || fatal START_RECOVERY
+    ubus -t 3 call usteer get_config | grep -q a6-boot-ssid || fatal START_RECOVERY_STATE
+    echo 'RESULT MANAGED_START_OOM_RECOVERY PASS'
 }
 restore() {
     [ -f "$BACKUP" ] || fatal NO_INIT_BACKUP
@@ -135,13 +177,14 @@ restore() {
     "$INIT" restart || fatal RESTORE_SERVICE
     echo "RESULT ORIGINAL_INIT_RESTORED PASS"
 }
-[ "$#" -eq 1 ] || { echo "Usage: $0 baseline|smoke|direct|procd|rpc|restore"; exit 2; }
+[ "$#" -eq 1 ] || { echo "Usage: $0 baseline|smoke|direct|procd|rpc|startup_oom|restore"; exit 2; }
 case "$1" in
     baseline) wait_stable ;;
     smoke) wait_stable; smoke ;;
     direct) direct ;;
     procd) procd ;;
     rpc) rpc ;;
+    startup_oom) startup_oom ;;
     restore) restore ;;
     *) exit 2 ;;
 esac

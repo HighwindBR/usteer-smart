@@ -73,8 +73,17 @@ static int fault(const char *name, unsigned int *count)
 struct blob_attr *blob_memdup(const struct blob_attr *attr)
 {
     static struct blob_attr *(*real_fn)(const struct blob_attr *);
-    if (fault("blob_memdup", &seen_memdup))
+    if (fault("blob_memdup", &seen_memdup)) {
+        Dl_info origin = {0};
+        const char *module = "UNKNOWN";
+        char line[256];
+        if (dladdr(__builtin_return_address(0), &origin) && origin.dli_fname)
+            module = origin.dli_fname;
+        snprintf(line, sizeof(line), "A6_CALLER module=%s pid=%ld\n",
+                 module, (long)getpid());
+        log_file("/tmp/a6-trace", line);
         return NULL;
+    }
     if (!real_fn)
         real_fn = dlsym(RTLD_NEXT, "blob_memdup");
     return real_fn ? real_fn(attr) : NULL;
