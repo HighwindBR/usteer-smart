@@ -18,7 +18,9 @@ static void log_file(const char *file, const char *line)
     int fd = open(file, O_CREAT | O_WRONLY | O_APPEND, 0600);
     if (fd < 0)
         return;
-    write(fd, line, strlen(line));
+    /* A short write is diagnostic-only, but do not silently ignore it. */
+    ssize_t written = write(fd, line, strlen(line));
+    (void)written;
     close(fd);
 }
 
