@@ -1,6 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Native fault-injection of real remote update helpers; no sockets or RF. */
+/* calloc_a delegates to a shared-library allocator, outside --wrap=calloc.
+ * Intercept its boundary only in the included production translation unit. */
+#define _GNU_SOURCE
+#include <stdbool.h>
+#include <libubox/utils.h>
+static bool fail_calloc_a;
+#undef calloc_a
+#define calloc_a(...) (fail_calloc_a ? (fail_calloc_a = false, (void *)0) : __calloc_a(__VA_ARGS__, NULL))
 #include "../remote.c"
+#undef calloc_a
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -483,9 +492,9 @@ static void test_config_interface_oom(void)
     a = blobmsg_open_array(&next, "interfaces");
     assert(a && !blobmsg_add_string(&next, NULL, "lab-new"));
     blobmsg_close_array(&next, a);
-    fail_calloc = true;
+    fail_calloc_a = true;
     ret = usteer_config_apply(next.head, true, false);
-    assert(!fail_calloc);
+    assert(!fail_calloc_a);
     printf("A6: config interface allocation failure returns %d\n", ret);
     fflush(stdout);
     assert(ret != 0);
