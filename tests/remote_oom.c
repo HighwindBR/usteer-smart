@@ -453,6 +453,58 @@ static void test_local_mode_transition(void)
     puts("PASS: remote init failure, explicit recovery, active receive and local receive suppression");
 }
 
+/* A6: the config RPC must reject allocation failure before changing
+ * scalar configuration, interface membership or policy generation. */
+static void test_config_interface_oom(void)
+{
+    struct blob_buf initial = {}, next = {};
+    void *a;
+    struct interface *iface;
+    uint64_t generation;
+    unsigned int calls;
+    int ret;
+
+    assert(!blob_buf_init(&initial, 0));
+    assert(!blobmsg_add_u8(&initial, "local_mode", true));
+    assert(!blobmsg_add_u32(&initial, "aggressiveness", 0));
+    a = blobmsg_open_array(&initial, "interfaces");
+    assert(a && !blobmsg_add_string(&initial, NULL, "lab-old"));
+    blobmsg_close_array(&initial, a);
+    assert(!usteer_config_apply(initial.head, true, false));
+    assert(interfaces.avl.count == 1);
+    iface = vlist_find(&interfaces, "lab-old", iface, node);
+    assert(iface);
+    generation = usteer_policy_config_generation;
+    calls = socket_calls;
+
+    assert(!blob_buf_init(&next, 0));
+    assert(!blobmsg_add_u8(&next, "local_mode", true));
+    assert(!blobmsg_add_u32(&next, "aggressiveness", 2));
+    a = blobmsg_open_array(&next, "interfaces");
+    assert(a && !blobmsg_add_string(&next, NULL, "lab-new"));
+    blobmsg_close_array(&next, a);
+    fail_calloc = true;
+    ret = usteer_config_apply(next.head, true, false);
+    assert(!fail_calloc);
+    printf("A6: config interface allocation failure returns %d\n", ret);
+    fflush(stdout);
+    assert(ret != 0);
+    assert(config.aggressiveness == 0 && config.local_mode);
+    assert(usteer_policy_config_generation == generation);
+    assert(interfaces.avl.count == 1);
+    assert(vlist_find(&interfaces, "lab-old", iface, node) == iface);
+    assert(socket_calls == calls && !remote_timer.pending && remote_fd.fd == -1);
+
+    assert(!usteer_config_apply(next.head, true, false));
+    assert(config.aggressiveness == 2 && interfaces.avl.count == 1);
+    assert(vlist_find(&interfaces, "lab-new", iface, node));
+    vlist_update(&interfaces);
+    vlist_flush(&interfaces);
+    blob_buf_free(&initial);
+    blob_buf_free(&next);
+    puts("PASS: config interface allocation rejection is atomic and recovery succeeds");
+}
+
 int main(void)
 {
     struct usteer_remote_host *host;
@@ -533,6 +585,7 @@ int main(void)
     assert(list_empty(&remote_nodes) && avl_is_empty(&remote_hosts));
     puts("PASS: remote A04 OOM staging, host allocation, partial channel and recovery");
     test_local_mode_transition();
+    test_config_interface_oom();
     uloop_done();
     return 0;
 }
