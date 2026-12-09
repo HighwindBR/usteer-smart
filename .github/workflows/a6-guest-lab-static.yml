@@ -144,7 +144,13 @@ jobs:
           gh run download 48361924294 -R "$GITHUB_REPOSITORY" -n w6x-telemetry-candidate-25.12.6 -D "$work/candidate"
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n a6-guest-arm64-musl-LAB-ONLY -D "$work/arm64"
           printf '%s  %s\n' '3888e35fe39da151db6f45066afd9c1175163fb73fd798838cb1bf72aec8cd66' "$work/candidate/usteer-ng-0.2.0-r24.apk" | sha256sum -c -
-          printf '%s  %s\n' '015523fc013ffe08ec40d6ecac6716a8a34b15270941cece55cf03564d678b45' "$work/arm64/a6_guest_inject.so" | sha256sum -c -
+          # The interposer changes independently of the frozen r24 APK.
+          # Compare the downloaded payload bytes with the SDK build job's
+          # freshly created SHA256SUMS from this *same* Actions run.
+          expected_so_sha="$(awk 'NF==2 {print $1}' "$work/arm64/SHA256SUMS")"
+          test -n "$expected_so_sha"
+          printf '%s  %s\n' "$expected_so_sha" "$work/arm64/a6_guest_inject.so" | sha256sum -c -
+          printf 'LAB_INTERPOSER_SHA256=%s\n' "$expected_so_sha" | tee "$work/logs/interposer-sha256.txt"
           base=ci/w6x-reliability/lab-a6-guest
           cp "$work/candidate/usteer-ng-0.2.0-r24.apk" "$work/payload/"
           cp "$work/arm64/a6_guest_inject.so" "$work/payload/"
