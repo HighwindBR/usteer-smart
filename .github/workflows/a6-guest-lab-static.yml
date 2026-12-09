@@ -26,4 +26,20 @@ jobs:
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -fPIC -shared \
              "$base/a6_guest_inject.c" -ldl -o /tmp/a6_guest_inject-host-smoke.so
           file /tmp/a6_guest_inject-host-smoke.so
+
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -fPIC -shared \
+            "$base/host-targets.c" -o /tmp/liba6-host-targets.so
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror \
+            -fno-builtin-calloc -fno-builtin-strdup \
+            "$base/host-smoke.c" -L/tmp -Wl,-rpath,/tmp \
+            -Wl,--no-as-needed -la6-host-targets -o /tmp/a6-host-smoke
+
+          rm -f /tmp/a6-arm /tmp/a6-loader-trace /tmp/a6-trace
+          LD_PRELOAD=/tmp/a6_guest_inject-host-smoke.so /tmp/a6-host-smoke
+          grep -q 'A6_LOADED pid=' /tmp/a6-loader-trace
+          test "$(grep -c '^blob_memdup .* FAIL ' /tmp/a6-trace)" -eq 3
+          grep -q '^strdup 1 FAIL ' /tmp/a6-trace
+          grep -q '^calloc_a 1 FAIL ' /tmp/a6-trace
+          grep -q '^calloc 1 FAIL ' /tmp/a6-trace
+          echo 'PASS: A6 test interposer loaded and failed exact requested allocations; one-shot retry succeeded'
           echo 'PASS: guest shell syntax, script modes and instrumentation host compilation'

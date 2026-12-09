@@ -30,3 +30,7 @@ Log sources: \`/tmp/a6-loader-trace\`, \`/tmp/a6-wrapper.log\`, \`/tmp/a6-daemon
 ## Acceptance and limitations
 
 A PASS on the one RPC case only closes that **one** operational path. Extend to the other symbols/ordinals and managed startup OOM after the smoke and procd stages are stable. Confirm that the intended allocation actually failed and compare complete profile, service state and recovery. If preload is blocked by dynamic loader, ABI, symbol visibility or wrapper behavior, record the exact evidence and leave issue #6 BLOCKED; native tests cannot be substituted. Do not modify or repackage r24, merge PR #4, create a release, or touch the W6x.
+
+## Instrumentation self-test CI (host only)
+
+The lab branch workflow builds host-only synthetic dynamic target symbols and exercises the *same* `LD_PRELOAD` library on x86_64. It verifies constructor execution, one-shot failures in `blob_memdup`, `strdup`, `__calloc_a`, and `calloc`, separate arm-token counter reset, second-call failures and subsequent successes. The test does **not** run the r24 daemon, does **not** use OpenWrt procd or ubus, and is not evidence of guest A6 acceptance. The `/tmp/a6-arm` protocol now requires a third unique arm identifier, as in `blob_memdup 1 rpc-1234`; the guest probe script supplies it. See CI log for exact trace.

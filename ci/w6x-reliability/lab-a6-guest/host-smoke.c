@@ -41,9 +41,8 @@ int main(void)
 
     unlink("/tmp/a6-arm");
     unlink("/tmp/a6-trace");
-    unlink("/tmp/a6-loader-trace");
-    /* The constructor ran before main; reopening /tmp/a6-loader-trace
-     * would lose that marker. The workflow handles trace cleanup first. */
+    /* Loader constructor runs before main; its marker is prepared
+     * and checked by the workflow, not deleted in this process. */
     require_loader();
     arm("blob_memdup", 1, "one");
     assert(blob_memdup(&input) == NULL);
