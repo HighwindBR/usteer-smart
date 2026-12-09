@@ -81,11 +81,26 @@ jobs:
           fi
           readelf -d /tmp/a6-arm64-artifact/a6_guest_inject.so | grep 'NEEDED' | tee /tmp/a6-arm64-artifact/needed.txt
           readelf --version-info /tmp/a6-arm64-artifact/a6_guest_inject.so | tee /tmp/a6-arm64-artifact/versions.txt
-          if grep -q 'GLIBC_' /tmp/a6-arm64-artifact/versions.txt; then
-            echo 'ERROR: GLIBC version reference; inspect needed/versions' >&2; exit 1
+          # A musl OpenWrt build can legitimately require a GLIBC_2.0
+          # compatibility symbol from libgcc_s.so.1, not from glibc.
+          # Enforce the SONAME and attribute each version to its real provider.
+          grep -Fq 'Shared library: [libc.so]' /tmp/a6-arm64-artifact/needed.txt
+          if grep -Eq 'Shared library: \[(libc\.so\.6|ld-linux[^]]*)\]' /tmp/a6-arm64-artifact/needed.txt; then
+            echo 'ERROR: host glibc runtime dependency detected' >&2; exit 1
           fi
+          awk '
+            /File:/ {
+              for (i=1; i<=NF; i++)
+                if ($i=="File:") provider=$(i+1)
+            }
+            /Name: GLIBC_/ && provider!="libgcc_s.so.1" {
+              print "ERROR: GLIBC symbol version from unexpected provider: " provider > "/dev/stderr"
+              exit 1
+            }
+          ' /tmp/a6-arm64-artifact/versions.txt
+          echo 'PASS: AArch64 ELF links musl libc.so; GLIBC_2.0 only from libgcc_s compatibility namespace'
           sha256sum /tmp/a6-arm64-artifact/a6_guest_inject.so | tee /tmp/a6-arm64-artifact/SHA256SUMS
-          printf '%s\\n' 'LAB_ONLY_NOT_ROUTER_DEPLOYABLE' 'DEFAULT_INTERPOSES_BLOB_MEMDUP_ONLY' > /tmp/a6-arm64-artifact/SCOPE.txt
+          printf '%s\n' 'LAB_ONLY_NOT_ROUTER_DEPLOYABLE' 'DEFAULT_INTERPOSES_BLOB_MEMDUP_ONLY' > /tmp/a6-arm64-artifact/SCOPE.txt
           echo 'PASS: original pinned r24 SDK produced AArch64/musl test-only interposer'
       - name: Upload isolated lab-only ABI evidence
         if: always()
