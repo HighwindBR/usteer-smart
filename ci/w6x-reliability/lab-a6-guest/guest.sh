@@ -29,8 +29,21 @@ mark)
     echo 'RESULT S95_MARKER_ARMED PASS'
     ;;
 settled)
-    [ -f /root/a6-s95-settled ] || { echo 'RESULT S95_MARKER FAIL'; exit 1; }
-    echo 'RESULT S95_MARKER PASS'
+    n=0
+    while [ "$n" -lt 150 ]; do
+        if [ -f /root/a6-s95-settled ]; then
+            echo "RESULT S95_MARKER PASS waited_seconds=$n"
+            break
+        fi
+        sleep 1
+        n=$((n + 1))
+    done
+    if [ ! -f /root/a6-s95-settled ]; then
+        echo 'RESULT S95_MARKER FAIL'
+        ls -l /etc/rc.d/S95done /etc/rc.local || :
+        cat /etc/rc.local || :
+        exit 1
+    fi
     ;;
 baseline|smoke|direct|procd|rpc|restore)
     exec /bin/sh /mnt/lab/guest-probe.sh "$1"
