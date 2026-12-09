@@ -1,0 +1,29 @@
+name: A6 isolated guest harness - static checks
+
+on:
+  push:
+    branches:
+      - lab/a6-guest-probe-20261209
+
+permissions:
+  contents: read
+
+jobs:
+  harness-static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check guest shell scripts and instrumentation compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=ci/w6x-reliability/lab-a6-guest
+          sh -n "$base/guest-probe.sh"
+          sh -n "$base/usteerd-wrapper.sh"
+          test -x "$base/guest-probe.sh"
+          test -x "$base/usteerd-wrapper.sh"
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -fPIC -shared \
+             "$base/a6_guest_inject.c" -ldl -o /tmp/a6_guest_inject-host-smoke.so
+          file /tmp/a6_guest_inject-host-smoke.so
+          echo 'PASS: guest shell syntax, script modes and instrumentation host compilation'
