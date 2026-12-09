@@ -11,7 +11,10 @@
 #include <unistd.h>
 
 struct blob_attr;
+/* Counters are scoped to an explicit fault-arm token. Otherwise the next
+ * test case could silently skip its intended allocation ordinal. */
 static unsigned int seen_calloc_a, seen_calloc, seen_memdup, seen_strdup;
+static char active_arm_token[64];
 
 static void log_file(const char *file, const char *line)
 {
@@ -41,7 +44,7 @@ static void trace_event(const char *name, unsigned int count, int failed)
 
 static int fault(const char *name, unsigned int *count)
 {
-    char spec[96] = {0}, target[64] = {0};
+    char spec[128] = {0}, target[64] = {0}, token[64] = {0};
     unsigned int ordinal = 0;
     int fd = open("/tmp/a6-arm", O_RDONLY);
     ssize_t n;
@@ -50,9 +53,13 @@ static int fault(const char *name, unsigned int *count)
         return 0;
     n = read(fd, spec, sizeof(spec) - 1);
     close(fd);
-    if (n <= 0 || sscanf(spec, "%63s %u", target, &ordinal) != 2 ||
-        strcmp(target, name))
+    if (n <= 0 || sscanf(spec, "%63s %u %63s", target, &ordinal, token) != 3 ||
+        !ordinal || strcmp(target, name))
         return 0;
+    if (strcmp(active_arm_token, token)) {
+        strcpy(active_arm_token, token);
+        seen_calloc_a = seen_calloc = seen_memdup = seen_strdup = 0;
+    }
     ++*count;
     if (*count == ordinal) {
         unlink("/tmp/a6-arm");

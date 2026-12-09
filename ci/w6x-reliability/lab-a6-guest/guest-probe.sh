@@ -115,7 +115,7 @@ rpc() {
     ubus -t 3 call usteer set_config "$PASSIVE" >/dev/null || fatal BASELINE_SET_CONFIG
     ubus -t 3 call usteer get_config >/tmp/a6-before || fatal BEFORE_CONFIG
     rm -f /tmp/a6-trace /tmp/a6-arm
-    printf 'blob_memdup 1\n' >/tmp/a6-arm
+    printf 'blob_memdup 1 rpc-%s\n' "$" >/tmp/a6-arm
     ubus -t 3 call usteer update_config "$NEW" >/tmp/a6-rpc.out 2>/tmp/a6-rpc.err
     rc=$?
     ubus -t 3 call usteer get_config >/tmp/a6-after || fatal AFTER_CONFIG
