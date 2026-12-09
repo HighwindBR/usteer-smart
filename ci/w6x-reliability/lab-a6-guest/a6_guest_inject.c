@@ -70,6 +70,16 @@ static int fault(const char *name, unsigned int *count)
     return 0;
 }
 
+struct blob_attr *blob_memdup(const struct blob_attr *attr)
+{
+    static struct blob_attr *(*real_fn)(const struct blob_attr *);
+    if (fault("blob_memdup", &seen_memdup))
+        return NULL;
+    if (!real_fn)
+        real_fn = dlsym(RTLD_NEXT, "blob_memdup");
+    return real_fn ? real_fn(attr) : NULL;
+}
+
 /* The minimal guest preload intentionally avoids global libc overrides.
  * Host-only tests may enable extra hooks; a fixed-signature varargs
  * __calloc_a wrapper cannot transparently forward every possible call. */
@@ -97,16 +107,6 @@ void *calloc(size_t count, size_t size)
     if (p)
         memset(p, 0, count * size);
     return p;
-}
-
-struct blob_attr *blob_memdup(const struct blob_attr *attr)
-{
-    static struct blob_attr *(*real_fn)(const struct blob_attr *);
-    if (fault("blob_memdup", &seen_memdup))
-        return NULL;
-    if (!real_fn)
-        real_fn = dlsym(RTLD_NEXT, "blob_memdup");
-    return real_fn ? real_fn(attr) : NULL;
 }
 
 char *strdup(const char *text)
