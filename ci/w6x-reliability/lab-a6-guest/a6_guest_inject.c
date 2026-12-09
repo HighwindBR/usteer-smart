@@ -70,6 +70,10 @@ static int fault(const char *name, unsigned int *count)
     return 0;
 }
 
+/* The minimal guest preload intentionally avoids global libc overrides.
+ * Host-only tests may enable extra hooks; a fixed-signature varargs
+ * __calloc_a wrapper cannot transparently forward every possible call. */
+#ifdef A6_TEST_ALL_ALLOCATORS
 /* Only the known usteer one-part calloc_a call shape is supported in this
  * disposable instrumentation. Do not use as general libubox replacement. */
 void *__calloc_a(size_t length, void **part, size_t part_length, void *end)
@@ -117,3 +121,5 @@ char *strdup(const char *text)
         memcpy(p, text, size);
     return p;
 }
+
+#endif /* A6_TEST_ALL_ALLOCATORS */
