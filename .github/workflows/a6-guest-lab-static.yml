@@ -24,6 +24,7 @@ jobs:
           test -x "$base/guest-probe.sh"
           test -x "$base/usteerd-wrapper.sh"
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -fPIC -shared \
+             -DA6_TEST_ALL_ALLOCATORS \
              "$base/a6_guest_inject.c" -ldl -o /tmp/a6_guest_inject-host-smoke.so
           file /tmp/a6_guest_inject-host-smoke.so
 
@@ -74,17 +75,20 @@ jobs:
           file /tmp/a6-arm64-artifact/a6_guest_inject.so | tee /tmp/a6-arm64-artifact/elf-file.txt
           readelf -h -d -Ws /tmp/a6-arm64-artifact/a6_guest_inject.so > /tmp/a6-arm64-artifact/readelf.txt
           grep -q 'Machine:.*AArch64' /tmp/a6-arm64-artifact/readelf.txt
-          grep -q ' __calloc_a$' /tmp/a6-arm64-artifact/readelf.txt
           grep -q ' blob_memdup$' /tmp/a6-arm64-artifact/readelf.txt
-          grep -q ' calloc$' /tmp/a6-arm64-artifact/readelf.txt
-          grep -q ' strdup$' /tmp/a6-arm64-artifact/readelf.txt
-          if readelf --version-info /tmp/a6-arm64-artifact/a6_guest_inject.so | grep -q 'GLIBC_'; then
-            echo 'ERROR: glibc symbol in OpenWrt musl preload' >&2; exit 1
+          if grep -q ' __calloc_a$' /tmp/a6-arm64-artifact/readelf.txt; then
+            echo 'ERROR: disallowed varargs hook in minimal guest interposer' >&2; exit 1
+          fi
+          readelf -d /tmp/a6-arm64-artifact/a6_guest_inject.so | grep 'NEEDED' | tee /tmp/a6-arm64-artifact/needed.txt
+          readelf --version-info /tmp/a6-arm64-artifact/a6_guest_inject.so | tee /tmp/a6-arm64-artifact/versions.txt
+          if grep -q 'GLIBC_' /tmp/a6-arm64-artifact/versions.txt; then
+            echo 'ERROR: GLIBC version reference; inspect needed/versions' >&2; exit 1
           fi
           sha256sum /tmp/a6-arm64-artifact/a6_guest_inject.so | tee /tmp/a6-arm64-artifact/SHA256SUMS
-          echo 'LAB_ONLY_NOT_ROUTER_DEPLOYABLE' > /tmp/a6-arm64-artifact/SCOPE.txt
+          printf '%s\\n' 'LAB_ONLY_NOT_ROUTER_DEPLOYABLE' 'DEFAULT_INTERPOSES_BLOB_MEMDUP_ONLY' > /tmp/a6-arm64-artifact/SCOPE.txt
           echo 'PASS: original pinned r24 SDK produced AArch64/musl test-only interposer'
       - name: Upload isolated lab-only ABI evidence
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: a6-guest-arm64-musl-LAB-ONLY
