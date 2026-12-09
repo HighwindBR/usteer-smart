@@ -166,6 +166,7 @@ struct cfg_item {
 	_cfg(U32, remote_node_timeout), \
 	_cfg(BOOL, assoc_steering), \
 	_cfg(BOOL, probe_steering), \
+	_cfg(BOOL, suppress_btm_query_replies), \
 	_cfg(U32, aggressiveness), \
 	_cfg(U32, reassociation_delay), \
 	_cfg(ARRAY_CB, aggressiveness_mac_list), \
@@ -258,15 +259,18 @@ usteer_ubus_get_config(struct ubus_context *ctx, struct ubus_object *obj,
 	return 0;
 }
 
-static int
-usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
-		      struct ubus_request_data *req, const char *method,
-		      struct blob_attr *msg)
+int
+usteer_config_apply(struct blob_attr *msg, bool full, bool validate_only)
 {
 	struct blob_attr *tb[__CFG_MAX], *cur;
 	unsigned int rem;
-	bool full = !strcmp(method, "set_config");
+	bool was_btm_suppressed = config.suppress_btm_query_replies;
+	bool was_roam_enabled = config.roam_scan_snr || config.roam_trigger_snr;
 	bool seen[__CFG_MAX] = {};
+	struct usteer_interface_stage *iface_stage = NULL;
+	struct blob_attr *ssid_stage = NULL, *mac_stage = NULL;
+	char *script_stage = NULL;
+	bool apply_ssid, apply_mac, apply_script;
 	int i;
 
 	/* Validate known fields before changing live state. Unknown keys
@@ -305,6 +309,10 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 	if (tb[CFG_local_sta_update] &&
 	    !usteer_config_update_interval_valid(blobmsg_get_u32(tb[CFG_local_sta_update])))
 		return UBUS_STATUS_INVALID_ARGUMENT;
+	/* Beacon zero selects full scan; positive delays cross signed uloop. */
+	if (tb[CFG_roam_beacon_req_interval] &&
+	    !usteer_config_beacon_interval_valid(blobmsg_get_u32(tb[CFG_roam_beacon_req_interval])))
+		return UBUS_STATUS_INVALID_ARGUMENT;
 	/* These lifetimes cross an int-millisecond timeout API. Zero is not a disable value. */
 	if ((tb[CFG_local_sta_timeout] &&
 	     !usteer_config_update_interval_valid(blobmsg_get_u32(tb[CFG_local_sta_timeout]))) ||
@@ -321,6 +329,33 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 				return UBUS_STATUS_INVALID_ARGUMENT;
 		}
 	}
+	if (validate_only)
+		return 0;
+
+	/* Stage every allocating setter before mutating any live state.
+	 * Rejected transactions must leave policies and transport untouched. */
+	apply_ssid = full || tb[CFG_ssid_list];
+	apply_mac = full || tb[CFG_aggressiveness_mac_list];
+	apply_script = tb[CFG_node_up_script] != NULL;
+	if (apply_ssid && tb[CFG_ssid_list] && blobmsg_len(tb[CFG_ssid_list])) {
+		ssid_stage = blob_memdup(tb[CFG_ssid_list]);
+		if (!ssid_stage)
+			goto oom;
+	}
+	if (apply_mac && tb[CFG_aggressiveness_mac_list] &&
+	    blobmsg_len(tb[CFG_aggressiveness_mac_list])) {
+		mac_stage = blob_memdup(tb[CFG_aggressiveness_mac_list]);
+		if (!mac_stage)
+			goto oom;
+	}
+	if (apply_script && *blobmsg_get_string(tb[CFG_node_up_script])) {
+		script_stage = strdup(blobmsg_get_string(tb[CFG_node_up_script]));
+		if (!script_stage)
+			goto oom;
+	}
+	if (config_prepare_interfaces(tb[CFG_interfaces], &iface_stage))
+		goto oom;
+
 	if (full)
 		usteer_init_defaults();
 	for (i = 0; i < __CFG_MAX; i++) {
@@ -343,15 +378,56 @@ usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
 			break;
 		case CFG_ARRAY_CB:
 		case CFG_STRING_CB:
+			/* The resource-owning callbacks commit preallocated data below. */
+			if (i == CFG_ssid_list || i == CFG_aggressiveness_mac_list ||
+			    i == CFG_interfaces || i == CFG_node_up_script)
+				break;
 			config_data[i].ptr.CB.set(tb[i]);
 			break;
 		}
 	}
+	if (apply_ssid) {
+		config_commit_ssid_list(ssid_stage);
+		ssid_stage = NULL;
+	}
+	if (apply_mac) {
+		config_commit_aggressiveness_mac_list(mac_stage);
+		mac_stage = NULL;
+	}
+	if (apply_script) {
+		config_commit_node_up_script(script_stage);
+		script_stage = NULL;
+	}
+	config_commit_interfaces(iface_stage);
+	iface_stage = NULL;
+
+	/* Only after the complete config has been accepted and applied.
+	 * Invalidation is generation-based, not a reentrant list free.
+	 * Even an accepted no-op conservatively invalidates in-flight decisions. */
+	usteer_policy_config_generation++;
+	if (!was_btm_suppressed && config.suppress_btm_query_replies)
+		usteer_local_node_invalidate_btm_queries();
+	if (was_roam_enabled && !config.roam_scan_snr && !config.roam_trigger_snr)
+		usteer_policy_invalidate_beacon_requests();
 
 	usteer_sta_load_each_aggressiveness();
 	usteer_interface_init();
 
 	return 0;
+oom:
+	free(ssid_stage);
+	free(mac_stage);
+	free(script_stage);
+	config_discard_interfaces(iface_stage);
+	return UBUS_STATUS_NO_MEMORY;
+}
+
+static int
+usteer_ubus_set_config(struct ubus_context *ctx, struct ubus_object *obj,
+			      struct ubus_request_data *req, const char *method,
+			      struct blob_attr *msg)
+{
+	return usteer_config_apply(msg, !strcmp(method, "set_config"), false);
 }
 
 void usteer_dump_node(struct blob_buf *buf, struct usteer_node *node)
@@ -1115,7 +1191,7 @@ void usteer_ubus_kick_client(struct sta_info *si, uint32_t kick_reason_code)
 	/* A failed RPC is not evidence of a disconnect. Consume an armed
 	 * delayed kick rather than repeating that old decision every tick. */
 	if (ret) {
-		si->kick_time = 0;
+		usteer_pending_kick_cancel(si);
 		return;
 	}
 	usteer_sta_disconnected(si);

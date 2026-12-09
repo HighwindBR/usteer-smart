@@ -172,6 +172,7 @@ struct usteer_config {
 
 	bool assoc_steering;
 	bool probe_steering;
+	bool suppress_btm_query_replies; /* opt-in strict passive profile */
 
 	uint32_t max_neighbor_reports;
 
@@ -233,6 +234,7 @@ struct usteer_bss_tm_query {
 	/* Can't use sta_info here, as the STA might already be deleted */
 	uint8_t sta_addr[6];
 	uint8_t dialog_token;
+	uint64_t config_generation;
 };
 
 struct sta_info_stats {
@@ -246,6 +248,12 @@ enum roam_trigger_state {
 	ROAM_TRIGGER_IDLE,
 	ROAM_TRIGGER_SCAN,
 	ROAM_TRIGGER_SCAN_DONE,
+};
+
+enum usteer_pending_kick_origin {
+	USTEER_KICK_NONE,
+	USTEER_KICK_BAND,
+	USTEER_KICK_ROAM,
 };
 
 struct sta_info {
@@ -296,6 +304,7 @@ struct sta_info {
 	enum usteer_diag_reason diag_band, diag_roam;
 	uint64_t diag_band_time, diag_roam_time;
 	uint64_t kick_time;
+	enum usteer_pending_kick_origin kick_origin;
 
 	int kick_count;
 
@@ -336,6 +345,9 @@ struct sta {
 struct usteer_beacon_request {
 	struct list_head list;
 	uint32_t obj_id;
+	uint64_t source_context;
+	uint64_t association_epoch;
+	uint64_t config_generation;
 	char ssid[33];
 	int channel;
 	int op_class;
@@ -366,6 +378,28 @@ struct usteer_measurement_report {
 
 extern struct ubus_context *ubus_ctx;
 extern struct usteer_config config;
+
+/* A delayed local kick is authorized only by its originating policy. */
+static inline void usteer_pending_kick_cancel(struct sta_info *si)
+{
+	si->kick_time = 0;
+	si->kick_origin = USTEER_KICK_NONE;
+}
+
+static inline bool usteer_pending_kick_allowed(const struct sta_info *si)
+{
+	if (!si->kick_time || si->connected != STA_CONNECTED ||
+	    si->sta->aggressiveness < 4)
+		return false;
+	switch (si->kick_origin) {
+	case USTEER_KICK_BAND:
+		return config.band_steering_interval != 0;
+	case USTEER_KICK_ROAM:
+		return config.roam_scan_snr || config.roam_trigger_snr;
+	default:
+		return false;
+	}
+}
 extern struct list_head node_handlers;
 extern struct avl_tree stations;
 extern struct ubus_object usteer_obj;
@@ -375,12 +409,14 @@ extern struct blob_attr *host_info_blob;
 
 void usteer_update_time(void);
 void usteer_init_defaults(void);
+int usteer_config_apply(struct blob_attr *msg, bool full, bool validate_only);
 bool usteer_handle_sta_event(struct usteer_node *node, const uint8_t *addr,
 			    enum usteer_event_type type, int freq, int signal);
 
 int usteer_snr_to_signal(struct usteer_node *node, int snr);
 
 void usteer_local_nodes_init(struct ubus_context *ctx);
+void usteer_local_node_invalidate_btm_queries(void);
 void usteer_local_node_kick(struct usteer_local_node *ln);
 
 int usteer_local_node_get_beacon_interval(struct usteer_local_node *ln);
@@ -389,6 +425,9 @@ bool usteer_policy_node_below_max_assoc(struct usteer_node *node);
 bool usteer_policy_can_perform_roam(struct sta_info *si);
 void usteer_policy_trigger_client_scan(struct sta_info *si);
 void usteer_policy_sta_cleanup(struct sta *sta);
+void usteer_policy_cancel_beacon_requests(struct sta_info *si);
+void usteer_policy_invalidate_beacon_requests(void);
+extern uint64_t usteer_policy_config_generation;
 
 void usteer_band_steering_perform_steer(struct usteer_local_node *ln);
 void usteer_band_steering_sta_update(struct sta_info *si);
@@ -440,15 +479,23 @@ struct usteer_node *usteer_node_by_bssid(uint8_t *bssid);
 struct usteer_node *usteer_node_get_next_neighbor(struct usteer_node *current_node, struct usteer_node *last);
 bool usteer_check_request(struct sta_info *si, enum usteer_event_type type);
 
+struct usteer_interface_stage;
+int config_prepare_interfaces(struct blob_attr *data,
+			      struct usteer_interface_stage **out);
+void config_commit_interfaces(struct usteer_interface_stage *stage);
+void config_discard_interfaces(struct usteer_interface_stage *stage);
 void config_set_interfaces(struct blob_attr *data);
 void config_get_interfaces(struct blob_buf *buf);
 
+void config_commit_node_up_script(char *script);
 void config_set_node_up_script(struct blob_attr *data);
 void config_get_node_up_script(struct blob_buf *buf);
 
+void config_commit_ssid_list(struct blob_attr *value);
 void config_set_ssid_list(struct blob_attr *data);
 void config_get_ssid_list(struct blob_buf *buf);
 
+void config_commit_aggressiveness_mac_list(struct blob_attr *value);
 void config_set_aggressiveness_mac_list(struct blob_attr *data);
 void config_get_aggressiveness_mac_list(struct blob_buf *buf);
 

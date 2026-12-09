@@ -8,7 +8,7 @@ export LC_ALL=C
 [[ $# -eq 3 ]] || { echo "Usage: $0 SDK_APK CANDIDATE_APK EVIDENCE_DIR" >&2; exit 2; }
 APK_BIN="$1"; CANDIDATE="$2"; OUT="$3"
 [[ -x "$APK_BIN" && -f "$CANDIDATE" && -d "$OUT" ]] || exit 2
-[[ "$(basename "$CANDIDATE")" == usteer-ng-0.2.0-r21.apk ]] || exit 2
+[[ "$(basename "$CANDIDATE")" == usteer-ng-0.2.0-r24.apk ]] || exit 2
 [[ "$APK_BIN" == /* && "$CANDIDATE" == /* && "$OUT" == /* ]] || exit 2
 WORK="$(mktemp -d)"
 [[ "$WORK" == /tmp/* ]] || exit 2
@@ -80,7 +80,7 @@ grep -E 'Installing usteer-ng ' "$OUT/sandbox-install.plan" >/dev/null
 [[ "$(grep -Ec '^\([0-9]+/[0-9]+\)' "$OUT/sandbox-install.plan")" -eq 1 ]]
 txn "$CANDIDATE" > "$OUT/sandbox-install.log" 2>&1
 snap "$OUT/sandbox-after-install.txt"
-grep -Fx 'usteer-ng-0.2.0-r21' "$OUT/sandbox-after-install.txt" >/dev/null
+grep -Fx 'usteer-ng-0.2.0-r24' "$OUT/sandbox-after-install.txt" >/dev/null
 grep -Fx 'w6x-test-keeper-1-r1' "$OUT/sandbox-after-install.txt" >/dev/null
 for dep in "${DEPS[@]}"; do grep -Fx "$dep-1-r1" "$OUT/sandbox-after-install.txt" >/dev/null; done
 [[ "$(wc -l < "$OUT/sandbox-after-install.txt")" -eq 8 ]]
@@ -153,7 +153,7 @@ restore_after_fault() {
     assert_dependencies_and_keeper "$snapshot" || return 1
     num="$(wc -l < "$snapshot")"
     if grep -Fx 'usteer-2025.10.04~1d6524c6-r1' "$snapshot" >/dev/null; then has_old=1; fi
-    if grep -Fx 'usteer-ng-0.2.0-r21' "$snapshot" >/dev/null; then has_new=1; fi
+    if grep -Fx 'usteer-ng-0.2.0-r24' "$snapshot" >/dev/null; then has_new=1; fi
     [[ "$has_old" != 1 || "$has_new" != 1 ]] || return 1
     if [[ "$has_old" == 0 && "$has_new" == 0 ]]; then
         [[ "$num" -eq 7 ]] || return 1

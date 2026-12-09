@@ -175,6 +175,8 @@ static int usage(const char *prog)
 {
 	fprintf(stderr, "Usage: %s [options]\n"
 		"Options:\n"
+		" -c <json>:    Managed startup with validated configuration snapshot\n"
+		" -C <json>:    Validate configuration and exit (no runtime actions)\n"
 		" -v:           Increase debug level (repeat for more messages):\n"
 		"               1: info messages\n"
 		"               2: debug messages\n"
@@ -222,11 +224,32 @@ usteer_dump_timeout(struct uloop_timeout *t)
 int main(int argc, char **argv)
 {
 	struct uloop_timeout dump_timer;
+	struct blob_buf initial = {};
+	bool managed = argc == 3 && !strcmp(argv[1], "-c");
+	bool check = argc == 3 && !strcmp(argv[1], "-C");
 	int ch;
 
 	usteer_init_defaults();
 
-	while ((ch = getopt(argc, argv, "D:i:sv")) != -1) {
+	/* Managed invocations use one complete JSON snapshot, never a
+	 * mixture of legacy CLI flags and post-start configuration RPCs. */
+	if (managed || check) {
+		int ret;
+
+		if (blob_buf_init(&initial, 0) ||
+		    !blobmsg_add_json_from_string(&initial, argv[2])) {
+			fprintf(stderr, "usteer: invalid startup JSON\n");
+			blob_buf_free(&initial);
+			return 2;
+		}
+		ret = usteer_config_apply(initial.head, true, true);
+		if (ret || check) {
+			if (ret)
+				fprintf(stderr, "usteer: startup configuration rejected (%d)\n", ret);
+			blob_buf_free(&initial);
+			return ret;
+		}
+	} else while ((ch = getopt(argc, argv, "D:i:sv")) != -1) {
 		switch(ch) {
 		case 'v':
 			config.debug_level++;
@@ -254,10 +277,24 @@ int main(int argc, char **argv)
 	ubus_ctx = ubus_connect(NULL);
 	if (!ubus_ctx) {
 		fprintf(stderr, "Failed to connect to ubus\n");
+		blob_buf_free(&initial);
+		uloop_done();
 		return -1;
 	}
 
 	ubus_add_uloop(ubus_ctx);
+	/* No operational ubus object or hostapd subscription exists until
+	 * the validated startup snapshot is applied. */
+	if (managed) {
+		int ret = usteer_config_apply(initial.head, true, false);
+
+		blob_buf_free(&initial);
+		if (ret) {
+			ubus_free(ubus_ctx);
+			uloop_done();
+			return ret;
+		}
+	}
 	if (dump_time) {
 		dump_timer.cb = usteer_dump_timeout;
 		uloop_timeout_set(&dump_timer, dump_time * 1000);

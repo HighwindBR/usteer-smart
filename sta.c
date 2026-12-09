@@ -51,6 +51,7 @@ usteer_sta_info_del(struct sta_info *si)
 	MSG(DEBUG, "Delete station " MAC_ADDR_FMT " entry for node %s\n",
 	    MAC_ADDR_DATA(sta->addr), usteer_node_name(si->node));
 
+	usteer_policy_cancel_beacon_requests(si);
 	usteer_request_invalidate(si->sta->addr, si->node->bssid);
 	usteer_telemetry_invalidate(si->sta, si->node->bssid);
 	usteer_timeout_cancel(&tq, &si->timeout);
@@ -102,6 +103,15 @@ usteer_sta_update_aggressiveness(struct sta *sta)
 			MAC_ADDR_DATA(sta->addr), sta->aggressiveness);
 		break;
 	}
+
+	/* Revoke stale authorization on every accepted config reload, even
+	 * if the effective MAC override remains four or the policy is
+	 * re-enabled before the next periodic kick cycle. */
+	struct sta_info *si;
+
+	list_for_each_entry(si, &sta->nodes, list)
+		if (!usteer_pending_kick_allowed(si))
+			usteer_pending_kick_cancel(si);
 }
 
 void
@@ -198,13 +208,14 @@ void usteer_sta_disconnected(struct sta_info *si)
 {
 	si->association_epoch++;
 	si->connected = STA_NOT_CONNECTED;
+	usteer_policy_cancel_beacon_requests(si);
 	usteer_request_invalidate(si->sta->addr, si->node->bssid);
 	usteer_telemetry_invalidate(si->sta, si->node->bssid);
 	usteer_uplink_clear(&si->uplink);
 	si->rrm = 0;
 	si->bss_transition = false;
 	si->mbo = false;
-	si->kick_time = 0;
+	usteer_pending_kick_cancel(si);
 	si->connected_since = 0;
 	si->band_steering.signal_threshold = NO_SIGNAL;
 	si->band_steering.below_snr = false;

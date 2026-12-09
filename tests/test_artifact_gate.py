@@ -10,7 +10,7 @@ import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "tools/w6x/rc2-artifact-gate.py"
 COMMIT = "1" * 40
-VERSION = "0.2.0-r21"
+VERSION = "0.2.0-r24"
 APK = "usteer-ng-" + VERSION + ".apk"
 
 
@@ -34,9 +34,10 @@ class GateTests(unittest.TestCase):
             "feeds.buildinfo": "test fixtures, not real feed pins",
             "feeds.conf": "test fixture feeds",
             "usteerd-elf.txt": "Machine: AArch64\ninterpreter ld-musl-aarch64.so.1",
-            "apk-metadata.txt": "name:usteer-ng\nversion:0.2.0-r21",
+            "apk-metadata.txt": "name:usteer-ng\nversion:0.2.0-r24",
             "build-environment.txt": "test runner",
             "RC2-ABI-REPORT.json": "synthetic gate report",
+            "apk-payload-modes.txt": "755 etc/init.d/usteer\n755 sbin/usteerd\n644 etc/config/usteer\n",
         }.items():
             (self.folder / name).write_text(value)
         (self.folder / "SHA256SUMS").write_text(
@@ -87,6 +88,21 @@ class GateTests(unittest.TestCase):
     def test_tampered_metadata(self):
         self.check("capture")
         (self.folder / "feeds.conf").write_text("changed feed")
+        self.check("verify", accepted=False)
+
+    def test_non_executable_init_rejected(self):
+        modes = self.folder / "apk-payload-modes.txt"
+        modes.write_text(modes.read_text().replace("755 etc/init.d", "644 etc/init.d"))
+        self.check("capture", accepted=False)
+
+    def test_missing_payload_modes_rejected(self):
+        (self.folder / "apk-payload-modes.txt").unlink()
+        self.check("capture", accepted=False)
+
+    def test_tampered_payload_modes_rejected(self):
+        self.check("capture")
+        modes = self.folder / "apk-payload-modes.txt"
+        modes.write_text(modes.read_text().replace("644 etc/config", "755 etc/config"))
         self.check("verify", accepted=False)
 
     def test_tampered_manifest(self):

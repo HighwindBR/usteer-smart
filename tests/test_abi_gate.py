@@ -25,7 +25,7 @@ class AbiChecks(unittest.TestCase):
         self.metadata = self.folder / "apk-metadata.txt"
         self.elf = self.folder / "usteerd-elf.txt"
         self.metadata.write_text(
-            "info:\n  name: usteer-ng\n  version: 0.2.0-r21\n"
+            "info:\n  name: usteer-ng\n  version: 0.2.0-r24\n"
             "  arch: aarch64_cortex-a53\n  depends: # 6 items\n"
             + "".join("    - " + x + "\n" for x in DEPS)
             + "paths:\n      - name: usteerd\n")

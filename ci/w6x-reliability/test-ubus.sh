@@ -96,6 +96,9 @@ core_sources=("$repo/node.c" "$repo/sta.c" "$repo/policy.c" "$repo/ubus.c" "$rep
 cc "${core_flags[@]}" -no-pie "$repo/tests/core_hardening.c" "$work/core-main.o" "${core_sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--gc-sections -Wl,--wrap=calloc -Wl,--wrap=realloc \
     -Wl,--wrap=usteer_check_request -Wl,--wrap=usteer_send_sta_update \
+    -Wl,--wrap=usteer_ubus_beacon_request -Wl,--wrap=usteer_ubus_bss_transition_request \
+    -Wl,--wrap=usteer_ubus_kick_client -Wl,--wrap=usteer_ubus_trigger_link_measurement \
+    -Wl,--wrap=usteer_ubus_band_steering_request \
     -lubus -lubox -lblobmsg_json -ljson-c -o "$work/core-hardening"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
     "$work/core-hardening" | tee "$out/core-hardening-test.log"
@@ -109,7 +112,7 @@ done
 cc "${core_flags[@]}" -no-pie "$repo/tests/remote_oom.c" "$work/core-main.o" \
     "$repo/local_node.c" "${remote_sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--gc-sections \
-    -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=strdup \
+    -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=strdup -Wl,--wrap=usock -Wl,--wrap=blob_memdup \
     -lubus -lubox -lblobmsg_json -ljson-c -o "$work/remote-oom"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
     "$work/remote-oom" | tee "$out/remote-oom-test.log"

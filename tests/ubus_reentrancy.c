@@ -48,8 +48,27 @@ static void seed_telemetry(void)
 }
 
 static struct ubus_request_data deferred;
-static bool held, in_sync, data_seen, removed, notified;
+static bool held, in_sync, data_seen, removed, notified, config_invoked;
 static struct ubus_object victim;
+static struct ubus_request config_req;
+
+/* Model an ordinary inbound configuration INVOKE, not a DATA callback.
+ * No daemon policy or production configuration is modified. */
+static int client_config(struct ubus_context *ctx, struct ubus_object *obj,
+	struct ubus_request_data *req, const char *method, struct blob_attr *msg)
+{
+	assert(!in_sync && !config_invoked);
+	config_invoked = true;
+	return 0;
+}
+static const struct ubus_method config_methods[] = {
+	UBUS_METHOD_NOARG("update_config", client_config),
+};
+static struct ubus_object_type config_type = UBUS_OBJECT_TYPE("lab.config", config_methods);
+static struct ubus_object config_obj = {
+	.name = "lab.config", .type = &config_type,
+	.methods = config_methods, .n_methods = ARRAY_SIZE(config_methods),
+};
 static int server_hold(struct ubus_context *ctx, struct ubus_object *obj,
 	struct ubus_request_data *req, const char *method, struct blob_attr *msg)
 {
@@ -67,6 +86,12 @@ static int server_flush(struct ubus_context *ctx, struct ubus_object *obj,
 	blobmsg_add_u32(&reply, "marker", 42);
 	assert(!ubus_send_reply(ctx, &deferred, reply.head));
 	if (victim.id) {
+		uint32_t config_id;
+		/* Send the INVOKE before returning the synchronous flush STATUS.
+		 * Never wait synchronously for the client: its dispatch is deferred. */
+		assert(!ubus_lookup_id(ctx, "lab.config", &config_id));
+		assert(!ubus_invoke_async(ctx, config_id, "update_config", NULL, &config_req));
+		ubus_complete_request_async(ctx, &config_req);
 		assert(!ubus_notify(ctx, &victim, "lab-notification", reply.head, -1));
 		assert(!ubus_remove_object(ctx, &victim));
 	}
@@ -149,6 +174,7 @@ int main(int argc, char **argv)
 	sub.cb = notification; sub.remove_cb = removal;
 	assert(!ubus_register_subscriber(ubus_ctx, &sub));
 	assert(!ubus_subscribe(ubus_ctx, &sub, victim_id));
+	assert(!ubus_add_object(ubus_ctx, &config_obj));
 	ln = calloc(1, sizeof(*ln));
 	assert(ln);
 	ln->iface = "lab0";
@@ -156,7 +182,7 @@ int main(int argc, char **argv)
 	assert(ln->netifd.req_pending);
 	ln->netifd.req.data_cb = observe_data;
 	call(worker_id, "flush");
-	assert(data_seen && !removed && !notified);
+	assert(data_seen && !removed && !notified && !config_invoked);
 	assert(ln->netifd.req_pending); /* DATA alone must not clear it. */
 	/* Free AP between DATA and STATUS. Real abort removes pending request. */
 	netifd_free_node(&ln->node);
@@ -164,7 +190,8 @@ int main(int argc, char **argv)
 	free(ln);
 	call(worker_id, "finish"); /* late STATUS must not reach freed storage */
 	uloop_run_timeout(100);
-	assert(removed && notified);
+	assert(removed && notified && config_invoked);
+	puts("PASS: real ubus INVOKE deferred during synchronous RPC and dispatched afterwards");
 	puts("PASS: real ubus DATA reenters synchronous RPC; notification and removal deferred; late STATUS after AP cleanup");
 	/* Normal completion path: pending remains until terminal STATUS. */
 	ln = calloc(1, sizeof(*ln));
@@ -180,6 +207,7 @@ int main(int argc, char **argv)
 	assert(!ln->netifd.req_pending && list_empty(&ubus_ctx->requests));
 	netifd_free_node(&ln->node);
 	free(ln);
+	assert(!ubus_remove_object(ubus_ctx, &config_obj));
 	assert(!ubus_unregister_subscriber(ubus_ctx, &sub));
 	ubus_free(ubus_ctx);
 	ubus_ctx = NULL;

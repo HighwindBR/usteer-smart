@@ -82,6 +82,26 @@ if [ -x staging_dir/host/bin/apk ]; then
 fi
 apk_bin="$(realpath staging_dir/host/bin/apk)"
 candidate_pkg="$(realpath "${apks[0]}")"
+# Audit A1: inspect actual extracted APK, not the source or staging mode.
+# No package installation, hooks, network or host-root writes.
+payload="$work/candidate-payload"
+mkdir "$payload"
+(
+    cd "$payload"
+    "$apk_bin" --allow-untrusted --no-network extract "$candidate_pkg"
+)
+for entry in etc/init.d/usteer sbin/usteerd etc/config/usteer; do
+    test -f "$payload/$entry"
+    test ! -L "$payload/$entry"
+done
+(
+    cd "$payload"
+    stat -c '%a %n' etc/init.d/usteer sbin/usteerd etc/config/usteer
+) | tee "$out/apk-payload-modes.txt"
+test "$(stat -c %a "$payload/etc/init.d/usteer")" = 755
+test "$(stat -c %a "$payload/sbin/usteerd")" = 755
+test "$(stat -c %a "$payload/etc/config/usteer")" = 644
+echo 'PASS: extracted APK init and daemon executable; UCI config non-executable'
 cd "$out"
 sha256sum ./*.apk > SHA256SUMS
 # Unsigned internal-consistency evidence, never a deployment/signature gate.
@@ -126,4 +146,4 @@ printf '%s  %s\n' \
   "$old_apk" | sha256sum -c -
 echo 'PASS: recompiled old reference APK matches original pinned APK hash'
 bash "$repo/tools/w6x/rc218-same-name-lab.sh" \
-  "$apk_bin" "$old_apk" "$out/usteer-ng-0.2.0-r21.apk" "$out"
+  "$apk_bin" "$old_apk" "$out/usteer-ng-0.2.0-r24.apk" "$out"

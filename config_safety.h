@@ -27,4 +27,5 @@ static inline bool usteer_parse_aggressiveness(const char *s, uint8_t mac[6], ui
 }
 static inline bool usteer_config_aggressiveness_valid(uint32_t v) { return v <= 4; }
 static inline bool usteer_config_update_interval_valid(uint32_t v) { return v > 0 && v <= INT32_MAX; }
+static inline bool usteer_config_beacon_interval_valid(uint32_t v) { return v <= INT32_MAX; }
 #endif

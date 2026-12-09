@@ -85,13 +85,192 @@ def baseline_tests():
             not after.get("aggressiveness_mac_list"), "baseline list loss reproduced",
             before=before, after=after)
 
+def uci_fixture_env():
+    # Remove only the absolute OpenWrt library imports from a disposable copy.
+    # Config source and interface status are fixture inputs; jshn and daemon
+    # are real pinned native components. No procd or actual UCI DB is exercised.
+    source = work / "candidate/openwrt/usteer-ng/files/etc/init.d/usteer"
+    init = work / "uci-init-fixture.sh"
+    content = source.read_text()
+    for line in (". /lib/functions/network.sh", ". /usr/share/libubox/jshn.sh", ". /lib/functions.sh"):
+        assert content.count(line + "\n") == 1
+        content = content.replace(line + "\n", ": # fixture import\n")
+    init.write_text(content)
+    fixture = work / "candidate/tests/uci_profile_fixture.sh"
+    env = {**os.environ, "LAB_INIT": str(init),
+           "LAB_JSHN": str(work / "libubox/sh/jshn.sh"),
+           "PATH": str(work / "prefix/bin") + ":" + os.environ["PATH"]}
+    return fixture, env
+
+def managed_startup_tests(dlog):
+    # Real candidate daemon + private ubus, actual init command construction,
+    # modeled procd/UCI inputs. Not a real service lifecycle or RF test.
+    fixture, env = uci_fixture_env()
+    exe = work / "candidate-build/usteerd"
+    query = [str(ubus), "-s", str(socket), "-t", "1", "call", "usteer", "get_config"]
+    base = dict(local_mode=1, syslog=0, aggressiveness=0, probe_steering=0,
+                assoc_steering=0, band_steering_interval=0,
+                roam_scan_snr=0, roam_trigger_snr=0,
+                link_measurement_interval=0, suppress_btm_query_replies=1)
+
+    def launch(values, expect_ok=True):
+        p = subprocess.run(["bash", str(fixture)], env={
+            **env, "LAB_MODE": "startup-command", "LAB_DAEMON": str(exe),
+            **{"UCI_" + k: str(v) for k, v in values.items()}
+        }, capture_output=True, timeout=10)
+        if not expect_ok and p.returncode:
+            require(not p.stdout, "A5 rejected preflight registers no procd command", rc=p.returncode)
+            return None
+        assert p.returncode == 0, p.stderr
+        argv = [os.fsdecode(x) for x in p.stdout.split(b"\0") if x]
+        assert argv and argv[0] == str(exe), argv
+        return subprocess.Popen(argv, stdout=dlog, stderr=subprocess.STDOUT)
+
+    invalid = dict(base, aggressiveness=2, roam_beacon_req_interval=-1)
+    proc = launch(invalid, expect_ok=False)
+    if proc is None:
+        # Bypass preflight to prove the daemon itself rejects the snapshot.
+        proc = subprocess.Popen([str(exe), "-c", json.dumps(invalid)],
+                                stdout=dlog, stderr=subprocess.STDOUT)
+    try:
+        # A rejected managed launch must not expose the operational object
+        # with defaults even before any later service_started callback.
+        exposed = None
+        for _ in range(30):
+            q = subprocess.run(query, capture_output=True, text=True, timeout=3)
+            if q.returncode == 0:
+                exposed = json.loads(q.stdout)
+                break
+            if proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        require(exposed is None, "A5 invalid managed startup never publishes defaults", config=exposed)
+        require(proc.poll() is not None and proc.returncode != 0,
+                "A5 invalid managed startup exits nonzero", rc=proc.poll())
+    finally:
+        stop(proc)
+
+    for malformed in ("not-json", "[]", '{"roam_beacon_req_interval":-1}'):
+        p = subprocess.run([str(exe), "-C", malformed],
+                           capture_output=True, timeout=5)
+        require(p.returncode != 0, "A5 preflight rejects invalid snapshot", payload=malformed)
+    for bad in ("abc", "18446744073709551616", "12x"):
+        require(launch(dict(base, roam_beacon_req_interval=bad), expect_ok=False) is None,
+                "A5 malformed UCI scalar rejected before registration", value=bad)
+
+    proc = launch(dict(base, roam_beacon_req_interval=1500))
+    try:
+        ready(proc, query)
+        actual = cfg()
+        require(actual["local_mode"] is True and actual["aggressiveness"] == 0
+                and actual["roam_beacon_req_interval"] == 1500,
+                "A5 first operational snapshot reflects managed UCI", config=actual)
+
+        def reload(values):
+            return subprocess.run(["bash", str(fixture)], env={
+                **env, "LAB_MODE": "reload-running", "LAB_UBUS": str(ubus),
+                "LAB_SOCKET": str(socket),
+                **{"UCI_" + k: str(v) for k, v in values.items()}
+            }, capture_output=True, text=True, timeout=15)
+
+        pid = proc.pid
+        p = reload(invalid)
+        # Pinned native ubus CLI translates a rejected call to -2
+        # (shell status 254); OpenWrt's packaged CLI can return status 2.
+        # Capture the effective configuration independently of the exit code.
+        after = cfg()
+        require(p.returncode in (2, 254) and "Invalid argument" in p.stderr
+                and proc.poll() is None and proc.pid == pid and after == actual,
+                "A5 real init reload rejects invalid UCI and preserves live snapshot",
+                rc=p.returncode, stderr=p.stderr, before=actual, after=after)
+        p = reload(dict(base, roam_beacon_req_interval=1750))
+        require(p.returncode == 0 and proc.poll() is None and proc.pid == pid
+                and cfg() == dict(actual, roam_beacon_req_interval=1750),
+                "A5 real init reload applies valid UCI without replacing process",
+                rc=p.returncode, stderr=p.stderr)
+        p = reload(dict(base, roam_beacon_req_interval="abc"))
+        require(p.returncode == 2 and proc.poll() is None
+                and cfg() == dict(actual, roam_beacon_req_interval=1750),
+                "A5 malformed UCI reload rejected before RPC and preserves live snapshot",
+                rc=p.returncode, stderr=p.stderr)
+    finally:
+        stop(proc)
+    print("PASS: managed startup rejects invalid config before operational registration", flush=True)
+
+def uci_profile_tests():
+    fixture, env = uci_fixture_env()
+    base = dict(local_mode=1, syslog=0, aggressiveness=0, probe_steering=0,
+                assoc_steering=0, min_snr=0, load_kick_enabled=0,
+                roam_scan_snr=0, roam_trigger_snr=0, band_steering_interval=0,
+                link_measurement_interval=0, suppress_btm_query_replies=1,
+                target_measurement_enabled=0, roam_beacon_req_interval=1500,
+                reassociation_delay=17)
+
+    def load(values, expect_ok=True):
+        # Ubuntu /bin/sh is dash; pinned jshn uses [[, let and ${x//...}.
+        # bash supports these ash extensions in the native lab.
+        p = subprocess.run(["bash", str(fixture)], env={
+            **env, **{"UCI_" + k: str(v) for k, v in values.items()}
+        }, capture_output=True, text=True, timeout=10)
+        assert p.returncode == 0, p.stderr
+        payload = json.loads(p.stdout)
+        require(payload["interfaces"] == ["lab0"] and payload["ssid_list"] == ["lab-ssid"]
+                and payload["aggressiveness_mac_list"] == [],
+                "init shell fixture interface and list serialization", payload=payload)
+        for k, v in values.items():
+            require(k in payload and payload[k] == v, "init shell scalar mapping " + k)
+        if not expect_ok:
+            before = cfg()
+            rpc("set_config", payload, expect_ok=False)
+            require(cfg() == before, "invalid UCI Beacon interval rejected atomically")
+            return before
+        rpc("set_config", payload)
+        actual = cfg()
+        for k, v in values.items():
+            require(actual[k] == v, "init payload ubus round trip " + k)
+        return actual
+
+    load(base)
+    load(dict(base, target_measurement_enabled=1, suppress_btm_query_replies=0,
+              roam_beacon_req_interval=0, reassociation_delay=30))
+    omitted = {k: v for k, v in base.items() if k not in
+               ("target_measurement_enabled", "suppress_btm_query_replies",
+                "roam_beacon_req_interval", "reassociation_delay")}
+    actual = load(omitted)
+    require(not actual["target_measurement_enabled"] and not actual["suppress_btm_query_replies"]
+            and actual["roam_beacon_req_interval"] == 2000 and actual["reassociation_delay"] == 30,
+            "omitted UCI fields restore daemon defaults")
+    for value in (-1, 2147483648, 4294967295):
+        load(dict(base, roam_beacon_req_interval=value), expect_ok=False)
+    print("PASS: init shell UCI fixture to real jshn and private ubus round trip", flush=True)
+
 def candidate_tests():
     c = cfg()
     require(c["aggressiveness"] == 1 and c["band_steering_interval"] == 0
             and c["roam_scan_snr"] == 0, "candidate safe defaults", config=c)
+    require(not c["suppress_btm_query_replies"], "BTM suppression defaults off")
     before = seed()
+    rpc("update_config", {"suppress_btm_query_replies": True})
+    require(cfg() == dict(before, suppress_btm_query_replies=True), "BTM suppression partial update round trip")
+    rpc("update_config", {"suppress_btm_query_replies": "invalid"}, expect_ok=False)
+    require(cfg() == dict(before, suppress_btm_query_replies=True), "invalid BTM suppression update atomic")
+    rpc("update_config", {"suppress_btm_query_replies": False})
+    require(cfg() == before, "BTM suppression opt-out preserves config")
+    # A2: zero is full scan; positive delays must fit the signed uloop API.
+    for value in (0, 1, 1500, 2000, 2147483647):
+        rpc("update_config", {"roam_beacon_req_interval": value})
+        require(cfg() == dict(before, roam_beacon_req_interval=value),
+                "Beacon interval valid boundary", value=value)
+    rpc("update_config", {"roam_beacon_req_interval": before["roam_beacon_req_interval"]})
+    for method in ("update_config", "set_config"):
+        for value in (2147483648, 4294967295, -1):
+            rpc(method, {"roam_beacon_req_interval": value, "debug_level": 3},
+                expect_ok=False)
+            require(cfg() == before, "invalid Beacon interval rejected atomically",
+                    method=method, value=value)
+    print("PASS: Beacon interval signed timer bounds and atomic rejection", flush=True)
     d = rpc("get_diagnostics")
-    require(d["version"] == "0.2.0-r21" and d["schema_version"] == 1
+    require(d["version"] == "0.2.0-r24" and d["schema_version"] == 1
             and d["history_capacity"] == 128 and d["history"] == []
             and d["clients"] == [] and all(v == 0 for v in d["counters"].values()),
             "diagnostic schema and empty state", diagnostics=d)
@@ -147,7 +326,7 @@ def candidate_tests():
     rpc("set_config", {"local_mode": True, "ssid_list": ["bad"], "aggressiveness": 99}, expect_ok=False)
     require(cfg() == expected, "invalid full reset does not mutate existing config")
     p = subprocess.run([str(work / "duplicate"), str(socket)], capture_output=True, text=True, timeout=5)
-    require(p.returncode == 0, "binary duplicate config and telemetry RPCs rejected", stdout=p.stdout, stderr=p.stderr)
+    require(p.returncode == 0, "binary duplicate config, telemetry and invalid Beacon interval RPCs rejected", stdout=p.stdout, stderr=p.stderr)
     require(cfg() == expected, "duplicate rejection leaves config unchanged")
     rpc("update_config", {"ssid_list": [], "aggressiveness_mac_list": [], "event_log_types": []})
     after = cfg()
@@ -158,8 +337,10 @@ def candidate_tests():
         after.pop(key, None)
     require(after == expected, "clearing lists preserves other fields")
     seed()
+    rpc("update_config", {"suppress_btm_query_replies": True})
     rpc("set_config", {"local_mode": True, "syslog": False})
     c = cfg()
+    require(not c["suppress_btm_query_replies"], "full replacement restores default BTM replies")
     require(c["aggressiveness"] == 1 and c["band_steering_interval"] == 0
             and not c.get("ssid_list") and not c.get("aggressiveness_mac_list"),
             "full replacement resets omitted scalars and owned lists", config=c)
@@ -167,6 +348,7 @@ def candidate_tests():
         rpc("set_config", {"local_mode": True, "syslog": False,
                            "ssid_list": ["repeat"], "aggressiveness_mac_list": ["02:00:00:00:00:01,2"]})
     require(cfg().get("ssid_list") == ["repeat"], "repeated full resets remain responsive")
+    uci_profile_tests()
 
 for name, test in [("baseline", baseline_tests), ("candidate", candidate_tests)]:
     broker = daemon = None
@@ -175,6 +357,8 @@ for name, test in [("baseline", baseline_tests), ("candidate", candidate_tests)]
             broker = subprocess.Popen([str(ubusd), "-A", str(work / "acl"), "-s", str(socket)],
                                       stdout=blog, stderr=subprocess.STDOUT)
             ready(broker, [str(ubus), "-s", str(socket), "-t", "1", "list"])
+            if name == "candidate":
+                managed_startup_tests(dlog)
             daemon = subprocess.Popen([str(work / f"{name}-build/usteerd")], stdout=dlog, stderr=subprocess.STDOUT)
             ready(daemon, [str(ubus), "-s", str(socket), "-t", "1", "call", "usteer", "get_config"])
             test()

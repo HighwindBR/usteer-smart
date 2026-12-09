@@ -49,6 +49,15 @@ usteer_local_node_state_reset(struct usteer_local_node *ln)
 	ln->req_state = REQ_IDLE;
 }
 
+/* Invalidate without freeing entries: a synchronous ubus call may be
+ * traversing the query list when configuration is updated. */
+static uint64_t btm_config_generation;
+
+void usteer_local_node_invalidate_btm_queries(void)
+{
+	btm_config_generation++;
+}
+
 static void
 usteer_local_node_pending_bss_tm_free(struct usteer_local_node *ln)
 {
@@ -126,6 +135,9 @@ usteer_handle_bss_tm_query(struct usteer_local_node *ln, struct blob_attr *msg)
 	unsigned int count = 0;
 	uint8_t *sta_addr;
 
+	if (config.suppress_btm_query_replies)
+		return 0;
+
 	if (!msg || !usteer_parse_fields(policy, __BSS_TM_QUERY_MAX, tb, blob_data(msg), blob_len(msg)))
 		return 0;
 
@@ -136,7 +148,8 @@ usteer_handle_bss_tm_query(struct usteer_local_node *ln, struct blob_attr *msg)
 	if (!sta_addr)
 		return 0;
 	list_for_each_entry(pending, &ln->bss_tm_queries, list) {
-		if (!memcmp(pending->sta_addr, sta_addr, 6) &&
+		if (pending->config_generation == btm_config_generation &&
+		    !memcmp(pending->sta_addr, sta_addr, 6) &&
 		    pending->dialog_token == blobmsg_get_u8(tb[BSS_TM_QUERY_DIALOG_TOKEN]))
 			return 1; /* Same pending query: do not enqueue twice. */
 		if (++count >= USTEER_BTM_QUERY_LIMIT)
@@ -146,6 +159,7 @@ usteer_handle_bss_tm_query(struct usteer_local_node *ln, struct blob_attr *msg)
 	if (!query)
 		return 0;
 	query->dialog_token = blobmsg_get_u8(tb[BSS_TM_QUERY_DIALOG_TOKEN]);
+	query->config_generation = btm_config_generation;
 	memcpy(query->sta_addr, sta_addr, 6);
 
 	list_add(&query->list, &ln->bss_tm_queries);
@@ -195,8 +209,8 @@ usteer_handle_bss_tm_response(struct usteer_local_node *ln, struct blob_attr *ms
 	usteer_diag_record(si, DIAG_RESPONSE, si->bss_transition_response.status_code);
 
 	if (si->bss_transition_response.status_code && si->kick_time && si->sta->aggressiveness) {
-		/* Cancel imminent kick in case BSS transition was rejected */
-		si->kick_time = 0;
+		/* Revoke the entire pending authorization on BTM refusal. */
+		usteer_pending_kick_cancel(si);
 		MSG(VERBOSE, "Kick canceled because transition rejected by station " MAC_ADDR_FMT "\n", MAC_ADDR_DATA(si->sta->addr));
 	}
 
@@ -852,6 +866,12 @@ usteer_local_node_process_bss_tm_queries(struct uloop_timeout *timeout)
 	validity_period = usteer_btm_validity(usteer_local_node_get_beacon_interval(ln));
 
 	list_for_each_entry_safe(query, tmp, &ln->bss_tm_queries, list) {
+		/* Also check at dispatch: config may change after enqueue or
+		 * during a preceding synchronous RPC. */
+		if (config.suppress_btm_query_replies)
+			break;
+		if (query->config_generation != btm_config_generation)
+			continue;
 		sta = usteer_sta_get(query->sta_addr, false);
 		if (!sta)
 			continue;
@@ -991,29 +1011,37 @@ usteer_local_node_get_beacon_interval(struct usteer_local_node *ln)
 	return ln->beacon_interval;
 }
 
+void config_commit_node_up_script(char *script)
+{
+	struct usteer_node *node;
+
+	if ((!script && !node_up_script) ||
+	    (script && node_up_script && !strcmp(script, node_up_script))) {
+		free(script);
+		return;
+	}
+	free(node_up_script);
+	node_up_script = script;
+	if (!node_up_script)
+		return;
+	for_each_local_node(node)
+		usteer_node_run_update_script(node);
+}
+
 void config_set_node_up_script(struct blob_attr *data)
 {
 	const char *val;
-	struct usteer_node *node;
+	char *copy = NULL;
 
 	if (!data)
 		return;
-
 	val = blobmsg_get_string(data);
-	if (node_up_script && !strcmp(val, node_up_script))
-		return;
-
-	free(node_up_script);
-
-	if (!strlen(val)) {
-		node_up_script = NULL;
-		return;
+	if (*val) {
+		copy = strdup(val);
+		if (!copy)
+			return;
 	}
-
-	node_up_script = strdup(val);
-
-	for_each_local_node(node)
-		usteer_node_run_update_script(node);
+	config_commit_node_up_script(copy);
 }
 
 void config_get_node_up_script(struct blob_buf *buf)
@@ -1024,19 +1052,26 @@ void config_get_node_up_script(struct blob_buf *buf)
 	blobmsg_add_string(buf, "node_up_script", node_up_script);
 }
 
-void config_set_ssid_list(struct blob_attr *data)
+void config_commit_ssid_list(struct blob_attr *value)
 {
 	struct usteer_local_node *ln;
 
 	free(config.ssid_list);
-
-	if (data && blobmsg_len(data))
-		config.ssid_list = blob_memdup(data);
-	else
-		config.ssid_list = NULL;
-
+	config.ssid_list = value;
 	avl_for_each_element(&local_nodes, ln, node.avl)
 		usteer_check_node_enabled(ln);
+}
+
+void config_set_ssid_list(struct blob_attr *data)
+{
+	struct blob_attr *copy = NULL;
+
+	if (data && blobmsg_len(data)) {
+		copy = blob_memdup(data);
+		if (!copy)
+			return;
+	}
+	config_commit_ssid_list(copy);
 }
 
 void config_get_ssid_list(struct blob_buf *buf)
@@ -1045,14 +1080,22 @@ void config_get_ssid_list(struct blob_buf *buf)
 		blobmsg_add_blob(buf, config.ssid_list);
 }
 
-void config_set_aggressiveness_mac_list(struct blob_attr *data)
+void config_commit_aggressiveness_mac_list(struct blob_attr *value)
 {
 	free(config.aggressiveness_mac_list);
+	config.aggressiveness_mac_list = value;
+}
 
-	if (data && blobmsg_len(data))
-		config.aggressiveness_mac_list = blob_memdup(data);
-	else
-		config.aggressiveness_mac_list = NULL;
+void config_set_aggressiveness_mac_list(struct blob_attr *data)
+{
+	struct blob_attr *copy = NULL;
+
+	if (data && blobmsg_len(data)) {
+		copy = blob_memdup(data);
+		if (!copy)
+			return;
+	}
+	config_commit_aggressiveness_mac_list(copy);
 }
 
 void config_get_aggressiveness_mac_list(struct blob_buf *buf)

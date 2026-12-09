@@ -6,6 +6,94 @@
 #include <stdio.h>
 
 static bool fail_alloc, fail_realloc;
+static unsigned int btm_reply_calls;
+static uint8_t btm_reply_token;
+static unsigned int kick_calls, link_calls, band_calls;
+static unsigned int directed_calls, directed_change;
+static struct usteer_node *expected_target;
+void __wrap_usteer_ubus_kick_client(struct sta_info *si, uint32_t reason)
+{
+	(void)si; (void)reason;
+	kick_calls++;
+}
+int __wrap_usteer_ubus_trigger_link_measurement(struct sta_info *si)
+{
+	(void)si;
+	link_calls++;
+	return 0;
+}
+int __wrap_usteer_ubus_band_steering_request(struct sta_info *si,
+		uint8_t dialog_token, bool disassoc_imminent, uint32_t disassoc_timer,
+		bool abridged, uint8_t validity_period)
+{
+	(void)si; (void)dialog_token; (void)disassoc_imminent;
+	(void)disassoc_timer; (void)abridged; (void)validity_period;
+	band_calls++;
+	return 0;
+}
+bool __real_usteer_check_request(struct sta_info *si, enum usteer_event_type type);
+
+/* Only intercept final BTM helper call; exercise real receive and dispatch. */
+int __wrap_usteer_ubus_bss_transition_request(struct sta_info *si,
+		uint8_t dialog_token, bool disassoc_imminent,
+		uint32_t disassoc_timer, bool abridged,
+		uint8_t validity_period, struct usteer_node *target_node)
+{
+	assert(si && si->connected == STA_CONNECTED);
+	if (target_node) {
+		assert(target_node == expected_target && dialog_token == 1);
+		assert(abridged && validity_period);
+		assert(disassoc_imminent == (si->sta->aggressiveness >= 2));
+		assert((disassoc_timer != 0) == (si->sta->aggressiveness >= 3));
+		directed_calls++;
+		if (directed_change == 1)
+			si->sta->aggressiveness = 4;
+		else if (directed_change == 2)
+			usteer_policy_config_generation += 2;
+		else if (directed_change == 3)
+			config.roam_scan_snr = config.roam_trigger_snr = 0;
+		directed_change = 0;
+		return 0;
+	}
+	assert(!disassoc_imminent && !disassoc_timer && abridged);
+	assert(validity_period && !target_node);
+	btm_reply_calls++;
+	btm_reply_token = dialog_token;
+	return 0;
+}
+
+/* Intercept only the final radio RPC, keeping the production queue,
+ * scheduler, monotonic clock and uloop callbacks in the test. */
+static unsigned int beacon_calls, beacon_stop_at;
+static int beacon_channels[8], beacon_result;
+static uint64_t beacon_times[8];
+int __wrap_usteer_ubus_beacon_request(struct sta *sta,
+				     struct usteer_beacon_request *request)
+{
+	(void)sta;
+	assert(beacon_calls < ARRAY_SIZE(beacon_channels));
+	beacon_channels[beacon_calls] = request->channel;
+	usteer_update_time();
+	beacon_times[beacon_calls++] = current_time;
+	if (beacon_calls == beacon_stop_at)
+		uloop_end();
+	return beacon_result;
+}
+
+static void beacon_watchdog(struct uloop_timeout *t)
+{
+	(void)t;
+	uloop_end();
+}
+
+static void beacon_run(unsigned int stop_at, int watchdog_ms)
+{
+	struct uloop_timeout watchdog = { .cb = beacon_watchdog };
+	beacon_stop_at = stop_at;
+	assert(!uloop_timeout_set(&watchdog, watchdog_ms));
+	uloop_run();
+	uloop_timeout_cancel(&watchdog);
+}
 void *__real_realloc(void *p, size_t n);
 void *__wrap_realloc(void *p, size_t n)
 {
@@ -265,6 +353,242 @@ int main(void)
 	}
 	assert(!si->rrm && !si->bss_transition && usteer_timeout_isset(&si->timeout));
 
+	/* Staging-only lifecycle regression: a delayed Beacon request belongs to
+	 * the association that queued it. Seed the real STA queue, then exercise
+	 * the real disconnect function. No RF or hostapd RPC is involved. */
+	{
+		struct usteer_beacon_request *pending = calloc(1, sizeof(*pending));
+		assert(pending);
+		ln.obj_id = 123;
+		pending->obj_id = ln.obj_id;
+		pending->channel = 11;
+		pending->op_class = 81;
+		strcpy(pending->ssid, "lab");
+		si->connected = STA_CONNECTED;
+		si->rrm = 0x71;
+		list_add_tail(&pending->list, &sta->beacon_requests);
+		sta->beacon_request_time = current_time + 2000;
+		usteer_sta_disconnected(si);
+		assert(list_empty(&sta->beacon_requests));
+		assert(sta->beacon_request_time == 0);
+		puts("PASS: disconnect clears delayed Beacon requests for the source association");
+	}
+
+	/* Check isolation across two local BSS records and cleanup when only
+	 * one STA-info entry is removed, not the entire station. */
+	{
+		struct usteer_local_node other = {};
+		struct sta_info *other_si;
+		struct usteer_beacon_request *first, *second;
+		uint64_t scheduled = current_time + 2000;
+
+		other.obj_id = 456;
+		other.node.avl.key = "hostapd.other";
+		other.node.freq = 5745;
+		other.node.bssid[5] = 2;
+		INIT_LIST_HEAD(&other.node.sta_info);
+		INIT_LIST_HEAD(&other.node.measurements);
+		other_si = usteer_sta_info_get(sta, &other.node, &create);
+		assert(other_si && create);
+		other_si->connected = STA_CONNECTED;
+		si->connected = STA_CONNECTED;
+		first = calloc(1, sizeof(*first));
+		second = calloc(1, sizeof(*second));
+		assert(first && second);
+		first->obj_id = ln.obj_id;
+		second->obj_id = other.obj_id;
+		list_add_tail(&first->list, &sta->beacon_requests);
+		list_add_tail(&second->list, &sta->beacon_requests);
+		sta->beacon_request_time = scheduled;
+
+		usteer_sta_disconnected(si);
+		assert(!list_empty(&sta->beacon_requests));
+		assert(sta->beacon_requests.next == &second->list);
+		assert(sta->beacon_requests.prev == &second->list);
+		assert(sta->beacon_request_time == scheduled);
+		/* Repeated disconnect must not affect the remaining source. */
+		usteer_sta_disconnected(si);
+		assert(sta->beacon_requests.next == &second->list);
+		assert(sta->beacon_request_time == scheduled);
+
+		usteer_sta_node_cleanup(&other.node);
+		assert(usteer_sta_get(mac, false) == sta);
+		assert(list_empty(&sta->beacon_requests));
+		assert(!sta->beacon_request_time);
+		puts("PASS: source-specific Beacon cancellation and node cleanup");
+	}
+
+	/* Exercise the actual enqueue path (no hostapd RPC or timer dispatch).
+	 * A changed AP generation/capability must not block fresh scans. */
+	{
+		struct usteer_beacon_request *pending;
+		uint64_t old_context;
+		ln.node.channel = 11;
+		ln.node.op_class = 81;
+		strcpy(ln.node.ssid, "lab");
+		usteer_telemetry_context_changed(&ln.node);
+		assert(!avl_insert(&local_nodes, &ln.node.avl));
+		si->connected = STA_CONNECTED;
+		usteer_sta_info_update_timeout(si, 0);
+		si->rrm = 0x60;
+		config.roam_beacon_req_interval = 2000;
+
+		usteer_policy_trigger_client_scan(si);
+		assert(!list_empty(&sta->beacon_requests));
+		pending = list_first_entry(&sta->beacon_requests,
+					   struct usteer_beacon_request, list);
+		assert(pending->mode == BEACON_MEASUREMENT_ACTIVE);
+		assert(pending->association_epoch == si->association_epoch);
+		assert(pending->source_context == ln.node.telemetry_context);
+		old_context = pending->source_context;
+		usteer_policy_trigger_client_scan(si);
+		assert(sta->beacon_requests.next == &pending->list);
+		assert(sta->beacon_requests.prev == &pending->list);
+
+		/* Real status callback changes SSID but not hostapd object ID. */
+		blob_buf_init(&msg, 0);
+		blobmsg_add_string(&msg, "ssid", "lab-new");
+		usteer_local_node_status_cb(&ln.req, 0, msg.head);
+		blob_buf_free(&msg);
+		assert(ln.node.telemetry_context != old_context);
+		usteer_policy_trigger_client_scan(si);
+		assert(!list_empty(&sta->beacon_requests));
+		pending = list_first_entry(&sta->beacon_requests,
+					   struct usteer_beacon_request, list);
+		assert(pending->source_context == ln.node.telemetry_context);
+		assert(!strcmp(pending->ssid, "lab-new"));
+
+		/* Capability loss invalidates the active request; table fallback
+		 * may enqueue again without waiting for the obsolete deadline. */
+		si->rrm = 0x40;
+		usteer_policy_trigger_client_scan(si);
+		assert(!list_empty(&sta->beacon_requests));
+		pending = list_first_entry(&sta->beacon_requests,
+					   struct usteer_beacon_request, list);
+		assert(pending->mode == BEACON_MEASUREMENT_TABLE);
+
+		/* Model a changed observed association generation without eager
+		 * cancellation, verifying the independent pruning guard. */
+		si->association_epoch++;
+		usteer_policy_trigger_client_scan(si);
+		assert(!list_empty(&sta->beacon_requests));
+		pending = list_first_entry(&sta->beacon_requests,
+					   struct usteer_beacon_request, list);
+		assert(pending->association_epoch == si->association_epoch);
+		si->rrm = 0;
+		usteer_policy_trigger_client_scan(si);
+		assert(list_empty(&sta->beacon_requests));
+		assert(!sta->beacon_request_time);
+		avl_delete(&local_nodes, &ln.node.avl);
+		usteer_sta_disconnected(si);
+		puts("PASS: Beacon enqueue context, SSID, epoch and capability revalidation");
+	}
+
+	/* Real timer callback and actual enqueue: two unique channel tuples,
+	 * a duplicate AP, and an incomplete target excluded from the queue. */
+	{
+		struct usteer_local_node target = {}, duplicate = {}, unknown = {};
+		struct usteer_beacon_request *pending;
+		unsigned int queued = 0;
+		uint64_t first_due;
+
+		ln.node.channel = 11;
+		ln.node.op_class = 81;
+		strcpy(ln.node.ssid, "lab");
+		usteer_telemetry_context_changed(&ln.node);
+		target.node.avl.key = "hostapd.target";
+		target.node.channel = 36;
+		target.node.op_class = 115;
+		strcpy(target.node.ssid, "lab");
+		duplicate.node.avl.key = "hostapd.duplicate";
+		duplicate.node.channel = 36;
+		duplicate.node.op_class = 115;
+		strcpy(duplicate.node.ssid, "lab");
+		unknown.node.avl.key = "hostapd.unknown";
+		strcpy(unknown.node.ssid, "lab");
+		assert(!avl_insert(&local_nodes, &ln.node.avl));
+		assert(!avl_insert(&local_nodes, &target.node.avl));
+		assert(!avl_insert(&local_nodes, &duplicate.node.avl));
+		assert(!avl_insert(&local_nodes, &unknown.node.avl));
+		si->connected = STA_CONNECTED;
+		usteer_sta_info_update_timeout(si, 0);
+		si->rrm = 0x20;
+		config.roam_beacon_req_interval = 40;
+
+		usteer_policy_trigger_client_scan(si);
+		list_for_each_entry(pending, &sta->beacon_requests, list)
+			queued++;
+		assert(queued == 2);
+		beacon_calls = 0;
+		beacon_result = UBUS_STATUS_TIMEOUT;
+		beacon_run(1, 1000);
+		assert(beacon_calls == 1);
+		assert(!list_empty(&sta->beacon_requests));
+		first_due = sta->beacon_request_time;
+		assert(first_due >= beacon_times[0] + 40);
+		beacon_result = 0;
+		beacon_run(2, 1000);
+		assert(beacon_calls == 2);
+		assert(beacon_times[1] >= first_due);
+		assert(beacon_channels[0] != beacon_channels[1]);
+		assert(list_empty(&sta->beacon_requests));
+		assert(!sta->beacon_request_time);
+
+		/* Remove one of two APs advertising the same tuple; it survives. */
+		usteer_policy_trigger_client_scan(si);
+		avl_delete(&local_nodes, &duplicate.node.avl);
+		beacon_calls = 0;
+		beacon_run(2, 1000);
+		assert(beacon_calls == 2 && list_empty(&sta->beacon_requests));
+
+		/* A target channel change after enqueue must not send the old
+		 * tuple, even with the source context still valid. */
+		usteer_policy_trigger_client_scan(si);
+		target.node.channel = 44;
+		beacon_calls = 0;
+		beacon_run(2, 160);
+		assert(beacon_calls == 1 && beacon_channels[0] == 11);
+		assert(list_empty(&sta->beacon_requests));
+
+		/* Fresh scan discovers the new tuple; invalid source epoch
+		 * before the timer fires must suppress every outgoing RPC. */
+		usteer_policy_trigger_client_scan(si);
+		queued = 0;
+		list_for_each_entry(pending, &sta->beacon_requests, list) {
+			assert(pending->channel == 11 || pending->channel == 44);
+			queued++;
+		}
+		assert(queued == 2);
+		si->association_epoch++;
+		beacon_calls = 0;
+		beacon_run(1, 160);
+		assert(!beacon_calls && list_empty(&sta->beacon_requests));
+		assert(!sta->beacon_request_time);
+
+		/* Model the accepted config callback's disable/re-enable
+		 * invalidation before the original timer gets a turn. */
+		usteer_policy_trigger_client_scan(si);
+		assert(!list_empty(&sta->beacon_requests));
+		usteer_policy_invalidate_beacon_requests();
+		beacon_calls = 0;
+		beacon_run(1, 160);
+		assert(!beacon_calls && list_empty(&sta->beacon_requests));
+		usteer_policy_trigger_client_scan(si);
+		beacon_run(2, 1000);
+		assert(beacon_calls == 2 && list_empty(&sta->beacon_requests));
+		puts("PASS: Beacon config invalidation prevents stale work resurrection");
+
+		avl_delete(&local_nodes, &unknown.node.avl);
+		avl_delete(&local_nodes, &target.node.avl);
+		avl_delete(&local_nodes, &ln.node.avl);
+		usteer_sta_disconnected(si);
+		puts("PASS: real Beacon timer pacing, failed RPC progress, channel deduplication and stale dispatch rejection");
+	}
+
+
+
+
+
 	blob_buf_init(&msg, 0);
 	blobmsg_add_string(&msg, "address", "invalid");
 	blobmsg_add_u8(&msg, "dialog-token", 1);
@@ -287,6 +611,320 @@ int main(void)
 	assert(!usteer_handle_bss_tm_query(&ln, msg.head));
 	assert(list_empty(&ln.bss_tm_queries));
 	blob_buf_free(&msg);
+
+	/* Strict observation-profile contract: a queued client-initiated BTM
+	 * reply must not transmit after switching to passive settings.
+	 * Positive control demonstrates the ordinary solicited reply path. */
+	{
+		struct usteer_config saved = config;
+		uint32_t saved_aggression = sta->aggressiveness;
+		ln.bss_tm_queries_timeout.cb = usteer_local_node_process_bss_tm_queries;
+		si->connected = STA_CONNECTED;
+		si->bss_transition = true;
+		usteer_sta_info_update_timeout(si, 0);
+		config.aggressiveness = sta->aggressiveness = 0;
+		config.suppress_btm_query_replies = false;
+		btm_reply_calls = 0;
+		blob_buf_init(&msg, 0);
+		blobmsg_add_string(&msg, "address", "02:00:00:00:00:01");
+		blobmsg_add_u8(&msg, "dialog-token", 91);
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		assert(btm_reply_calls == 1 && btm_reply_token == 91);
+		assert(list_empty(&ln.bss_tm_queries));
+
+		blob_buf_init(&msg, 0);
+		blobmsg_add_string(&msg, "address", "02:00:00:00:00:01");
+		blobmsg_add_u8(&msg, "dialog-token", 92);
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		config.aggressiveness = sta->aggressiveness = 0;
+		config.aggressiveness_mac_list = NULL;
+		config.probe_steering = config.assoc_steering = false;
+		config.band_steering_interval = 0;
+		config.min_snr = 0;
+		config.load_kick_enabled = false;
+		config.roam_scan_snr = config.roam_trigger_snr = 0;
+		config.link_measurement_interval = 0;
+		config.target_measurement_enabled = false;
+		config.local_mode = true;
+		config.suppress_btm_query_replies = true;
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		puts("PASS: normal solicited BTM reply positive control");
+		fflush(stdout);
+		assert(btm_reply_calls == 1);
+		assert(list_empty(&ln.bss_tm_queries));
+
+		/* Fresh query in passive settings must also produce no reply. */
+		blob_buf_init(&msg, 0);
+		blobmsg_add_string(&msg, "address", "02:00:00:00:00:01");
+		blobmsg_add_u8(&msg, "dialog-token", 93);
+		assert(!usteer_handle_bss_tm_query(&ln, msg.head));
+		assert(!ln.bss_tm_queries_timeout.pending);
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		assert(btm_reply_calls == 1 && list_empty(&ln.bss_tm_queries));
+		/* Explicit opt-out restores ordinary solicited behavior even at
+		 * aggressiveness zero; suppression is not implicit in that level. */
+		config.suppress_btm_query_replies = false;
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		assert(btm_reply_calls == 2 && btm_reply_token == 93);
+		assert(list_empty(&ln.bss_tm_queries));
+
+		/* Accepted suppression followed by opt-out before dispatch:
+		 * old generation must stay invalid. A fresh same-token query
+		 * must not be deduplicated against the stale entry. */
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		config.suppress_btm_query_replies = true;
+		usteer_local_node_invalidate_btm_queries();
+		config.suppress_btm_query_replies = false;
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		assert(btm_reply_calls == 3 && btm_reply_token == 93);
+		assert(list_empty(&ln.bss_tm_queries));
+		/* No replacement query: toggling off cannot revive old work. */
+		assert(usteer_handle_bss_tm_query(&ln, msg.head));
+		config.suppress_btm_query_replies = true;
+		usteer_local_node_invalidate_btm_queries();
+		config.suppress_btm_query_replies = false;
+		uloop_timeout_cancel(&ln.bss_tm_queries_timeout);
+		usteer_local_node_process_bss_tm_queries(&ln.bss_tm_queries_timeout);
+		assert(btm_reply_calls == 3 && list_empty(&ln.bss_tm_queries));
+		puts("PASS: BTM config generation prevents stale work resurrection");
+		blob_buf_free(&msg);
+		config = saved;
+		sta->aggressiveness = saved_aggression;
+		usteer_sta_disconnected(si);
+		puts("PASS: strict observation profile suppresses queued and fresh BTM replies");
+	}
+
+	/* Real effective-aggression reload and policy cycle; only final action
+	 * helpers intercepted. No live ubus or RF. */
+	{
+		struct usteer_config saved = config;
+		struct blob_buf overrides = {};
+		static const struct blobmsg_policy array = {
+			.name = "overrides", .type = BLOBMSG_TYPE_ARRAY,
+		};
+		struct blob_attr *values = NULL;
+		void *a;
+		uint64_t request_id = 123;
+
+		config.aggressiveness_mac_list = NULL;
+		config.aggressiveness = 0;
+		config.probe_steering = config.assoc_steering = false;
+		config.min_snr = 0;
+		config.load_kick_enabled = false;
+		config.roam_scan_snr = config.roam_trigger_snr = 0;
+		config.band_steering_interval = config.link_measurement_interval = 0;
+		config.target_measurement_enabled = false;
+		config.local_mode = config.suppress_btm_query_replies = true;
+		config.local_sta_update = 1000;
+		si->connected = STA_CONNECTED;
+		si->signal = -85;
+		si->rrm = 0x71;
+		si->bss_transition = true;
+		si->below_min_snr = 100;
+		usteer_sta_info_update_timeout(si, 0);
+		usteer_sta_load_each_aggressiveness();
+		assert(!sta->aggressiveness);
+		assert(__real_usteer_check_request(si, EVENT_TYPE_PROBE));
+		assert(__real_usteer_check_request(si, EVENT_TYPE_ASSOC));
+		assert(__real_usteer_check_request(si, EVENT_TYPE_AUTH));
+		kick_calls = link_calls = band_calls = beacon_calls = btm_reply_calls = 0;
+		usteer_local_node_kick(&ln);
+		usteer_band_steering_perform_steer(&ln);
+		usteer_local_node_request_link_measurement(&ln);
+		assert(usteer_ubus_target_measurement(si, &ln.node, &request_id) ==
+		       UBUS_STATUS_PERMISSION_DENIED && !request_id);
+		assert(!kick_calls && !link_calls && !band_calls &&
+		       !beacon_calls && !btm_reply_calls);
+		puts("PASS: passive profile request and periodic action matrix");
+
+		/* Per-MAC override takes precedence over global zero. Clear it
+		 * using the real setter, then re-enable before any policy cycle. */
+		assert(!blob_buf_init(&overrides, 0));
+		a = blobmsg_open_array(&overrides, "overrides");
+		assert(a);
+		assert(!blobmsg_add_string(&overrides, NULL, "02:00:00:00:00:01,4"));
+		blobmsg_close_array(&overrides, a);
+		assert(!blobmsg_parse(&array, 1, &values, blob_data(overrides.head),
+				      blob_len(overrides.head)) && values);
+		config_set_aggressiveness_mac_list(values);
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 4);
+		usteer_update_time();
+		config.band_steering_interval = 1000;
+		si->kick_time = current_time;
+		si->kick_origin = USTEER_KICK_BAND;
+		config_set_aggressiveness_mac_list(NULL);
+		usteer_sta_load_each_aggressiveness();
+		assert(!sta->aggressiveness);
+		config.aggressiveness = 4;
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 4);
+		usteer_local_node_kick(&ln);
+		fflush(stdout);
+		assert(!kick_calls && !si->kick_time);
+		puts("PASS: pending kick cannot resurrect across effective aggression changes");
+
+		/* Preserve a legitimately scheduled kick if effective level
+		 * remains four, including when an override masks a global change. */
+		si->kick_time = current_time + 10000;
+		si->kick_origin = USTEER_KICK_BAND;
+		uint64_t scheduled = si->kick_time;
+		usteer_sta_load_each_aggressiveness();
+		assert(si->kick_time == scheduled);
+		config_set_aggressiveness_mac_list(values);
+		config.aggressiveness = 3;
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 4 && si->kick_time == scheduled);
+		config_set_aggressiveness_mac_list(NULL);
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 3 && !si->kick_time);
+		config.aggressiveness = 4;
+		usteer_sta_load_each_aggressiveness();
+		assert(!si->kick_time);
+		/* Positive control: a fresh eligible kick is still dispatched. */
+		si->kick_time = current_time;
+		si->kick_origin = USTEER_KICK_BAND;
+		usteer_local_node_kick(&ln);
+		assert(kick_calls == 1);
+		usteer_pending_kick_cancel(si);
+		config.band_steering_interval = 0;
+		puts("PASS: kick cancellation respects effective level and preserves fresh active policy");
+
+		/* Directed roaming reaches actual policy state machine with a
+		 * synthetic eligible candidate; final hostapd helper intercepted. */
+		struct usteer_node target = { .freq = 5745, .noise = -95 };
+		struct sta_info candidate = { .sta = sta, .node = &target, .signal = -50 };
+		target.avl.key = "hostapd.directed-lab";
+		strcpy(target.ssid, ln.node.ssid);
+		target.rrm_nr = overrides.head; /* non-NULL; mock never reads payload */
+		expected_target = &target;
+		list_add_tail(&candidate.list, &sta->nodes);
+		config.band_steering_min_snr = -60;
+		config.signal_diff_threshold = 8;
+		config.seen_policy_timeout = 30000;
+		config.roam_scan_interval = 20000;
+		config.roam_trigger_interval = 0;
+		config.roam_kick_delay = 10000;
+		si->signal = -85;
+		si->roam_kick = 0;
+		si->bss_transition_response.timestamp = 0;
+		usteer_update_time();
+		si->connected_since = current_time - 100000;
+		directed_calls = 0;
+		for (unsigned int mode = 1; mode <= 4; mode++) {
+			config.roam_scan_snr = -70;
+			config.roam_trigger_snr = -75;
+			sta->aggressiveness = mode == 1 ? 1 : 4;
+			si->roam_transition_request_validity_end = 0;
+			si->roam_transition_start = 0;
+			si->roam_state = ROAM_TRIGGER_SCAN_DONE;
+			usteer_update_time();
+			si->roam_scan_start = current_time - 1000;
+			candidate.seen = current_time;
+			directed_change = mode == 4 ? 0 : mode;
+			usteer_local_node_kick(&ln);
+			assert(directed_calls == mode);
+			assert((si->kick_time != 0) == (mode == 4));
+			assert(si->roam_transition_request_validity_end > current_time);
+			assert(si->roam_state == ROAM_TRIGGER_IDLE);
+		}
+		assert(si->kick_origin == USTEER_KICK_ROAM);
+		uint64_t roam_deadline = si->kick_time;
+		config.band_steering_interval = 1000;
+		usteer_sta_load_each_aggressiveness();
+		config.band_steering_interval = 0;
+		usteer_sta_load_each_aggressiveness();
+		assert(si->kick_time == roam_deadline && si->kick_origin == USTEER_KICK_ROAM);
+
+		/* A3: the actual directed BTM above armed a delayed kick. A
+		 * retained MAC override must not keep that authorization alive
+		 * after roaming is disabled and re-enabled before a policy tick. */
+		config_set_aggressiveness_mac_list(values);
+		config.aggressiveness = 0;
+		config.roam_scan_snr = config.roam_trigger_snr = 0;
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 4);
+		config.roam_scan_snr = -70;
+		config.roam_trigger_snr = -75;
+		usteer_sta_load_each_aggressiveness();
+		assert(sta->aggressiveness == 4);
+		puts("A3: disable/re-enable directed roaming with retained MAC override");
+		fflush(stdout);
+		assert(!si->kick_time && si->kick_origin == USTEER_KICK_NONE);
+
+		/* Band origin: model an already-armed BTM deadline; real band
+		 * arming is verified separately in steering_policy.c. */
+		config.band_steering_interval = 1000;
+		si->kick_time = current_time + 10000;
+		si->kick_origin = USTEER_KICK_BAND;
+		uint64_t band_deadline = si->kick_time;
+		config.roam_scan_snr = config.roam_trigger_snr = 0;
+		usteer_sta_load_each_aggressiveness();
+		assert(si->kick_time == band_deadline && si->kick_origin == USTEER_KICK_BAND);
+		config.band_steering_interval = 0;
+		usteer_sta_load_each_aggressiveness();
+		config.band_steering_interval = 1000;
+		usteer_sta_load_each_aggressiveness();
+		assert(!si->kick_time && si->kick_origin == USTEER_KICK_NONE);
+
+		/* Dispatch must also fail closed if reload has not run. */
+		si->kick_time = current_time;
+		si->kick_origin = USTEER_KICK_BAND;
+		config.band_steering_interval = 0;
+		unsigned int previous_kicks = kick_calls;
+		usteer_local_node_kick(&ln);
+		assert(kick_calls == previous_kicks && !si->kick_time);
+		si->kick_time = current_time;
+		si->kick_origin = USTEER_KICK_ROAM;
+		usteer_local_node_kick(&ln);
+		assert(kick_calls == previous_kicks && !si->kick_time);
+		si->kick_time = current_time;
+		usteer_local_node_kick(&ln);
+		assert(kick_calls == previous_kicks && !si->kick_time);
+		puts("PASS: origin-specific kick cancellation, re-enable and dispatch guards");
+		/* Audit r22: a real refusal callback must clear both members
+		 * of the pending authorization; acceptance preserves them. */
+		struct blob_buf response = {};
+		for (unsigned int origin = USTEER_KICK_BAND; origin <= USTEER_KICK_ROAM; origin++) {
+			for (unsigned int status = 0; status <= 1; status++) {
+				uint64_t deadline = current_time + 10000;
+				si->kick_time = deadline;
+				si->kick_origin = origin;
+				assert(!blob_buf_init(&response, 0));
+				assert(!blobmsg_add_string(&response, "address", "02:00:00:00:00:01"));
+				assert(!blobmsg_add_u8(&response, "status-code", status));
+				usteer_handle_bss_tm_response(&ln, response.head);
+				assert(si->bss_transition_response.status_code == status);
+				if (!status) {
+					assert(si->kick_time == deadline && si->kick_origin == origin);
+				} else {
+					assert(!si->kick_time);
+					puts("A3 residual: rejected BTM clears kick origin");
+					fflush(stdout);
+					assert(si->kick_origin == USTEER_KICK_NONE);
+				}
+			}
+		}
+		blob_buf_free(&response);
+		puts("PASS: accepted BTM preserves pending authorization; refusal clears deadline and origin");
+		config_set_aggressiveness_mac_list(NULL);
+		usteer_pending_kick_cancel(si);
+		list_del(&candidate.list);
+		expected_target = NULL;
+		puts("PASS: directed roaming policy change guards and unchanged active control");
+		blob_buf_free(&overrides);
+		config = saved;
+		usteer_sta_load_each_aggressiveness();
+		usteer_sta_disconnected(si);
+	}
 	usteer_sta_node_cleanup(&ln.node);
 	assert(!usteer_sta_get(mac, false));
 	/* IDLE does not imply there is no scheduled start callback. */
