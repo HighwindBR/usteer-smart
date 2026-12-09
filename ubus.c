@@ -267,6 +267,10 @@ usteer_config_apply(struct blob_attr *msg, bool full, bool validate_only)
 	bool was_btm_suppressed = config.suppress_btm_query_replies;
 	bool was_roam_enabled = config.roam_scan_snr || config.roam_trigger_snr;
 	bool seen[__CFG_MAX] = {};
+	struct usteer_interface_stage *iface_stage = NULL;
+	struct blob_attr *ssid_stage = NULL, *mac_stage = NULL;
+	char *script_stage = NULL;
+	bool apply_ssid, apply_mac, apply_script;
 	int i;
 
 	/* Validate known fields before changing live state. Unknown keys
@@ -327,6 +331,31 @@ usteer_config_apply(struct blob_attr *msg, bool full, bool validate_only)
 	}
 	if (validate_only)
 		return 0;
+
+	/* Stage every allocating setter before mutating any live state.
+	 * Rejected transactions must leave policies and transport untouched. */
+	apply_ssid = full || tb[CFG_ssid_list];
+	apply_mac = full || tb[CFG_aggressiveness_mac_list];
+	apply_script = tb[CFG_node_up_script] != NULL;
+	if (apply_ssid && tb[CFG_ssid_list] && blobmsg_len(tb[CFG_ssid_list])) {
+		ssid_stage = blob_memdup(tb[CFG_ssid_list]);
+		if (!ssid_stage)
+			goto oom;
+	}
+	if (apply_mac && tb[CFG_aggressiveness_mac_list] &&
+	    blobmsg_len(tb[CFG_aggressiveness_mac_list])) {
+		mac_stage = blob_memdup(tb[CFG_aggressiveness_mac_list]);
+		if (!mac_stage)
+			goto oom;
+	}
+	if (apply_script && *blobmsg_get_string(tb[CFG_node_up_script])) {
+		script_stage = strdup(blobmsg_get_string(tb[CFG_node_up_script]));
+		if (!script_stage)
+			goto oom;
+	}
+	if (config_prepare_interfaces(tb[CFG_interfaces], &iface_stage))
+		goto oom;
+
 	if (full)
 		usteer_init_defaults();
 	for (i = 0; i < __CFG_MAX; i++) {
@@ -349,10 +378,28 @@ usteer_config_apply(struct blob_attr *msg, bool full, bool validate_only)
 			break;
 		case CFG_ARRAY_CB:
 		case CFG_STRING_CB:
+			/* The resource-owning callbacks commit preallocated data below. */
+			if (i == CFG_ssid_list || i == CFG_aggressiveness_mac_list ||
+			    i == CFG_interfaces || i == CFG_node_up_script)
+				break;
 			config_data[i].ptr.CB.set(tb[i]);
 			break;
 		}
 	}
+	if (apply_ssid) {
+		config_commit_ssid_list(ssid_stage);
+		ssid_stage = NULL;
+	}
+	if (apply_mac) {
+		config_commit_aggressiveness_mac_list(mac_stage);
+		mac_stage = NULL;
+	}
+	if (apply_script) {
+		config_commit_node_up_script(script_stage);
+		script_stage = NULL;
+	}
+	config_commit_interfaces(iface_stage);
+	iface_stage = NULL;
 
 	/* Only after the complete config has been accepted and applied.
 	 * Invalidation is generation-based, not a reentrant list free.
@@ -367,6 +414,12 @@ usteer_config_apply(struct blob_attr *msg, bool full, bool validate_only)
 	usteer_interface_init();
 
 	return 0;
+oom:
+	free(ssid_stage);
+	free(mac_stage);
+	free(script_stage);
+	config_discard_interfaces(iface_stage);
+	return UBUS_STATUS_NO_MEMORY;
 }
 
 static int

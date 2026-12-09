@@ -45,7 +45,12 @@ static uint32_t msg_seq;
 
 struct interface {
 	struct vlist_node node;
+	struct list_head pending;
 	int ifindex;
+};
+
+struct usteer_interface_stage {
+	struct list_head pending;
 };
 
 
@@ -126,22 +131,77 @@ void usteer_interface_add(const char *name)
 	vlist_add(&interfaces, &iface->node, name_buf);
 }
 
-void config_set_interfaces(struct blob_attr *data)
+void config_discard_interfaces(struct usteer_interface_stage *stage)
 {
+	struct interface *iface, *tmp;
+
+	if (!stage)
+		return;
+	list_for_each_entry_safe(iface, tmp, &stage->pending, pending) {
+		list_del(&iface->pending);
+		free(iface);
+	}
+	free(stage);
+}
+
+int config_prepare_interfaces(struct blob_attr *data,
+			      struct usteer_interface_stage **out)
+{
+	struct usteer_interface_stage *stage;
 	struct blob_attr *cur;
+	struct interface *iface;
+	char *name_buf;
 	int rem;
 
+	*out = NULL;
 	if (!data)
-		return;
-
+		return 0;
 	if (!blobmsg_check_attr_list(data, BLOBMSG_TYPE_STRING))
-		return;
-
-	vlist_update(&interfaces);
+		return -1;
+	stage = calloc(1, sizeof(*stage));
+	if (!stage)
+		return -1;
+	INIT_LIST_HEAD(&stage->pending);
 	blobmsg_for_each_attr(cur, data, rem) {
-		usteer_interface_add(blobmsg_data(cur));
+		const char *name = blobmsg_get_string(cur);
+
+		iface = calloc_a(sizeof(*iface), &name_buf, strlen(name) + 1);
+		if (!iface)
+			goto err;
+		strcpy(name_buf, name);
+		iface->node.avl.key = name_buf;
+		list_add_tail(&iface->pending, &stage->pending);
+	}
+	*out = stage;
+	return 0;
+err:
+	config_discard_interfaces(stage);
+	return -1;
+}
+
+void config_commit_interfaces(struct usteer_interface_stage *stage)
+{
+	struct interface *iface;
+
+	if (!stage)
+		return;
+	vlist_update(&interfaces);
+	while (!list_empty(&stage->pending)) {
+		iface = list_first_entry(&stage->pending, struct interface, pending);
+		list_del(&iface->pending);
+		vlist_add(&interfaces, &iface->node, iface->node.avl.key);
 	}
 	vlist_flush(&interfaces);
+	free(stage);
+}
+
+void config_set_interfaces(struct blob_attr *data)
+{
+	struct usteer_interface_stage *stage;
+
+	if (config_prepare_interfaces(data, &stage))
+		return;
+	config_commit_interfaces(stage);
 }
 
 void config_get_interfaces(struct blob_buf *buf)

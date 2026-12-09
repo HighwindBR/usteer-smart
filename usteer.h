@@ -479,15 +479,23 @@ struct usteer_node *usteer_node_by_bssid(uint8_t *bssid);
 struct usteer_node *usteer_node_get_next_neighbor(struct usteer_node *current_node, struct usteer_node *last);
 bool usteer_check_request(struct sta_info *si, enum usteer_event_type type);
 
+struct usteer_interface_stage;
+int config_prepare_interfaces(struct blob_attr *data,
+			      struct usteer_interface_stage **out);
+void config_commit_interfaces(struct usteer_interface_stage *stage);
+void config_discard_interfaces(struct usteer_interface_stage *stage);
 void config_set_interfaces(struct blob_attr *data);
 void config_get_interfaces(struct blob_buf *buf);
 
+void config_commit_node_up_script(char *script);
 void config_set_node_up_script(struct blob_attr *data);
 void config_get_node_up_script(struct blob_buf *buf);
 
+void config_commit_ssid_list(struct blob_attr *value);
 void config_set_ssid_list(struct blob_attr *data);
 void config_get_ssid_list(struct blob_buf *buf);
 
+void config_commit_aggressiveness_mac_list(struct blob_attr *value);
 void config_set_aggressiveness_mac_list(struct blob_attr *data);
 void config_get_aggressiveness_mac_list(struct blob_buf *buf);
 

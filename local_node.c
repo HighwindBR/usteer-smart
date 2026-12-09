@@ -1011,29 +1011,37 @@ usteer_local_node_get_beacon_interval(struct usteer_local_node *ln)
 	return ln->beacon_interval;
 }
 
+void config_commit_node_up_script(char *script)
+{
+	struct usteer_node *node;
+
+	if ((!script && !node_up_script) ||
+	    (script && node_up_script && !strcmp(script, node_up_script))) {
+		free(script);
+		return;
+	}
+	free(node_up_script);
+	node_up_script = script;
+	if (!node_up_script)
+		return;
+	for_each_local_node(node)
+		usteer_node_run_update_script(node);
+}
+
 void config_set_node_up_script(struct blob_attr *data)
 {
 	const char *val;
-	struct usteer_node *node;
+	char *copy = NULL;
 
 	if (!data)
 		return;
-
 	val = blobmsg_get_string(data);
-	if (node_up_script && !strcmp(val, node_up_script))
-		return;
-
-	free(node_up_script);
-
-	if (!strlen(val)) {
-		node_up_script = NULL;
-		return;
+	if (*val) {
+		copy = strdup(val);
+		if (!copy)
+			return;
 	}
-
-	node_up_script = strdup(val);
-
-	for_each_local_node(node)
-		usteer_node_run_update_script(node);
+	config_commit_node_up_script(copy);
 }
 
 void config_get_node_up_script(struct blob_buf *buf)
@@ -1044,19 +1052,26 @@ void config_get_node_up_script(struct blob_buf *buf)
 	blobmsg_add_string(buf, "node_up_script", node_up_script);
 }
 
-void config_set_ssid_list(struct blob_attr *data)
+void config_commit_ssid_list(struct blob_attr *value)
 {
 	struct usteer_local_node *ln;
 
 	free(config.ssid_list);
-
-	if (data && blobmsg_len(data))
-		config.ssid_list = blob_memdup(data);
-	else
-		config.ssid_list = NULL;
-
+	config.ssid_list = value;
 	avl_for_each_element(&local_nodes, ln, node.avl)
 		usteer_check_node_enabled(ln);
+}
+
+void config_set_ssid_list(struct blob_attr *data)
+{
+	struct blob_attr *copy = NULL;
+
+	if (data && blobmsg_len(data)) {
+		copy = blob_memdup(data);
+		if (!copy)
+			return;
+	}
+	config_commit_ssid_list(copy);
 }
 
 void config_get_ssid_list(struct blob_buf *buf)
@@ -1065,14 +1080,22 @@ void config_get_ssid_list(struct blob_buf *buf)
 		blobmsg_add_blob(buf, config.ssid_list);
 }
 
-void config_set_aggressiveness_mac_list(struct blob_attr *data)
+void config_commit_aggressiveness_mac_list(struct blob_attr *value)
 {
 	free(config.aggressiveness_mac_list);
+	config.aggressiveness_mac_list = value;
+}
 
-	if (data && blobmsg_len(data))
-		config.aggressiveness_mac_list = blob_memdup(data);
-	else
-		config.aggressiveness_mac_list = NULL;
+void config_set_aggressiveness_mac_list(struct blob_attr *data)
+{
+	struct blob_attr *copy = NULL;
+
+	if (data && blobmsg_len(data)) {
+		copy = blob_memdup(data);
+		if (!copy)
+			return;
+	}
+	config_commit_aggressiveness_mac_list(copy);
 }
 
 void config_get_aggressiveness_mac_list(struct blob_buf *buf)
