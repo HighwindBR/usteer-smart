@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline r23 ELF/APK ABI evidence consistency gate, not device validation."""
+"""Offline r24 ELF/APK ABI evidence consistency gate, not device validation."""
 import argparse
 import hashlib
 import json
@@ -42,7 +42,7 @@ def scan(folder):
     check(read(folder, "base-feed-commit.txt").strip() == BASE_PIN,
           "wrong pinned OpenWrt source")
     for pattern in (r"(?m)^  name: usteer-ng$",
-                    r"(?m)^  version: 0\.2\.0-r23$",
+                    r"(?m)^  version: 0\.2\.0-r24$",
                     r"(?m)^  arch: aarch64_cortex-a53$"):
         check(re.search(pattern, meta), "incorrect APK identity or architecture")
     check("- name: usteerd" in meta, "missing packaged daemon")
@@ -51,7 +51,7 @@ def scan(folder):
     dependencies = [v.strip()[2:] for v in found.group(1).splitlines()]
     check(len(dependencies) == len(set(dependencies)) and
           set(dependencies) == set(DIRECT.values()),
-          "APK dependencies inconsistent with known r23 shared libraries")
+          "APK dependencies inconsistent with known r24 shared libraries")
     check(re.search(r"Machine:\s+AArch64", elf) and
           "ld-musl-aarch64.so.1" in elf, "unexpected target ELF ABI")
     check(not re.search(r"\((?:RPATH|RUNPATH)\)", elf),
@@ -64,7 +64,7 @@ def scan(folder):
     # Package/libc/Default DEPENDS:=+libgcc; libgcc installs libgcc_s.so.*.
     return {
         "schema": 1, "scope": "LAB_ONLY_UNVERIFIED_ON_ROUTER",
-        "candidate": "usteer-ng-0.2.0-r23", "source_pin": BASE_PIN,
+        "candidate": "usteer-ng-0.2.0-r24", "source_pin": BASE_PIN,
         "needed_sonames": sorted(sonames),
         "direct_apk_dependencies": sorted(dependencies),
         "libgcc_indirect": {"soname": TRANSITIVE, "through": "libc",
@@ -78,7 +78,7 @@ def scan(folder):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Offline r23 ABI evidence check")
+    p = argparse.ArgumentParser(description="Offline r24 ABI evidence check")
     p.add_argument("mode", choices=("capture", "verify"))
     p.add_argument("folder", type=Path)
     a = p.parse_args()
@@ -93,7 +93,7 @@ def main():
         check(report.is_file() and not report.is_symlink(), "ABI report missing")
         check(json.loads(report.read_text("utf-8")) == result,
               "ABI report mismatch")
-    print("PASS: real r23 ELF NEEDED consistent with APK dependencies")
+    print("PASS: real r24 ELF NEEDED consistent with APK dependencies")
     print("NOTICE: libgcc1 transitively expected from libc in pinned OpenWrt")
     print("BLOCKED: real W6x runtime, signer and rollback remain unverified")
 

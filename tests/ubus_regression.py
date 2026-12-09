@@ -270,7 +270,7 @@ def candidate_tests():
                     method=method, value=value)
     print("PASS: Beacon interval signed timer bounds and atomic rejection", flush=True)
     d = rpc("get_diagnostics")
-    require(d["version"] == "0.2.0-r23" and d["schema_version"] == 1
+    require(d["version"] == "0.2.0-r24" and d["schema_version"] == 1
             and d["history_capacity"] == 128 and d["history"] == []
             and d["clients"] == [] and all(v == 0 for v in d["counters"].values()),
             "diagnostic schema and empty state", diagnostics=d)
