@@ -97,25 +97,38 @@ jobs:
           export W6X_R24_EXTRACTED="$root/extracted"
           python3 ci/w6x-r24-readiness/hook_controls.py
           echo 'PASS: hook guard negative suite'
-      - name: Package-manager script-enabled upgrade and rollback in scratch
+      - name: Classify real apk script-enabled scratch attempt
         shell: bash
         run: |
           set -euo pipefail
           root=/tmp/w6x-r24-hooks
           sh -n ci/w6x-r24-readiness/rc218-scripted-apk-transaction-lab.sh
+          set +e
           sh ci/w6x-r24-readiness/rc218-scripted-apk-transaction-lab.sh \
             "$root/sdk/staging_dir/host/bin/apk" \
             "$root/ci90/rc218-old/usteer-ng-0.0.1-r1.apk" \
             "$root/ci90/usteer-ng-0.2.0-r24.apk" \
             "$root/evidence" "$root/functions.sh" \
-            | tee "$root/evidence/scripted-transaction-result.txt"
+            > "$root/evidence/scripted-transaction-console.txt" 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            if grep -Fq 'unshare: Operation not permitted' "$root/evidence/rc218-seed.log" &&
+               [ ! -s "$root/evidence/apk-hook-actions.txt" ]; then
+              echo 'status=BLOCKED_RUNNER_USERNS' > "$root/evidence/scripted-transaction-status.txt"
+              echo 'BLOCKED_RUNNER_USERNS: APK script sandbox cannot unshare on hosted runner'
+              echo 'No package-script enabled upgrade/downgrade PASS is claimed'
+              exit 0
+            fi
+            cat "$root/evidence/scripted-transaction-console.txt"
+            echo "FAIL: unexpected script-enabled scratch failure, rc=$rc"
+            exit "$rc"
+          fi
           grep -qx 'upgrade_downgrade=PASS' "$root/evidence/rc218-result.txt"
-          cat "$root/evidence/apk-actions-after-seed.txt"
-          cat "$root/evidence/apk-actions-after-upgrade.txt"
-          cat "$root/evidence/apk-actions-after-downgrade.txt"
           test -s "$root/evidence/apk-actions-after-downgrade.txt"
-          echo 'PASS: actual apk scripts run only with dummy init and temporary IPKG_INSTROOT'
-          echo 'BLOCKED: no real W6x service, network, trust or hardware recovery'
+          printf '%s\n' 'status=PASS_SCRATCH_ONLY' > "$root/evidence/scripted-transaction-status.txt"
+          echo 'PASS: real APK package scripts in scratch; no W6x access'
+          echo 'BLOCKED: no real W6x live service, signed trust, or physical rollback'
 
       - name: Archive strictly non-sensitive lab evidence
         if: always()
