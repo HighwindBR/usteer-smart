@@ -14,16 +14,20 @@ journal_transition() (
     case "$dir" in /*) ;; *) exit 2;; esac
     [ -d "$dir" ] && [ ! -L "$dir" ] || exit 2
     mkdir "$dir/.journal-lock" || exit 1
-    trap 'rmdir "$dir/.journal-lock"' 0
-    boot=$(journal_boot)
-    now=$(journal_now)
+    release_lock=1
+    trap 'if [ "$release_lock" -eq 1 ]; then rmdir "$dir/.journal-lock"; fi' 0
+    boot=$(journal_boot) || exit 1
+    now=$(journal_now) || exit 1
+    [ "$event" = arm ] || [ -z "$duration" ] || exit 2
+    [ ! -L "$dir/journal" ] || exit 2
     case "$boot" in ''|*[!a-zA-Z0-9-]*) exit 2;; esac
     case "$now" in ''|*[!0-9]*) exit 2;; esac
     [ "$now" -le 2147480000 ] || exit 2
     state=NONE armed_boot=- deadline=0
     if [ -e "$dir/journal" ]; then
         [ -f "$dir/journal" ] && [ ! -L "$dir/journal" ] || exit 2
-        IFS=' ' read -r state armed_boot deadline extra <"$dir/journal"
+        [ "$(wc -l <"$dir/journal")" -eq 1 ] || exit 2
+        IFS=' ' read -r state armed_boot deadline extra <"$dir/journal" || exit 2
         [ -z "$extra" ] || exit 2
         case "$armed_boot" in ''|*[!a-zA-Z0-9-]*) exit 2;; esac
         case "$deadline" in ''|*[!0-9]*) exit 2;; esac
@@ -70,9 +74,13 @@ journal_transition() (
         *) exit 1;;
     esac
     [ ! -e "$dir/.journal-next" ] && [ ! -L "$dir/.journal-next" ] || exit 1
-    printf '%s %s %s\n' "$next" "$armed_boot" "$deadline" >"$dir/.journal-next"
-    sync
-    mv "$dir/.journal-next" "$dir/journal"
-    sync
+    # Do not depend on errexit: shell callers may use this function in if.
+    # Preserve the lock after any uncertain persistence failure.
+    release_lock=0
+    printf '%s %s %s\n' "$next" "$armed_boot" "$deadline" >"$dir/.journal-next" || exit 1
+    sync || exit 1
+    mv "$dir/.journal-next" "$dir/journal" || exit 1
+    sync || exit 1
+    release_lock=1
     printf '%s\n' "$next"
 )

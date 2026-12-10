@@ -106,3 +106,14 @@ wait "$b" || rb=$?
 [ "$(( (ra == 0) + (rb == 0) ))" -eq 1 ]
 case "$(cut -d' ' -f1 "$d/journal")" in CONFIRMED|RECOVERING) ;; *) exit 1;; esac
 echo 'PASS competing confirmation and recovery have one winner'
+
+new persistence
+ready
+sync() { return 1; }
+reject confirm
+expect CANDIDATE_READY
+[ -d "$d/.journal-lock" ]
+[ -f "$d/.journal-next" ]
+reject rollback
+echo 'PASS persistence failure preserves lock and refuses subsequent transition'
+unset -f sync
