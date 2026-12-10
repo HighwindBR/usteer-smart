@@ -63,7 +63,7 @@ if [ -r /etc/apk/world ]; then
     printf 'apk_world_sha256=%s\n' "$(safe_hash /etc/apk/world)"
     # Exact usteer/LuCI constraints only, not arbitrary private world names.
     awk '
-        /^(usteer-ng|usteer|luci-app-usteer)([=<>~@!]|$)/ &&
+        /^!?(usteer-ng|usteer|luci-app-usteer)([=<>~@]|$)/ &&
         /^[A-Za-z0-9_.+~:<>=!@-]+$/ && length($0)<=160 {
             print "world_target=" $0
         }

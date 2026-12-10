@@ -187,8 +187,8 @@ def audit_inventory_v2(lines):
         r"wpad[^-]*)(?:-|$)")
     safe_package = re.compile(r"[A-Za-z0-9_.+~:-]{1,160}")
     safe_world = re.compile(
-        r"(?:usteer-ng|usteer|luci-app-usteer)"
-        r"(?:[=<>~@!][A-Za-z0-9_.+~:<>=!@-]*)?")
+        r"!?(?:usteer-ng|usteer|luci-app-usteer)"
+        r"(?:(?:>=|<=|=|~|<|>|@)[A-Za-z0-9_.+~:-]+)?")
     seen = {}
     pkgs, world, sonames = set(), set(), {}
     for line in lines[1:-1]:

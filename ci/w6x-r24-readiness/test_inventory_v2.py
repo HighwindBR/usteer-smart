@@ -40,6 +40,7 @@ def fixture():
         "pkg=luci-app-usteer-1-r1",
         "world_target=usteer-ng=0.0.1-r1",
         "world_target=luci-app-usteer",
+        "world_target=!usteer",
     ]
     parts += ["soname=" + n + ":present" for n in SONAMES]
     parts += [
@@ -86,7 +87,7 @@ class V2SchemaTests(unittest.TestCase):
         self.assertTrue(v2["claimed_firmware_architecture_match"])
         self.assertEqual(len(v2["needed_sonames_present_in_standard_paths"]), 7)
         self.assertTrue(v2["usteer_luci_package_label_present"])
-        self.assertEqual(len(v2["targeted_world_constraints"]), 2)
+        self.assertEqual(len(v2["targeted_world_constraints"]), 3)
         self.assertFalse(v2["full_target_package_database_captured"])
         self.assertFalse(v2["target_dynamic_library_abi_verified"])
         self.assertFalse(v2["target_reverse_dependencies_verified"])

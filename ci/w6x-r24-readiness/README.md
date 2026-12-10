@@ -90,3 +90,41 @@ closed; it does not itself verify a digital signature or prove runtime ABI.
 The branch CI only reads historical GitHub CI #90 artifacts on an isolated
 runner and runs offline regression tests. If the artifact expires, CI must
 fail closed rather than trust an alternative APK or invented digest.
+
+
+## V2 targeted W6x inventory — safe to review, not automatically authorized
+
+The lab branch provides
+ci/w6x-r24-readiness/w6x-inventory-v2.sh. Its sole supported purpose is a
+**manual, explicitly authorized read-only** collection on the W6x itself.
+It NEVER installs packages, runs apk update, changes UCI/hostapd, restarts
+services, writes configuration or exports the complete APK DB. Do not run
+it on the router without explicit user approval. Running it may reveal
+package names/versions, very limited `usteer[-ng]`/LuCI world constraints
+and SHA256 hashes of nonsecretly displayed configurations; carefully review
+the resulting text before sharing it.
+
+V2 is more useful than the original RC2.17 V1 because it reports:
+
+- Firmware/kernel and primary APK architecture (identity, not attestation).
+- Names+versions of only relevant installed packages, including virtual
+  usteer, LuCI, seven SONAME/ABI-provider families and wpad/hostapd.
+- Only the world-file constraints whose package names are `usteer`,
+  `usteer-ng` or `luci-app-usteer` (including negative world
+  constraints such as `!usteer`); never a full world dump.
+- Path presence of the seven candidate ELF SONAMEs in /lib and /usr/lib;
+  this is **not** symbol ABI inspection or package ownership proof.
+- SHA256 hashes of the daemon binary, init script, UCI config, Wi-Fi config
+  and world, rather than any values from those files.
+- Available overlay/RAM and service state only; does not expose SSID, MAC,
+  WAN IP, device serial or credentials.
+
+The same offline checker accepts either V1 or V2 using the --inventory
+option. It rejects unknown/sensitive keys, duplicate/unsupported SONAMEs,
+invalid package/world characters, and any attempted authority claim.
+A complete target database copy and any actual release/readiness verdict
+remain explicitly BLOCKED.
+
+Workflow CI tests use **synthetic V2 text only**, never a router or live
+wireless traffic, and must retain a pass for `sh -n` on the
+script.
