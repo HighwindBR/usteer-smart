@@ -1,0 +1,12 @@
+# Integrated signed recovery gate — LAB ONLY
+
+Combines accepted recovery CI #7 and Native Trust CI #2. Frozen r24 original and r1 hashes pinned by reused workflow; host ephemeral signing and payload/mode comparison. Guest strict APK verification before simulation and actual add, no untrusted override in guest/worker. Rollback APK and one public key staged on guest disk with private directory and file permissions, expected hashes recorded from verified RO payload; worker validates both and full native signature before claiming or changing config/package and again before claimed→apk_inflight. Existing 50-phase recovery suite reused: timeout, reboot, missing completion, missing/truncated local copy, pre/post-downgrade checkpoints, synthetic inflight refusal, confirmation and marker race. Host final marker required. Logs only. Not production, no changes to physical router, no production key, no arbitrary interruption or storage-failure atomicity, no external APK writer lock, no hardware RF or SSH connectivity test. Staged digest files are local lab state, not independent production trust anchors.
+
+## Release gates (fail closed)
+- Integrated strict signed lifecycle and autonomous recovery evidence must pass.
+- Independently authenticated production key and signed artifact manifest (original and signed hashes, identity and exact package versions), trusted distribution and protected local staging. No CI ephemeral private key or untrusted override in production.
+- Target read-only inventory and matching OpenWrt/arch/kernel, installed package/world/LuCI dependency closure, free persistent space, config validity, service identity, passive/steering policy and RF compatibility; no assumptions from QEMU.
+- Explicit physical deployment authorization; local maintenance window, wired or independent recovery access and backup; no remote-only first install.
+- Installer must reject concurrent operations and protect staged inputs, validate full packages before mutations, arm persistent recovery before upgrade, distinguish pending/confirmed/claimed/inflight/done, verify running ELF/config/ubus and administrative connectivity before confirm.
+- Treat uncertain native APK writes as blocked recovery requiring known-good local restoration path. No automatic replay or assurance of atomicity after abrupt loss. Preserve evidence and original state. CI #1 partial world mutation remains an explicit native APK limitation.
+- PR #4 Draft; issue #8 open; release blocked. No executable production installer delivered by this lab.
