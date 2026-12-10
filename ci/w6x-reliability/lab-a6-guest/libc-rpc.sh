@@ -10,15 +10,43 @@ FULL='{"local_mode":true,"aggressiveness":2,"interfaces":["lab-next0","lab-next1
 PARTIAL='{"aggressiveness":2,"interfaces":["lab-next0","lab-next1"],"ssid_list":["a6-test-ssid"],"aggressiveness_mac_list":["02:00:00:00:00:01,2"],"node_up_script":"/bin/true"}'
 die() {
     echo "RESULT LIBC_$1 BLOCKED"
-    cat /tmp/a6-libc-restart.err /tmp/a6-libc-err /tmp/a6-trace 2>/dev/null || :
+    for p in /tmp/a6-libc-restart.err /tmp/a6-libc-err /tmp/a6-libc-direct.stderr \
+             /tmp/a6-libc-smoke.stderr /tmp/a6-daemon.stderr /tmp/a6-wrapper.log \
+             /tmp/a6-loader-trace /tmp/a6-trace; do
+        echo "=== $p ==="
+        tail -40 "$p" 2>/dev/null || :
+    done
     pidof usteerd || :
     ubus -t 3 call service list '{"name":"usteer","verbose":true}' || :
+    ubus -t 3 call usteer get_config || :
+    logread 2>/dev/null | grep -i 'usteer\|procd' | tail -30 || :
+    dmesg 2>/dev/null | tail -20 || :
     exit 1
 }
 [ "$#" -eq 1 ] || exit 2
 case "$1" in
 prepare)
     [ -f "$BACKUP" ] && [ -r "$PRELOAD" ] || die PRECONDITION
+    rm -f /tmp/a6-arm /tmp/a6-libc-smoke.stderr /tmp/a6-libc-direct.stderr /tmp/a6-libc-direct.stdout
+    LD_PRELOAD="$PRELOAD" /bin/true >/tmp/a6-libc-smoke.stdout 2>/tmp/a6-libc-smoke.stderr || die PRELOAD_SMOKE
+    grep -q 'A6_LOADED pid=' /tmp/a6-loader-trace || die PRELOAD_MARKER
+    echo "RESULT LIBC_PRELOAD_SMOKE PASS"
+    "$INIT" stop || die STOP_FOR_DIRECT
+    n=0
+    while ubus -t 1 call usteer get_config >/dev/null 2>&1; do
+        n=$((n + 1)); [ "$n" -lt 12 ] || die STALE_UBUS; sleep 1
+    done
+    LD_PRELOAD="$PRELOAD" /sbin/usteerd -c "$PASSIVE" >/tmp/a6-libc-direct.stdout 2>/tmp/a6-libc-direct.stderr &
+    probe_pid=$!
+    n=0
+    until ubus -t 2 call usteer get_config >/tmp/a6-libc-direct-config 2>/dev/null; do
+        kill -0 "$probe_pid" 2>/dev/null || die DIRECT_DAEMON_EXIT
+        n=$((n + 1)); [ "$n" -lt 25 ] || die DIRECT_DAEMON_TIMEOUT; sleep 1
+    done
+    grep -Fq 'a6_guest_inject_libc.so' "/proc/$probe_pid/maps" || die DIRECT_PRELOAD_MAPS
+    echo "RESULT LIBC_DIRECT_DAEMON PASS pid=$probe_pid"
+    kill "$probe_pid" 2>/dev/null || :
+    wait "$probe_pid" 2>/dev/null || :
     rm -f /tmp/a6-arm
     touch /tmp/a6-use-libc
     "$INIT" restart >/tmp/a6-libc-restart.out 2>/tmp/a6-libc-restart.err || die RESTART
