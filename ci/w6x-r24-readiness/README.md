@@ -198,3 +198,29 @@ dependency, previous service enable state, hostapd readiness and
 management access. This audit does not validate package signatures,
 actual router trust keys, physical service stop/start or RF effects.
 No actual W6x package action is authorized.
+
+
+## Script-enabled APK transaction (additional scratch-only gate)
+
+The earlier same-name r1→r24→r1 solver rehearsal explicitly passed
+`--no-scripts`. Package scripts are not innocuous. A second
+independent lab script
+`ci/w6x-r24-readiness/rc218-scripted-apk-transaction-lab.sh`
+recreates the **same** disposable world but removes `--no-scripts`
+and seeds a deliberately **fake rc.common**. It uses the original pinned
+APK executable, original candidate/reference bytes, verified OpenWrt
+base-files functions.sh and a scratch-only package DB with six synthetic
+libraries and synthetic LuCI. It refuses to run as root or when the CI
+runner itself has OpenWrt's live functions/init, and never invokes the
+actual daemon or any physical network. All effects are limited to
+a runner's private /tmp directory with a nonempty IPKG_INSTROOT.
+
+Record the exact package-manager hook callback sequence during seed,
+r1→r24 upgrade and r24→r1 rollback, checking intact original binary,
+config, normalized world constraint set, LuCI and unrelated packages.
+Unlike direct hook invocation, this gate detects whether the actual
+SDK apk dispatches the scripts with expected root context and ordering.
+Even a PASS remains entirely **synthetic**, with no proof of real on-router
+conffile migration, default UCI validity, RF behavior, signed package
+trust, rollback persistence on power loss or rescue when SSH disappears.
+No physical W6x writes are authorized.

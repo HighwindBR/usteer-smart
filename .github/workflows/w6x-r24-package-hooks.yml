@@ -97,6 +97,26 @@ jobs:
           export W6X_R24_EXTRACTED="$root/extracted"
           python3 ci/w6x-r24-readiness/hook_controls.py
           echo 'PASS: hook guard negative suite'
+      - name: Package-manager script-enabled upgrade and rollback in scratch
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=/tmp/w6x-r24-hooks
+          sh -n ci/w6x-r24-readiness/rc218-scripted-apk-transaction-lab.sh
+          sh ci/w6x-r24-readiness/rc218-scripted-apk-transaction-lab.sh \
+            "$root/sdk/staging_dir/host/bin/apk" \
+            "$root/ci90/rc218-old/usteer-ng-0.0.1-r1.apk" \
+            "$root/ci90/usteer-ng-0.2.0-r24.apk" \
+            "$root/evidence" "$root/functions.sh" \
+            | tee "$root/evidence/scripted-transaction-result.txt"
+          grep -qx 'upgrade_downgrade=PASS' "$root/evidence/rc218-result.txt"
+          cat "$root/evidence/apk-actions-after-seed.txt"
+          cat "$root/evidence/apk-actions-after-upgrade.txt"
+          cat "$root/evidence/apk-actions-after-downgrade.txt"
+          test -s "$root/evidence/apk-actions-after-downgrade.txt"
+          echo 'PASS: actual apk scripts run only with dummy init and temporary IPKG_INSTROOT'
+          echo 'BLOCKED: no real W6x service, network, trust or hardware recovery'
+
       - name: Archive strictly non-sensitive lab evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
