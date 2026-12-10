@@ -126,9 +126,7 @@ grep -qx 'luci-app-usteer' "$R/etc/apk/world"
 grep -Fxq 'usteer-ng><Q1xh62uZ8hXIGYZbWn7oKbmY1tU7M=' "$R/etc/apk/world"
 echo 'PASS: scripted APK upgrade/downgrade completed in scratch'
 for file in "$OUT"/apk-actions-after-*.txt; do
-  grep -Eq '^(enable|disable)
- "$file" || { echo "FAIL: missing fake init events"; exit 1; }
-  if grep -Ev '^(enable|disable)
- "$file"; then echo 'FAIL: unexpected init command'; exit 1; fi
+  grep -Ex '(enable|disable)' "$file" || { echo "FAIL: missing fake init events"; exit 1; }
+  if grep -Evx '(enable|disable)' "$file"; then echo 'FAIL: unexpected init command'; exit 1; fi
 done
 echo 'BLOCKED: script-enabled scratch is not live service/hostapd or physical rollback proof'
