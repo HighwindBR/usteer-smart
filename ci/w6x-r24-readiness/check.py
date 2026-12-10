@@ -158,6 +158,119 @@ def audit_artifact(root):
     }
 
 
+def audit_inventory_v2(lines):
+    """Strict schema for partial privacy-safe, *unattested* target observations.
+
+    Package labels, a targeted world subset and canonical SONAME path presence
+    are useful diagnostics, NOT a complete installed APK database, dependency
+    resolver proof, signed provenance or runtime ABI validation.
+    """
+    expect(lines[0] == "W6X_R24_READONLY_INVENTORY_V2" and
+           lines[-1] == "END_W6X_R24_READONLY_INVENTORY_V2" and
+           len(lines) <= 200, "invalid/incomplete V2 markers")
+    allowed = {
+        "installation_authorized", "collection_mode",
+        "soname_observation_scope", "DISTRIB_ID", "DISTRIB_RELEASE",
+        "DISTRIB_REVISION", "DISTRIB_TARGET", "DISTRIB_ARCH",
+        "uname_machine", "uname_kernel", "apk_primary_arch",
+        "apk_present", "apk_world_targeted_readable", "apk_world_sha256",
+        "usteerd_binary_present", "usteerd_sha256",
+        "usteer_config_sha256", "wireless_config_sha256",
+        "usteer_init_sha256", "usteer_service_enabled",
+        "usteerd_process_running", "ubus_usteer_present",
+        "overlay_available_kib", "mem_available_kib",
+    }
+    package_family = re.compile(
+        r"(?:usteer-ng|usteer|luci-app-usteer|libblobmsg-json[0-9]*|"
+        r"libubox[0-9]*|libubus[0-9]*|libjson-c[0-9]*|"
+        r"libnl-tiny[0-9]*|libgcc[0-9]*|libc|hostapd[^-]*|"
+        r"wpad[^-]*)(?:-|$)")
+    safe_package = re.compile(r"[A-Za-z0-9_.+~:-]{1,160}")
+    safe_world = re.compile(
+        r"(?:usteer-ng|usteer|luci-app-usteer)"
+        r"(?:[=<>~@!][A-Za-z0-9_.+~:<>=!@-]*)?")
+    seen = {}
+    pkgs, world, sonames = set(), set(), {}
+    for line in lines[1:-1]:
+        expect("=" in line and len(line) <= 220,
+               "unsafe/malformed V2 inventory line")
+        key, value = line.split("=", 1)
+        if key == "pkg":
+            expect(bool(safe_package.fullmatch(value) and
+                        package_family.match(value)) and value not in pkgs and
+                   len(pkgs) < 80, "unapproved/duplicate package label")
+            pkgs.add(value)
+        elif key == "world_target":
+            expect(bool(safe_world.fullmatch(value)) and
+                   value not in world and len(world) < 20,
+                   "unapproved/duplicate world constraint")
+            world.add(value)
+        elif key == "soname":
+            expect(":" in value, "unparseable SONAME observation")
+            soname, status = value.rsplit(":", 1)
+            expect(soname in SONAMES and soname not in sonames and
+                   status in ("present", "absent"),
+                   "unapproved/duplicate SONAME observation")
+            sonames[soname] = status
+        else:
+            expect(key in allowed and key not in seen and
+                   bool(re.fullmatch(r"[A-Za-z0-9_./-]{1,160}", value)),
+                   "unknown/duplicate/potentially sensitive V2 field")
+            seen[key] = value
+    expect(seen.get("installation_authorized") == "false" and
+           seen.get("collection_mode") == "readonly" and
+           seen.get("soname_observation_scope") == "path_presence_only",
+           "inventory attempting to authorize installation or claim ABI")
+    expect(set(sonames) == SONAMES, "missing canonical SONAME observations")
+    expect(seen.get("apk_present") in ("true", "false") and
+           seen.get("apk_world_targeted_readable") in ("true", "false"),
+           "APK state ambiguous")
+    expect(seen.get("DISTRIB_ID") and seen.get("DISTRIB_RELEASE") and
+           seen.get("DISTRIB_TARGET") and seen.get("DISTRIB_ARCH") and
+           seen.get("apk_primary_arch"),
+           "missing target identity fields")
+    for key in ("usteerd_sha256", "usteer_config_sha256",
+                "wireless_config_sha256", "usteer_init_sha256",
+                "apk_world_sha256"):
+        expect(re.fullmatch(r"(?:[a-f0-9]{64}|UNAVAILABLE)",
+                            seen.get(key, "")),
+               "invalid/missing checksum field: " + key)
+    expect(seen.get("apk_world_targeted_readable") != "false" or
+           seen["apk_world_sha256"] == "UNAVAILABLE",
+           "world not readable but checksum claimed")
+    for key in ("overlay_available_kib", "mem_available_kib"):
+        expect(re.fullmatch(r"(?:[0-9]+|UNAVAILABLE)",
+                            seen.get(key, "")),
+               "invalid/missing resource field")
+    claimed_arch = (
+        seen.get("DISTRIB_ARCH") == "aarch64_cortex-a53" and
+        seen.get("apk_primary_arch") == "aarch64_cortex-a53")
+    claimed_fw = (seen.get("DISTRIB_TARGET") == "mediatek/filogic" and
+                  seen.get("DISTRIB_RELEASE") == "25.12.6")
+    return {
+        "status": "CAPTURE_PROVIDED_UNATTESTED",
+        "scope": "privacy_safe_targeted_partial_snapshot",
+        "inventory_schema": "v2",
+        "claimed_firmware_architecture_match": bool(claimed_arch and claimed_fw),
+        "candidate_dependencies_named_in_capture":
+            sorted(dep for dep in DEPS
+                   if any(p == dep or p.startswith(dep + "-") for p in pkgs)),
+        "needed_sonames_present_in_standard_paths":
+            sorted(k for k, v in sonames.items() if v == "present"),
+        "needed_sonames_absent_in_standard_paths":
+            sorted(k for k, v in sonames.items() if v == "absent"),
+        "usteer_luci_package_label_present":
+            any(p.startswith("luci-app-usteer-") for p in pkgs),
+        "targeted_world_constraints": sorted(world),
+        "apk_world_hash_available": (
+            seen["apk_world_sha256"] != "UNAVAILABLE"),
+        "full_target_package_database_captured": False,
+        "target_dynamic_library_abi_verified": False,
+        "target_reverse_dependencies_verified": False,
+        "router_read_only_claim_not_independently_attested": True,
+    }
+
+
 def audit_inventory(path):
     if path is None:
         return {"status": "NOT_PROVIDED", "scope": "no_target_contact"}
@@ -165,6 +278,8 @@ def audit_inventory(path):
     raw = path.read_text("utf-8")
     expect(len(raw) <= 80_000, "oversize inventory")
     lines = raw.splitlines()
+    if lines and lines[0] == "W6X_R24_READONLY_INVENTORY_V2":
+        return audit_inventory_v2(lines)
     expect(lines and lines[0] == "W6X_RC217_READONLY_INVENTORY_V1"
            and lines[-1] == "END_W6X_RC217_INVENTORY",
            "not a complete supported privacy-safe inventory")
