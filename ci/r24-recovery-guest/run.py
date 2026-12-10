@@ -85,7 +85,7 @@ def execute(image: Path, payload: Path, kernel: Path, log_path: Path):
                     wait_for(rb"PAYLOAD_READY\r?\n", 80)
 
                 boot()
-                phases = ["seed", "configure", "reboot", "baseline", "arm_timeout", "upgrade_recovery", "candidate_recovery", "wait_timeout", "arm_boot", "upgrade_recovery", "candidate_recovery", "reboot", "wait_boot", "arm_missing", "wait_missing", "arm_confirm", "upgrade_recovery", "candidate_recovery", "confirm_early", "confirmed_timeout", "reboot", "confirmed_boot"]
+                phases = ["claim_matrix", "seed", "configure", "reboot", "baseline", "arm_timeout", "upgrade_recovery", "candidate_recovery", "wait_timeout", "arm_boot", "upgrade_recovery", "candidate_recovery", "reboot", "wait_boot", "arm_missing", "wait_missing", "arm_confirm", "upgrade_recovery", "candidate_recovery", "confirm_early", "confirmed_timeout", "reboot", "confirmed_boot"]
                 for i, phase in enumerate(phases):
                     log.write(f"\nHOST_PHASE_BEGIN {i} {phase}\n".encode())
                     if phase == "reboot":

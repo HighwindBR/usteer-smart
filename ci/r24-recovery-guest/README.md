@@ -4,3 +4,7 @@ Reuses original unsigned hash-pinned APKs, pinned ARM64 guest. Procd-managed wor
 
 ## Follow-up controls
 After rerunning original two rollbacks, a missing completion marker with no upgrade must refuse mutation and leave pending. An explicit test-only reset follows. A separate healthy upgrade is confirmed well before timeout (minimum 15s margin); the candidate must persist past timeout and after reboot, with unchanged package/world/config/effective profile and no rollback record. This is a bounded positive control, NOT a concurrent confirm/timeout protocol. No physical use, no interrupted APK or crash consistency claim.
+
+
+## Exclusive marker claim
+Shared same-filesystem rename primitive now claims pending before any rollback mutation; confirmation uses the same primitive. Two deterministic order controls and 32 concurrent marker-only cases on guest rootfs verify a single winner, no repeat claim and unchanged transaction identity. Entire real APK recovery and early-confirmation sequence is rerun. Not proof of strict deadline linearization, concurrent external package manager exclusion, power-loss durability, recovery resumption or actual simultaneous live APK/confirmation. A recovering marker after interruption is explicitly unsupported and blocks new arming. No physical use.

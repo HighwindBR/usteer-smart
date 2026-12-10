@@ -122,11 +122,13 @@ restored|restored_boot)
 
 arm_timeout|arm_boot|arm_missing|arm_confirm)
   [ ! -e "$STATE/pending" ]
+  [ ! -e "$STATE/recovering.marker" ]
   a info -v | grep -Fx 'usteer-ng-0.0.1-r1'
   health
   cp "$STATE/current.json" "$STATE/baseline.effective"
   cp -p "$OLD" "$STATE/rollback.apk"
   cp /mnt/lab/watchdog.sh "$STATE/watchdog.sh"
+  cp /mnt/lab/claim.sh "$STATE/claim.sh"
   cp /mnt/lab/recovery-init.sh /etc/init.d/apk-lab-recovery
   chmod 0755 /etc/init.d/apk-lab-recovery
   touch "$STATE/RECOVERY_LAB_ONLY"
@@ -180,6 +182,7 @@ wait_timeout|wait_boot)
   grep -q "^PASS $expected pid=" "$STATE/recovery.result"
   [ ! -e "$STATE/pending" ]
   [ -f "$STATE/recovered.marker" ]
+  [ ! -e "$STATE/recovering.marker" ]
   health
   cmp "$STATE/baseline.effective" "$STATE/current.json"
   cmp "$STATE/baseline.world" /etc/apk/world
@@ -238,7 +241,8 @@ confirm_early)
   now="$(awk '{print int($1)}' /proc/uptime)"
   [ "$((deadline-now))" -ge 15 ]
   sync
-  mv "$STATE/pending" "$STATE/confirmed.marker"
+  . "$STATE/claim.sh"
+  claim_pending "$STATE" confirmed.marker
   sync
   [ ! -e "$STATE/recovery.result" ]
   echo "RESULT EARLY_CONFIRMATION_MARKER PASS deadline=$deadline now=$now"
@@ -253,6 +257,7 @@ confirmed_timeout|confirmed_boot)
   [ -f "$STATE/confirmed.marker" ]
   [ ! -e "$STATE/pending" ]
   [ ! -e "$STATE/recovered.marker" ]
+  [ ! -e "$STATE/recovering.marker" ]
   [ ! -e "$STATE/recovery.result" ]
   [ ! -e "$STATE/recovery.log" ]
   a info -v | sort >"$STATE/confirmed.current.packages"
@@ -265,6 +270,9 @@ confirmed_timeout|confirmed_boot)
   cmp "$STATE/confirmed.effective" "$STATE/current.json"
   echo "RESULT $1 PASS"
   if [ "$1" = confirmed_timeout ]; then rm -f /root/apk-guest-s95; fi
+  ;;
+claim_matrix)
+  sh /mnt/lab/claim-test.sh
   ;;
 *) exit 2;;
 esac

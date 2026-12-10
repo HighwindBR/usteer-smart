@@ -26,7 +26,15 @@ fi
 [ -f "$S/pending" ] || exit 0
 [ -f "$S/transaction.done" ] || fail 'transaction completion unproven'
 printf '%s  %s\n' 'bfb4a9e64ae769dad1ca0ba934eacc128a860528294e4e5a1b472ea59131549c' "$S/rollback.apk" | sha256sum -c -
-# Retain evidence and original state on any error; never retry in a tight loop.
+# Exclusive decision before ANY package or configuration mutation.
+. "$S/claim.sh"
+if ! claim_pending "$S" recovering.marker; then
+  echo "WATCHDOG_CLAIM_LOST_NO_MUTATION"
+  exit 0
+fi
+sync
+# Retain evidence on any error; a recovering marker is not success.
+# Interrupted recovery remains deliberately unsupported in this prototype.
 exec >"$S/recovery.log" 2>&1
 echo "WATCHDOG_RECOVERY_BEGIN reason=$reason boot=$boot"
 a() { apk --repositories-file /dev/null --no-network --no-cache --allow-untrusted --force-non-repository "$@"; }
@@ -64,7 +72,7 @@ sleep 5
 ubus -t 3 call usteer get_config >"$S/recovered.json"
 cmp "$S/baseline.effective" "$S/recovered.json"
 sync
-mv "$S/pending" "$S/recovered.marker"
+mv "$S/recovering.marker" "$S/recovered.marker"
 printf '%s\n' "PASS $reason pid=$p" >"$S/recovery.result.tmp"
 mv "$S/recovery.result.tmp" "$S/recovery.result"
 sync
