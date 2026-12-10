@@ -120,7 +120,7 @@ restored|restored_boot)
   if [ "$1" = restored ]; then rm -f /root/apk-guest-s95; fi
   ;;
 
-arm_timeout|arm_boot)
+arm_timeout|arm_boot|arm_missing|arm_confirm)
   [ ! -e "$STATE/pending" ]
   a info -v | grep -Fx 'usteer-ng-0.0.1-r1'
   health
@@ -131,10 +131,14 @@ arm_timeout|arm_boot)
   chmod 0755 /etc/init.d/apk-lab-recovery
   touch "$STATE/RECOVERY_LAB_ONLY"
   /etc/init.d/apk-lab-recovery enable
-  rm -f "$STATE/recovery.result" "$STATE/recovered.marker" "$STATE/transaction.done" "$STATE/sidecar.present" "$STATE/baseline.sidecar"
-  if [ "$1" = arm_timeout ]; then
+  rm -f "$STATE/recovery.result" "$STATE/recovery.log" "$STATE/recovered.marker" "$STATE/confirmed.marker" "$STATE/transaction.done" "$STATE/sidecar.present" "$STATE/baseline.sidecar"
+  if [ "$1" = arm_timeout ] || [ "$1" = arm_missing ] || [ "$1" = arm_confirm ]; then
     rm -f /etc/config/usteer.apk-new
-    duration=90
+    case "$1" in
+      arm_missing) duration=30;;
+      arm_confirm) duration=90;;
+      *) duration=90;;
+    esac
   else
     printf '%s\n' 'synthetic preexisting sidecar - laboratory only' >/etc/config/usteer.apk-new
     cp -p /etc/config/usteer.apk-new "$STATE/baseline.sidecar"
@@ -186,6 +190,81 @@ wait_timeout|wait_boot)
     cmp "$STATE/baseline.sidecar" /etc/config/usteer.apk-new
   fi
   echo "RESULT AUTONOMOUS_RECOVERY_$expected PASS"
+  ;;
+
+wait_missing)
+  # No upgrade requested: completion marker must be absent. A timeout must
+  # refuse mutation and retain the pending state, not advertise recovery.
+  [ ! -f "$STATE/transaction.done" ]
+  n=0
+  until [ -f "$STATE/recovery.result" ]; do
+    n=$((n+1)); [ "$n" -lt 90 ]; sleep 2
+  done
+  cat "$STATE/recovery.result"
+  grep -Fx 'FAIL transaction completion unproven' "$STATE/recovery.result"
+  [ -f "$STATE/pending" ]
+  [ ! -e "$STATE/recovered.marker" ]
+  a info -v | sort >"$STATE/missing.packages"
+  cmp "$STATE/baseline.packages" "$STATE/missing.packages"
+  cmp "$STATE/baseline.config" /etc/config/usteer
+  cmp "$STATE/baseline.elf" /sbin/usteerd
+  cmp "$STATE/baseline.world" /etc/apk/world
+  health
+  cmp "$STATE/baseline.effective" "$STATE/current.json"
+  echo 'RESULT MISSING_COMPLETION_REFUSAL PASS'
+  # Explicit fixture-only reset, NOT a production recovery procedure.
+  /etc/init.d/apk-lab-recovery stop
+  mv "$STATE/pending" "$STATE/negative-control.marker"
+  sync
+  ;;
+confirm_early)
+  # Early-confirmation positive control ONLY; not a race-safe commit protocol.
+  # The margin is deliberate: do not claim concurrent timeout/confirm safety.
+  [ -f "$STATE/pending" ]
+  [ -f "$STATE/transaction.done" ]
+  [ "$(cat "$STATE/armed.boot")" = "$(cat /proc/sys/kernel/random/boot_id)" ]
+  a info -v | grep -Fx 'usteer-ng-0.2.0-r24'
+  health
+  jsonfilter -i "$STATE/current.json" -e '@.local_mode' | grep -Ex 'true|1'
+  cmp "$STATE/baseline.config" /etc/config/usteer
+  deadline="$(cat "$STATE/deadline")"
+  now="$(awk '{print int($1)}' /proc/uptime)"
+  [ "$((deadline-now))" -ge 20 ]
+  cp -p /sbin/usteerd "$STATE/confirmed.elf"
+  cp -p /etc/config/usteer "$STATE/confirmed.config"
+  cp -p /etc/apk/world "$STATE/confirmed.world"
+  cp "$STATE/current.json" "$STATE/confirmed.effective"
+  a info -v | sort >"$STATE/confirmed.packages"
+  now="$(awk '{print int($1)}' /proc/uptime)"
+  [ "$((deadline-now))" -ge 15 ]
+  sync
+  mv "$STATE/pending" "$STATE/confirmed.marker"
+  sync
+  [ ! -e "$STATE/recovery.result" ]
+  echo "RESULT EARLY_CONFIRMATION_MARKER PASS deadline=$deadline now=$now"
+  ;;
+confirmed_timeout|confirmed_boot)
+  if [ "$1" = confirmed_timeout ]; then
+    deadline="$(cat "$STATE/deadline")"
+    while [ "$(awk '{print int($1)}' /proc/uptime)" -le "$((deadline+5))" ]; do sleep 1; done
+  else
+    settle
+  fi
+  [ -f "$STATE/confirmed.marker" ]
+  [ ! -e "$STATE/pending" ]
+  [ ! -e "$STATE/recovered.marker" ]
+  [ ! -e "$STATE/recovery.result" ]
+  [ ! -e "$STATE/recovery.log" ]
+  a info -v | sort >"$STATE/confirmed.current.packages"
+  cmp "$STATE/confirmed.packages" "$STATE/confirmed.current.packages"
+  grep -Fx 'usteer-ng-0.2.0-r24' "$STATE/confirmed.current.packages"
+  cmp "$STATE/confirmed.elf" /sbin/usteerd
+  cmp "$STATE/confirmed.config" /etc/config/usteer
+  cmp "$STATE/confirmed.world" /etc/apk/world
+  health
+  cmp "$STATE/confirmed.effective" "$STATE/current.json"
+  echo "RESULT $1 PASS"
+  if [ "$1" = confirmed_timeout ]; then rm -f /root/apk-guest-s95; fi
   ;;
 *) exit 2;;
 esac
