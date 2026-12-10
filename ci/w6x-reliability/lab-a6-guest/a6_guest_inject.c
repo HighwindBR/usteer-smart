@@ -89,6 +89,57 @@ struct blob_attr *blob_memdup(const struct blob_attr *attr)
     return real_fn ? real_fn(attr) : NULL;
 }
 
+/* Lab-only opt-in libc hooks. The default blob_memdup-only preload is
+ * unchanged; this variant exercises original-daemon calloc/strdup paths.
+ * Never enable the unsafe variadic __calloc_a forwarding shim in a guest. */
+#ifdef A6_GUEST_LIBC_ALLOCATORS
+static __thread int a6_libc_hook_busy;
+static int a6_libc_fault(const char *name, unsigned int *counter, void *site)
+{
+    Dl_info caller = {0};
+    int fail = 0;
+    if (a6_libc_hook_busy)
+        return 0;
+    a6_libc_hook_busy = 1;
+    if (dladdr(site, &caller) && caller.dli_fname &&
+        strstr(caller.dli_fname, "/sbin/usteerd") != NULL) {
+        fail = fault(name, counter);
+        if (fail) {
+            char line[96];
+            snprintf(line, sizeof(line),
+                     "A6_CALLER module=/sbin/usteerd pid=%ld\n", (long)getpid());
+            log_file("/tmp/a6-trace", line);
+        }
+    }
+    a6_libc_hook_busy = 0;
+    return fail;
+}
+void *calloc(size_t count, size_t size)
+{
+    void *ptr;
+    if (a6_libc_fault("calloc", &seen_calloc, __builtin_return_address(0)))
+        return NULL;
+    if (count && size > SIZE_MAX / count)
+        return NULL;
+    ptr = malloc(count * size);
+    if (ptr)
+        memset(ptr, 0, count * size);
+    return ptr;
+}
+char *strdup(const char *value)
+{
+    size_t n;
+    char *ptr;
+    if (a6_libc_fault("strdup", &seen_strdup, __builtin_return_address(0)))
+        return NULL;
+    n = strlen(value) + 1;
+    ptr = malloc(n);
+    if (ptr)
+        memcpy(ptr, value, n);
+    return ptr;
+}
+#endif /* A6_GUEST_LIBC_ALLOCATORS */
+
 /* The minimal guest preload intentionally avoids global libc overrides.
  * Host-only tests may enable extra hooks; a fixed-signature varargs
  * __calloc_a wrapper cannot transparently forward every possible call. */

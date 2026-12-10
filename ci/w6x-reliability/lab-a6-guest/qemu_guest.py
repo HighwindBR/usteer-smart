@@ -86,7 +86,8 @@ def execute(image: Path, payload: Path, kernel: Path, log_path: Path):
 
                 boot()
                 phases = ["install", "mark", "reboot", "settled", "baseline",
-                          "smoke", "direct", "procd", "rpc", "startup_oom", "restore"]
+                          "smoke", "direct", "procd", "rpc", "startup_oom",
+                          "libc_prepare", "rpc_libc", "restore"]
                 for i, phase in enumerate(phases):
                     log.write(f"\nHOST_PHASE_BEGIN {i} {phase}\n".encode())
                     if phase == "reboot":

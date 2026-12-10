@@ -45,6 +45,12 @@ settled)
         exit 1
     fi
     ;;
+libc_prepare)
+    exec /bin/sh /mnt/lab/libc-rpc.sh prepare
+    ;;
+rpc_libc)
+    exec /bin/sh /mnt/lab/libc-rpc.sh rpc
+    ;;
 baseline|smoke|direct|procd|rpc|startup_oom|restore)
     exec /bin/sh /mnt/lab/guest-probe.sh "$1"
     ;;
