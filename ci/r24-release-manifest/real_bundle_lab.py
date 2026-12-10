@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 from verify_manifest import COMMIT, TREE, ORIGINALS, digest, verify
 from bundle_preflight import check
+from installer_check import evaluate
 
 
 def run(*args):
@@ -58,6 +59,42 @@ def main():
         good = check(bundle, fp, apk)
         require(good["bundle_preflight"] == "PASS" and good["installation_authorized"] is False, "positive control")
         results.append("PASS real signed bundle")
+        combined = evaluate(artifact, bundle, fp, apk)
+        require(combined["offline_checks"] == "PASS" and combined["target_observations"]["status"] == "NOT_PROVIDED"
+                and combined["target_closure"] == "BLOCKED" and combined["installation_authorized"] is False,
+                "missing inventory must not authorize installation")
+        results.append("PASS combined original and signed distribution check, target missing stays blocked")
+        (evidence / "installer-check.json").write_text(json.dumps(combined, indent=2))
+        # Synthetic schema-only observation; no user capture or router commands.
+        import target_readiness as target
+        inv = root / "inventory.txt"
+        lines = ["W6X_R24_READONLY_INVENTORY_V2", "installation_authorized=false",
+                 "collection_mode=readonly", "soname_observation_scope=path_presence_only",
+                 "DISTRIB_ID=OpenWrt", "DISTRIB_RELEASE=25.12.6", "DISTRIB_TARGET=mediatek/filogic",
+                 "DISTRIB_ARCH=aarch64_cortex-a53", "apk_primary_arch=aarch64_cortex-a53",
+                 "apk_present=true", "apk_world_targeted_readable=true", "apk_world_sha256=" + "a"*64,
+                 "usteerd_sha256=" + "b"*64, "usteer_config_sha256=" + "c"*64,
+                 "wireless_config_sha256=" + "d"*64, "usteer_init_sha256=" + "e"*64,
+                 "overlay_available_kib=40000", "mem_available_kib=500000",
+                 "pkg=usteer-ng-0.0.1-r1", "world_target=usteer",
+                 "pkg=luci-app-usteer-1-r1"]
+        lines += ["pkg=" + d + "-1" for d in sorted(target.DEPS)]
+        lines += ["soname=" + n + ":present" for n in sorted(target.SONAMES)]
+        lines += ["END_W6X_R24_READONLY_INVENTORY_V2"]
+        inv.write_text("\n".join(lines) + "\n")
+        observed = evaluate(artifact, bundle, fp, apk, inv)
+        require(observed["target_observations"]["claimed_firmware_architecture_match"] is True
+                and observed["target_observations"]["full_target_package_database_captured"] is False
+                and "targeted_world_constraints" not in observed["target_observations"]
+                and observed["installation_authorized"] is False, "matching inventory must remain partial")
+        results.append("PASS matching synthetic inventory remains blocked and world subset omitted")
+        inv.write_text("\n".join(lines[:-1] + ["installation_authorized=true", lines[-1]]) + "\n")
+        try:
+            evaluate(artifact, bundle, fp, apk, inv)
+        except ValueError:
+            results.append("PASS invalid inventory rejected")
+        else:
+            raise RuntimeError("invalid inventory accepted")
         (evidence / "positive.json").write_text(json.dumps(good, indent=2))
 
         def negative(label, replacement, expected):

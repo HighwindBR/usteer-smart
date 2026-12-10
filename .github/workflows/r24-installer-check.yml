@@ -1,0 +1,46 @@
+name: r24 consolidated offline installer check - lab only
+on:
+  push:
+    branches: [lab/r24-installer-check-20261210]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Regression of synthetic manifest controls
+        working-directory: ci/r24-release-manifest
+        run: |
+          python3 -m py_compile verify_manifest.py test_manifest.py bundle_preflight.py real_bundle_lab.py installer_check.py target_readiness.py
+          python3 -m unittest -v test_manifest
+      - name: Prepare pinned SDK and original CI90 APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=/tmp/r24-real-bundle
+          mkdir -p "$work"/{sdk,ci90,evidence}
+          sdk=openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+          curl --fail --location --retry 3 "https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/$sdk" -o "$work/$sdk"
+          printf '%s  %s\n' '1c04ac47bdfc361d6aab299eb520d570e368013dedcb8d29cf39dc7168ae642e' "$work/$sdk" | sha256sum -c -
+          tar --zstd -xf "$work/$sdk" -C "$work/sdk" --strip-components=1
+          gh run download 48361924294 -R "$GITHUB_REPOSITORY" -n w6x-telemetry-candidate-25.12.6 -D "$work/ci90"
+      - name: Verify actual signed bundles and semantic negative controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=/tmp/r24-real-bundle
+          python3 ci/r24-release-manifest/real_bundle_lab.py "$work/sdk/staging_dir/host/bin/apk" "$work/ci90" "$work/evidence"
+          grep -Fx 'status=PASS_EPHEMERAL_REAL_ARTIFACTS' "$work/evidence/status.txt"
+      - name: Archive evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: r24-installer-check-LAB-ONLY-logs
+          path: /tmp/r24-real-bundle/evidence/
+          retention-days: 7
+          if-no-files-found: warn
