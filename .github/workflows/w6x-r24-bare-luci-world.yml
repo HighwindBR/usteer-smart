@@ -1,0 +1,84 @@
+name: W6x r24 physical-world bare LuCI offline resolver - no router
+
+on:
+  push:
+    branches:
+      - lab/w6x-r24-readiness-20261210
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  actual-r24-and-r1-synthetic-luci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify original r24/r1 APKs from CI #90
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/w6x-bare-luci/ci90 /tmp/w6x-bare-luci/evidence
+          gh run download 48361924294 -R "$GITHUB_REPOSITORY" \
+            -n w6x-telemetry-candidate-25.12.6 -D /tmp/w6x-bare-luci/ci90
+          printf '%s  %s\n' \
+            '3888e35fe39da151db6f45066afd9c1175163fb73fd798838cb1bf72aec8cd66' \
+            /tmp/w6x-bare-luci/ci90/usteer-ng-0.2.0-r24.apk | sha256sum -c -
+          printf '%s  %s\n' \
+            'bfb4a9e64ae769dad1ca0ba934eacc128a860528294e4e5a1b472ea59131549c' \
+            /tmp/w6x-bare-luci/ci90/rc218-old/usteer-ng-0.0.1-r1.apk | sha256sum -c -
+          grep -Fxq 'usteer-ng><Q1xh62uZ8hXIGYZbWn7oKbmY1tU7M=' \
+            /tmp/w6x-bare-luci/ci90/rc218-world-before.txt
+          echo 'PASS: byte-identical candidate and baseline APKs + original pinned world identity'
+      - name: Obtain pinned SDK host APK, not router APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic
+          name=openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+          cd /tmp/w6x-bare-luci
+          curl -fL --retry 3 "$base/$name" -o "$name"
+          printf '%s  %s\n' \
+            '1c04ac47bdfc361d6aab299eb520d570e368013dedcb8d29cf39dc7168ae642e' \
+            "$name" | sha256sum -c -
+          mkdir sdk
+          tar --zstd -xf "$name" -C sdk --strip-components=1
+          test -x sdk/staging_dir/host/bin/apk
+          echo 'PASS: pinned SDK host apk executable present'
+      - name: Real APK resolver on disposable synthetic world with bare LuCI
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=/tmp/w6x-bare-luci
+          test "$EUID" -ne 0
+          sh -n ci/w6x-r24-readiness/rc218-bare-luci-world-lab.sh
+          sh ci/w6x-r24-readiness/rc218-bare-luci-world-lab.sh \
+            "$base/sdk/staging_dir/host/bin/apk" \
+            "$base/ci90/rc218-old/usteer-ng-0.0.1-r1.apk" \
+            "$base/ci90/usteer-ng-0.2.0-r24.apk" \
+            "$base/evidence" | tee "$base/evidence/lab-results.txt"
+          grep -qx 'upgrade_downgrade=PASS' "$base/evidence/rc218-result.txt"
+          grep -qx 'luci-app-usteer' "$base/evidence/rc218-world-before.txt"
+          grep -Fxq 'usteer-ng><Q1xh62uZ8hXIGYZbWn7oKbmY1tU7M=' \
+            "$base/evidence/rc218-world-before.txt"
+          grep -qx 'luci-app-usteer' "$base/evidence/rc218-world-after-upgrade.txt"
+          grep -qx 'luci-app-usteer' "$base/evidence/rc218-world-after-downgrade.txt"
+          grep -Fq '(1/1) Upgrading usteer-ng (0.0.1-r1 -> 0.2.0-r24)' \
+            "$base/evidence/rc218-upgrade.plan"
+          grep -Fq '(1/1) Downgrading usteer-ng (0.2.0-r24 -> 0.0.1-r1)' \
+            "$base/evidence/rc218-downgrade.plan"
+          cmp "$base/evidence/rc218-before.txt" "$base/evidence/rc218-restored.txt"
+          echo 'PASS: original r1 and r24 APKs accepted by pinned SDK solver; LuCI bare world preserved in scratch'
+          echo 'BLOCKED: not actual router DB, not full LuCI base dependencies, not signed/runtime/hardware safety'
+      - name: Preserve resolver evidence, even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: w6x-r24-BARE-LUCI-SYNTHETIC-SOLVER-NO-ROUTER
+          path: /tmp/w6x-bare-luci/evidence/
+          retention-days: 7
+          if-no-files-found: warn
