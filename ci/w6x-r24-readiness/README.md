@@ -1,0 +1,92 @@
+# W6x r24 — offline target readiness (LAB ONLY, BLOCKED)
+
+This subtree is separate from frozen production commit
+35c9543293e2bd028c979664d9f889d96fbff8b8. It authorizes no physical
+W6x connection or modification.
+
+Tracking issue: https://github.com/HighwindBR/usteer-smart/issues/8
+Production PR #4 remains draft, unmerged:
+https://github.com/HighwindBR/usteer-smart/pull/4
+
+## Proven and unproven
+
+The original OpenWrt 25.12.6 mediatek/filogic CI #90 APK
+usteer-ng-0.2.0-r24.apk (SHA256
+3888e35fe39da151db6f45066afd9c1175163fb73fd798838cb1bf72aec8cd66)
+was independently reproduced. A5/A6 passed their defined native and isolated
+ARM64 QEMU guest tests. QEMU has no W6x radios, hostapd state, flash,
+installed APK DB, keys or physical recovery path.
+
+Six declared APK dependencies: libblobmsg-json20260213, libc, libjson-c5,
+libnl-tiny1, libubox20260213, libubus20251202. A seventh SONAME
+libgcc_s.so.1 is transitively expected from libgcc1. Candidate ELF/metadata
+verification does not verify the actual target libraries.
+
+The APK has post-install, pre-deinstall and post-upgrade scripts and an
+/etc/config/usteer conffile. Future rollback must account for all package
+hooks, world constraints, unchanged LuCI reverse dependencies, config,
+service enable state and external recovery.
+
+The CI #90 scratch-root upgrade r1 -> r24 -> r1 passed with synthetic
+libraries, a synthetic LuCI dependent and an authentic-source baseline APK
+(0.0.1-r1 SHA256
+bfb4a9e64ae769dad1ca0ba934eacc128a860528294e4e5a1b472ea59131549c).
+The normalized world constraint set was restored; the test root was NOT
+cloned from the physical W6x. The target must not use allow-untrusted,
+force-broken-world or an assumed service restart/rollback procedure.
+
+## Read-only verifier
+
+Obtain and extract the original GitHub CI #90 build artifact named
+w6x-telemetry-candidate-25.12.6, then run from this lab branch:
+
+    python3 ci/w6x-r24-readiness/check.py /path/to/extracted-ci90
+
+It checks source commit/tree, exact APK and baseline SHA256, metadata, all
+manifest-listed hash values, six direct dependencies, seven needed SONAMEs,
+APK hook evidence, synthetic transaction plans and restored synthetic world
+constraints. It does not invoke shell, git, APK, network, SSH or router APIs.
+
+An already available, privacy-safe inventory can optionally be inspected:
+
+    python3 ci/w6x-r24-readiness/check.py /path/to/extracted-ci90 \
+      --inventory /path/to/readonly-inventory.txt
+
+The existing tools/w6x/rc2-inventory-readonly.sh is the inventory schema
+and privacy filter: it prints firmware identifiers, installed package labels,
+configuration hashes (NOT content), service status and resource headroom,
+NOT credentials, SSID, MACs, WAN IP, serial numbers, secret config or
+complete target package DB. Do not execute it on the actual W6x without
+fresh explicit user approval. A provided text file is NOT an attested W6x
+capture. Even matching architecture remains unverified target evidence.
+
+The assessment output MUST state candidate.status=PASS only when artifact
+bytes match. It must ALWAYS state release_status=BLOCKED,
+installation_authorized=false, physical_router_accessed=false. CI verifies
+that tampered signatures/manifest/APK/synthetic rollback/world data fail
+closed; it does not itself verify a digital signature or prove runtime ABI.
+
+## Gates to clear only with independent actual target evidence
+
+1. Fresh authorized read-only identification of firmware, architecture,
+   installed SONAME providers, old usteer-ng package, current APK world,
+   luci-app-usteer reverse dependencies, init/service, usable overlay and
+   alternate management. No SSIDs, passwords, user identifiers or keys.
+2. A separately approved **offline clone** of the current target APK
+   metadata/database and authentic trusted old/new packages. Test exact
+   solver plans, signed/trusted origins, hooks, LuCI preservation and
+   restart/downgrade/rollback **without** bypass or unrelated removals.
+3. Strict passive/observation-only hostapd/radio contract and native
+   transition logic (open issues #3 and #2). Verify no BTM transmissions,
+   client kicks, probe/association denial, automatic Beacon/link/target
+   measurement requests or remote peer exchange under the agreed profile.
+4. Independent, fail-closed rollback actor/watchdog outside SSH, with
+   network drop, init failure, reboot, package failure and rescue access
+   tested on suitable hardware before any physical upgrade. Preserve
+   original config, world, LuCI, firewall, Tailscale, DNS and AdGuard.
+5. Explicit user signoff on each physical action. PR #4 remains draft,
+   with no merge, release, package, firmware or Wi-Fi changes.
+
+The branch CI only reads historical GitHub CI #90 artifacts on an isolated
+runner and runs offline regression tests. If the artifact expires, CI must
+fail closed rather than trust an alternative APK or invented digest.

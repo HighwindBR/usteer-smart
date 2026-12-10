@@ -1,0 +1,62 @@
+name: W6x r24 offline target-readiness - no router
+
+on:
+  push:
+    branches:
+      - lab/w6x-r24-readiness-20261210
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  audit-ci90-offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Download original frozen r24 artifact without any device access
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/w6x-ci90
+          gh run download 48361924294 -R "$GITHUB_REPOSITORY" \
+            -n w6x-telemetry-candidate-25.12.6 -D /tmp/w6x-ci90
+          printf '%s  %s\n' \
+            '3888e35fe39da151db6f45066afd9c1175163fb73fd798838cb1bf72aec8cd66' \
+            /tmp/w6x-ci90/usteer-ng-0.2.0-r24.apk | sha256sum -c -
+      - name: Verify artifact and assert physical release BLOCKED
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ci/w6x-r24-readiness/check.py /tmp/w6x-ci90 \
+            --output /tmp/w6x-r24-readiness.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path('/tmp/w6x-r24-readiness.json').read_text())
+          assert result['candidate']['status'] == 'PASS'
+          assert result['candidate']['synthetic_upgrade_downgrade'] == 'PASS_SYNTHETIC_ONLY'
+          assert result['release_status'] == 'BLOCKED'
+          assert result['installation_authorized'] is False
+          assert result['physical_router_accessed'] is False
+          print('PASS: original r24 archive, hardware/release remains BLOCKED')
+          PY
+      - name: Negative and privacy-safe inventory fixture regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          export W6X_R24_BUNDLE=/tmp/w6x-ci90
+          python3 -m unittest discover -s ci/w6x-r24-readiness \
+            -p 'test_*.py' -v
+          echo 'PASS: no bypass, tamper and privacy regressions'
+      - name: Preserve offline BLOCKED evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: w6x-r24-readiness-OFFLINE-BLOCKED
+          path: /tmp/w6x-r24-readiness.json
+          retention-days: 7
+          if-no-files-found: warn
