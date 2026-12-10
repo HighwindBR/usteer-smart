@@ -20,3 +20,7 @@ A persistent checkpoint is written after exclusive claim, before APK/config muta
 
 ## CI #5 false negative and uncertain-state control
 CI #5 resume_claimed reached watchdog PASS with r1 post-upgrade hook executed once. Old assertion counted the simulation and actual downgrade messages as two. New assertion requires exactly one simulation begin/end, actual APK begin/end and actual r1 post-upgrade hook, plus existing state/health checks. Adds a synthetic apk_inflight marker while paused BEFORE any mutation, reboot and verify fail-closed, candidate/package/config/world/sidecar preserved. A fixture-only repair restores claimed because absence of mutation is known in this lab; no inference about real interrupted APK. No production use, no forced power loss or arbitrary crash consistency claim.
+
+
+## CI #6 syntax regression correction
+CI #6 stopped at `sh -n guest.sh` (unterminated quote). A generated JavaScript replacement interpreted the regex end anchor followed by single quote as a replacement suffix token and duplicated the old tail. Correct by literal slicing; one final dispatcher and intact anchored regex. Local BusyBox syntax and excerpt replay against CI #5 real hook evidence verified the corrected assertion; duplicated hook negative control rejected. Full guest script syntax and operational tests remain CI gates. No new operational acceptance from CI #6.

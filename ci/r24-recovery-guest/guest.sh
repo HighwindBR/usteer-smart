@@ -384,7 +384,9 @@ resume_claimed|resume_apk_done)
     count="$(grep -Fxc "$marker" "$STATE/recovery.log" || :)"
     [ "$count" -eq 1 ] || { echo "FAIL marker=$marker count=$count"; exit 1; }
   done
-  count="$(grep -Ec '^[[:space:]]*Executing usteer-ng-0\.0\.1-r1\.post-upgrade[[:space:]]*
+  count="$(grep -Ec '^[[:space:]]*Executing usteer-ng-0\.0\.1-r1\.post-upgrade[[:space:]]*$' "$STATE/recovery.log" || :)"
+  [ "$count" -eq 1 ] || { echo "FAIL real downgrade hook count=$count"; exit 1; }
+  echo 'RESULT EXACTLY_ONE_APK_APPLICATION_AND_HOOK PASS'
   health
   cmp "$STATE/baseline.elf" /sbin/usteerd
   cmp "$STATE/baseline.init" "$INIT"
@@ -454,26 +456,6 @@ verify_inflight_refusal)
   mv "$STATE/stage.tmp" "$STATE/stage"
   sync
   /etc/init.d/apk-lab-recovery start
-  ;;
-claim_matrix)
-  sh /mnt/lab/claim-test.sh
-  ;;
-*) exit 2;;
-esac
-echo "RESULT APK_GUEST_PHASE_$1 PASS"
- "$STATE/recovery.log" || :)"
-  [ "$count" -eq 1 ] || { echo "FAIL real downgrade hook count=$count"; exit 1; }
-  echo 'RESULT EXACTLY_ONE_APK_APPLICATION_AND_HOOK PASS'
-  health
-  cmp "$STATE/baseline.elf" /sbin/usteerd
-  cmp "$STATE/baseline.init" "$INIT"
-  cmp "$STATE/baseline.config" /etc/config/usteer
-  cmp "$STATE/baseline.effective" "$STATE/current.json"
-  cmp "$STATE/baseline.world" /etc/apk/world
-  a info -v | sort >"$STATE/resumed.packages"
-  cmp "$STATE/baseline.packages" "$STATE/resumed.packages"
-  [ ! -e /etc/config/usteer.apk-new ]
-  echo "RESULT $expected PASS"
   ;;
 claim_matrix)
   sh /mnt/lab/claim-test.sh
