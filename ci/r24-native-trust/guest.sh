@@ -31,6 +31,57 @@ reject() {
   [ "$rc" -ne 0 ] || { echo "FAIL accepted $label"; exit 1; }
   echo "RESULT NATIVE_REJECT_$label PASS rc=$rc"
 }
+# Lab-only preflight gate. The exact file and keys are on the read-only
+# payload mount. Verify full package BEFORE entering mutating APK code.
+checked_add() {
+  local keys="$1" pkg="$2" rc=0
+  bad_apk "$keys" verify "$pkg" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "PREFLIGHT_REJECT rc=$rc"
+    return "$rc"
+  fi
+  echo 'PREFLIGHT_ACCEPT'
+  echo 'APK_MUTATING_ADD_BEGIN'
+  bad_apk "$keys" -vv add "$pkg"
+}
+reject_checked_add() {
+  local label="$1" keys="$2" pkg="$3" rc=0
+  checked_add "$keys" "$pkg" >"$STATE/reject.$label.log" 2>&1 || rc=$?
+  cat "$STATE/reject.$label.log"
+  [ "$rc" -ne 0 ] || { echo "FAIL accepted $label"; exit 1; }
+  grep -q '^PREFLIGHT_REJECT rc=' "$STATE/reject.$label.log"
+  if grep -Eq '^APK_MUTATING_ADD_BEGIN|^PREFLIGHT_ACCEPT' "$STATE/reject.$label.log"; then
+    echo "FAIL mutation gate reached $label"; exit 1
+  fi
+  echo "RESULT CHECKED_ADD_REJECT_$label PASS rc=$rc"
+}
+assert_uninstalled() {
+  a info -v | sort >"$STATE/reject.after.packages"
+  cmp "$STATE/reject.before.packages" "$STATE/reject.after.packages"
+  cmp "$STATE/reject.before.world" /etc/apk/world
+  [ ! -e /sbin/usteerd ]
+  [ ! -e /etc/init.d/usteer ]
+  [ ! -e /etc/config/usteer ]
+  [ ! -e /etc/config/usteer.apk-new ]
+  if pidof usteerd >/dev/null; then echo 'FAIL daemon present'; exit 1; fi
+}
+assert_baseline_unchanged() {
+  a info -v | sort >"$STATE/reject.upgrade.packages"
+  cmp "$STATE/baseline.packages" "$STATE/reject.upgrade.packages"
+  cmp "$STATE/baseline.world" /etc/apk/world
+  cmp "$STATE/baseline.elf" /sbin/usteerd
+  cmp "$STATE/baseline.init" /etc/init.d/usteer
+  cmp "$STATE/baseline.config" /etc/config/usteer
+  if [ -f "$STATE/reject.sidecar" ]; then
+    cmp "$STATE/reject.sidecar" /etc/config/usteer.apk-new
+  else
+    [ ! -e /etc/config/usteer.apk-new ]
+  fi
+  [ "$(pidof usteerd)" = "$baseline_pid" ]
+  cmp "/proc/$baseline_pid/exe" /sbin/usteerd
+  ubus -t 3 call usteer get_config >"$STATE/reject.effective.current"
+  cmp "$STATE/reject.effective" "$STATE/reject.effective.current"
+}
 settle() {
   n=0
   until [ -f /root/apk-guest-s95 ]; do
@@ -64,10 +115,11 @@ snapshot() {
 }
 transaction() {
   phase="$1"; pkg="$2"
+  a verify "$pkg"
   a add --simulate "$pkg" >"$STATE/$phase.plan" 2>&1 || { cat "$STATE/$phase.plan"; return 1; }
   cat "$STATE/$phase.plan"
   # No --no-scripts, no --no-commit-hooks, no manual init repair.
-  a -vv add "$pkg" >"$STATE/$phase.log" 2>&1 || { cat "$STATE/$phase.log"; return 1; }
+  checked_add /mnt/lab/trust "$pkg" >"$STATE/$phase.log" 2>&1 || { cat "$STATE/$phase.log"; return 1; }
   cat "$STATE/$phase.log"
   logread | tail -80 || :
 }
@@ -87,37 +139,56 @@ native_verify)
   done
   ;;
 reject_install)
-  # Baseline not yet installed. Assert rejected real install does not mutate world or package set.
+  # Raw wrong-key/empty/original add controls remain, each with immediate
+  # state assertions. Raw truncated add already FAILED atomicity in CI #1.
   printf 'aarch64_cortex-a53\naarch64_generic\nall\n' >/etc/apk/arch
   a info -v | sort >"$STATE/reject.before.packages"
   cp -p /etc/apk/world "$STATE/reject.before.world"
+  assert_uninstalled
   reject install-wrong /mnt/lab/wrong add "$OLD"
+  assert_uninstalled
   reject install-empty /mnt/lab/empty add "$OLD"
+  assert_uninstalled
   reject install-original /mnt/lab/empty add "/mnt/lab/original/$(basename "$OLD")"
-  reject install-truncated /mnt/lab/trust add "/mnt/lab/truncated/$(basename "$OLD")"
-  a info -v | sort >"$STATE/reject.after.packages"
-  cmp "$STATE/reject.before.packages" "$STATE/reject.after.packages"
-  cmp "$STATE/reject.before.world" /etc/apk/world
-  [ ! -e /sbin/usteerd ]
-  [ ! -e /etc/init.d/usteer ]
-  echo 'RESULT NATIVE_REJECT_INSTALL_NO_MUTATION PASS'
+  assert_uninstalled
+  echo 'RESULT RAW_UNTRUSTED_INSTALL_NO_MUTATION PASS'
+  reject_checked_add install-wrong /mnt/lab/wrong "$OLD"
+  assert_uninstalled
+  reject_checked_add install-empty /mnt/lab/empty "$OLD"
+  assert_uninstalled
+  reject_checked_add install-original /mnt/lab/empty "/mnt/lab/original/$(basename "$OLD")"
+  assert_uninstalled
+  reject_checked_add install-truncated /mnt/lab/trust "/mnt/lab/truncated/$(basename "$OLD")"
+  assert_uninstalled
+  echo 'RESULT PREFLIGHT_REJECT_INSTALL_NO_MUTATION PASS'
   ;;
 reject_upgrade)
   health
-  p="$(pidof usteerd)"
+  baseline_pid="$(pidof usteerd)"
+  cp "$STATE/current.json" "$STATE/reject.effective"
+  rm -f "$STATE/reject.sidecar"
+  if [ -f /etc/config/usteer.apk-new ]; then
+    cp -p /etc/config/usteer.apk-new "$STATE/reject.sidecar"
+  fi
+  assert_baseline_unchanged
   reject upgrade-wrong /mnt/lab/wrong add "$NEW"
+  assert_baseline_unchanged
   reject upgrade-empty /mnt/lab/empty add "$NEW"
+  assert_baseline_unchanged
   reject upgrade-original /mnt/lab/empty add "/mnt/lab/original/$(basename "$NEW")"
-  reject upgrade-truncated /mnt/lab/trust add "/mnt/lab/truncated/$(basename "$NEW")"
-  a info -v | sort >"$STATE/reject.upgrade.packages"
-  cmp "$STATE/baseline.packages" "$STATE/reject.upgrade.packages"
-  cmp "$STATE/baseline.world" /etc/apk/world
-  cmp "$STATE/baseline.elf" /sbin/usteerd
-  cmp "$STATE/baseline.init" /etc/init.d/usteer
-  cmp "$STATE/baseline.config" /etc/config/usteer
+  assert_baseline_unchanged
+  echo 'RESULT RAW_UNTRUSTED_UPGRADE_NO_MUTATION PASS'
+  reject_checked_add upgrade-wrong /mnt/lab/wrong "$NEW"
+  assert_baseline_unchanged
+  reject_checked_add upgrade-empty /mnt/lab/empty "$NEW"
+  assert_baseline_unchanged
+  reject_checked_add upgrade-original /mnt/lab/empty "/mnt/lab/original/$(basename "$NEW")"
+  assert_baseline_unchanged
+  reject_checked_add upgrade-truncated /mnt/lab/trust "/mnt/lab/truncated/$(basename "$NEW")"
+  assert_baseline_unchanged
   health
-  [ "$(pidof usteerd)" = "$p" ]
-  echo 'RESULT NATIVE_REJECT_UPGRADE_NO_MUTATION PASS'
+  [ "$(pidof usteerd)" = "$baseline_pid" ]
+  echo 'RESULT PREFLIGHT_REJECT_UPGRADE_NO_MUTATION PASS'
   ;;
 seed)
   cp /etc/apk/arch "$STATE/original.arch"
