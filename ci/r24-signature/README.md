@@ -1,0 +1,3 @@
+# Ephemeral signature lab only
+
+Tests the pinned SDK apk-tools signature verification against copies of original r1 and r24. Correct key must pass; absent or wrong key and truncated file must fail; extracted payload and file modes must match original. Keys and signed copies stay inside ephemeral scratch and are deleted; logs only are archived. No real trust root established, no signed release produced, no router access, no production change. Production key ownership, secure signing ceremony, independent public-key fingerprint verification and native target trust checks remain blocked. The unsigned source artifact hashes remain the frozen identity; future signed distribution copies need their own verified hashes and payload equivalence.
