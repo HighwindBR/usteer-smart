@@ -162,6 +162,65 @@ class V2SchemaTests(unittest.TestCase):
         self.assertFalse(out["inventory"]["claimed_firmware_architecture_match"])
         self.assertFalse(out["installation_authorized"])
 
+    def test_actual_baseline_apk_world_content_pin(self):
+        # The value comes from the public CI #90 r1 synthetic world fixture.
+        # The user-supplied physical V2 inventory independently carried the
+        # exact same package-content identity, but is not an APK DB clone.
+        original = fixture()
+        old = "world_target=usteer-ng=0.0.1-r1"
+        pin = "world_target=usteer-ng><Q1xh62uZ8hXIGYZbWn7oKbmY1tU7M="
+        original[original.index(old)] = pin
+        original[original.index("world_target=!usteer")] = "world_target=usteer"
+        result = self.run_inventory(original)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertIn(pin.split("=", 1)[1],
+                      report["inventory"]["targeted_world_constraints"])
+        self.assertEqual(report["release_status"], "BLOCKED")
+        self.assertFalse(report["inventory"]["full_target_package_database_captured"])
+
+    def test_apk_identity_base64_slash_and_plus_allowed(self):
+        import base64
+        for byte in (253, 254, 255):
+            content_digest = base64.b64encode(bytes([byte] * 20)).decode()
+            pin = "world_target=usteer-ng><Q1" + content_digest
+            original = fixture()
+            original[original.index("world_target=usteer-ng=0.0.1-r1")] = pin
+            self.assertEqual(self.run_inventory(original).returncode, 0)
+
+    def test_invalid_content_identity_pins_rejected(self):
+        valid = "world_target=usteer-ng><Q1xh62uZ8hXIGYZbWn7oKbmY1tU7M="
+        for pin in (
+            valid[:-1], valid + "=", valid.replace("Q1", "Q2", 1),
+            "world_target=usteer-ng><Q1short=",
+            valid.replace("Q1xh", "Q1x;h", 1),
+            "world_target=usteer-ng><Q1" + ("!" * 27) + "=",
+        ):
+            original = fixture()
+            original[original.index("world_target=usteer-ng=0.0.1-r1")] = pin
+            self.assertEqual(self.run_inventory(original).returncode, 2,
+                             "accepted invalid content pin: " + pin)
+
+    def test_shell_world_filter_preserves_pins_without_other_world_entries(self):
+        script = Path(__file__).with_name("w6x-inventory-v2.sh").read_text()
+        # Isolate exactly the awk source used to read the targeted APK world.
+        world = script.index("if [ -r /etc/apk/world ]")
+        start = script.index("    awk '\n", world) + len("    awk '\n")
+        end = script.index("\n    ' /etc/apk/world", start)
+        awk_program = script[start:end]
+        # The subprocess receives synthetic stdin ONLY, never the real world.
+        import base64
+        x = "usteer-ng><Q1" + base64.b64encode(bytes([253] * 20)).decode()
+        inp = "\n".join((x, "luci-app-usteer", "usteer",
+                         "unrelated-package><Q1abcd", "secret=example")) + "\n"
+        p = subprocess.run(["awk", awk_program], input=inp,
+                           capture_output=True, text=True, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout.splitlines(),
+                         ["world_target=" + x,
+                          "world_target=luci-app-usteer",
+                          "world_target=usteer"])
+
     def test_shell_inventory_has_no_syntax_errors(self):
         shell = Path(__file__).with_name("w6x-inventory-v2.sh")
         result = subprocess.run(["sh", "-n", str(shell)],

@@ -128,3 +128,29 @@ remain explicitly BLOCKED.
 Workflow CI tests use **synthetic V2 text only**, never a router or live
 wireless traffic, and must retain a pass for `sh -n` on the
 script.
+
+## Actual W6x 2026-12-10 inventory — content-identity pin identified
+
+A fresh user-executed Termux SSH collection returned OpenWrt 25.12.6,
+mediatek/filogic, aarch64_cortex-a53, kernel 6.12.112 and installed
+usteer-ng 0.0.1-r1 + luci-app-usteer. Six direct candidate dependency
+package names and seven canonical ELF SONAME paths appeared; these are
+**name/path observations only**, not proof of dynamic ABI, trust/signature,
+solver compatibility or future physical rollback. Available RAM/overlay
+remain outside readiness acceptance without target load tests.
+
+Crucial discovery: the real world has **two independent entries**, a bare
+virtual `usteer` constraint and `usteer-ng><Q1…=` content-identity pin.
+That pinned identity exactly matches the reconstructed authentic-source
+0.0.1-r1 package in the original CI #90 synthetic world (public artifact).
+LuCI is **bare name constrained** on the actual target, rather than the
+hash-pinned synthetic LuCI fixture used in CI #90. This divergence requires
+strict cloned-world solver tests before installation. Do not replace the
+`><` operator with a version comparator or delete the world constraint.
+The v2 parser and shell allowlist now handle a canonical base64 content pin
+including `+` and `/`; malformed pins must still fail closed. No router
+commands ran in GitHub Actions; test data are synthetic.
+
+The user-collected inventory itself was not committed to GitHub: only a
+schema/fixture and **non-sensitive** summary were added. `/etc/apk/world`
+has **not** been changed. Issue #8 remains blocked; PR #4 stays DRAFT.

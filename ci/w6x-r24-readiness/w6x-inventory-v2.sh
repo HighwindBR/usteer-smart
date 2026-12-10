@@ -63,6 +63,19 @@ if [ -r /etc/apk/world ]; then
     printf 'apk_world_sha256=%s\n' "$(safe_hash /etc/apk/world)"
     # Exact usteer/LuCI constraints only, not arbitrary private world names.
     awk '
+        # APKv3 local-file package identity pin: name><Q1<20-byte-base64>.
+        # Accept "/" and "+" only inside the strictly sized identity digest.
+        /^(usteer-ng|usteer|luci-app-usteer)><Q1/ {
+            prefix = $0
+            sub(/><Q1.*/, "", prefix)
+            hash = substr($0, length(prefix) + length("><Q1") + 1)
+            if (length(hash) == 28 && hash ~ /^[A-Za-z0-9+\/]+=$/ &&
+                length($0) <= 160)
+                print "world_target=" $0
+            next
+        }
+        # Standard version/tag/exclusion constraints only. Do not expose
+        # unrelated package names or entire APK world contents.
         /^!?(usteer-ng|usteer|luci-app-usteer)([=<>~@]|$)/ &&
         /^[A-Za-z0-9_.+~:<>=!@-]+$/ && length($0)<=160 {
             print "world_target=" $0
