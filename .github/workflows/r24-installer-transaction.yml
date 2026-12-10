@@ -1,0 +1,17 @@
+name: r24 installer transaction journal - lab only
+on:
+  push:
+    branches: [lab/r24-installer-transaction-20261210]
+permissions:
+  contents: read
+jobs:
+  journal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Validate shell syntax and run focused transition controls
+        run: |
+          sh -n ci/r24-installer/transaction.sh
+          sh -n ci/r24-installer/test-transaction.sh
+          sh ci/r24-installer/test-transaction.sh
