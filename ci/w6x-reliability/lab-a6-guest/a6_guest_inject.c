@@ -100,6 +100,10 @@ static int a6_libc_fault(const char *name, unsigned int *counter, void *site)
     int fail = 0;
     if (a6_libc_hook_busy)
         return 0;
+    /* Zero ELF/dladdr or log activity during ordinary daemon startup.
+     * This interposer is a no-fault passthrough until explicitly armed. */
+    if (access("/tmp/a6-arm", F_OK) != 0)
+        return 0;
     a6_libc_hook_busy = 1;
     if (dladdr(site, &caller) && caller.dli_fname &&
         strstr(caller.dli_fname, "/sbin/usteerd") != NULL) {
