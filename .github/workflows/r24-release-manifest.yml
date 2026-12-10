@@ -1,0 +1,17 @@
+name: r24 offline release manifest contract - synthetic only
+on:
+  push:
+    branches: [lab/r24-release-manifest-20261210]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Run offline manifest verification controls
+        working-directory: ci/r24-release-manifest
+        run: |
+          python3 -m py_compile verify_manifest.py test_manifest.py
+          python3 -m unittest -v test_manifest
