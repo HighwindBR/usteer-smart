@@ -1,0 +1,10 @@
+# Effective passive UCI profile — bounded lab gate
+
+Frozen r24 source unchanged, signed ephemeral copy of exact original CI90 APK, no NIC ARM64 OpenWrt guest. Reuses accepted Native Trust #2 host/guest lifecycle. Synthetic active-profile positive control, transition to passive profile with real UCI/procd/ubus, explicit no steering/measurement/remote options, no nonempty MAC override or node-up script, same PID on reload, identical effective/persisted profile on restart and reboot, signed restoration of baseline. No real hostapd or radios; not proof of no RF transmissions.
+
+## Static scope review
+- policy.c:210–248: probe/assoc disabled; min_snr independent association denial. Explicit min_snr/min_connect_snr/initial_connect_delay zero.
+- local_node.c:138, 802–815, 871; ubus.c:1130–1132: suppress client BTM replies, disable link and target measurement. Disable roam and band triggers, load kick, per-MAC override, local_mode enabled.
+- local_node.c:753–797 and 924–965: periodic rrm_nr_set and registration notify_response/bss_mgmt_enable remain. max_neighbor_reports=0 would still call rrm_nr_set with empty list; do not treat as no mutation or unilaterally clear neighbor tables. This is a residual hostapd-management side effect, not evidence of a client kick or on-air BTM/measurement. Define passive as no active client intervention/measurement/remote exchange, subject to separately approved management effects; if absolute no hostapd writes is required, r24 does not meet that stronger contract.
+- ubus.c:339,397 and init uci_option_to_json_string omit empty script: an omitted node_up_script can retain an earlier runtime script during reload. This fixture has no script, and pilot must independently check absence, not assume deleting UCI clears runtime. No physical writes authorized.
+- Existing native passive/cancellation/action fixtures and frozen r24 A5/A6 evidence remain scoped to their test matrix. G4 RF/hostapd validation, production trust, installer and physical approval remain blocked. Do not promote or install this lab.
