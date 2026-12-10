@@ -378,8 +378,92 @@ resume_claimed|resume_apk_done)
   else
     if grep -q 'WATCHDOG_SKIP_COMPLETED_APK' "$STATE/recovery.log"; then exit 1; fi
   fi
-  # Exactly one successful APK downgrade in the combined pre/post boot log.
-  [ "$(grep -c 'Downgrading usteer-ng' "$STATE/recovery.log")" -eq 1 ]
+  # APK prints "Downgrading" during both simulation and real application.
+  # Require one simulation, one real call, one actual post-upgrade hook.
+  for marker in WATCHDOG_APK_SIMULATION_BEGIN WATCHDOG_APK_SIMULATION_END WATCHDOG_APK_APPLY_BEGIN WATCHDOG_APK_APPLY_END; do
+    count="$(grep -Fxc "$marker" "$STATE/recovery.log" || :)"
+    [ "$count" -eq 1 ] || { echo "FAIL marker=$marker count=$count"; exit 1; }
+  done
+  count="$(grep -Ec '^[[:space:]]*Executing usteer-ng-0\.0\.1-r1\.post-upgrade[[:space:]]*
+  health
+  cmp "$STATE/baseline.elf" /sbin/usteerd
+  cmp "$STATE/baseline.init" "$INIT"
+  cmp "$STATE/baseline.config" /etc/config/usteer
+  cmp "$STATE/baseline.effective" "$STATE/current.json"
+  cmp "$STATE/baseline.world" /etc/apk/world
+  a info -v | sort >"$STATE/resumed.packages"
+  cmp "$STATE/baseline.packages" "$STATE/resumed.packages"
+  [ ! -e /etc/config/usteer.apk-new ]
+  echo "RESULT $expected PASS"
+  ;;
+
+fixture_inflight)
+  # SYNTHETIC uncertain checkpoint ONLY. The live APK has NOT been interrupted.
+  # Watchdog remains paused before package mutation until the controlled reboot.
+  grep -Fx claimed "$STATE/test.paused"
+  grep -Fx claimed "$STATE/stage"
+  [ -f "$STATE/recovering.marker" ]
+  [ ! -e "$STATE/pending" ]
+  [ ! -e "$STATE/recovery.result" ]
+  if grep -Fq 'WATCHDOG_APK_APPLY_BEGIN' "$STATE/recovery.log"; then exit 1; fi
+  health
+  cp "$STATE/current.json" "$STATE/uncertain.effective"
+  cp -p /sbin/usteerd "$STATE/uncertain.elf"
+  cp -p /etc/init.d/usteer "$STATE/uncertain.init"
+  cp -p /etc/config/usteer "$STATE/uncertain.config"
+  cp -p /etc/config/usteer.apk-new "$STATE/uncertain.sidecar"
+  cp -p /etc/apk/world "$STATE/uncertain.world"
+  a info -v | sort >"$STATE/uncertain.packages"
+  grep -Fx 'usteer-ng-0.2.0-r24' "$STATE/uncertain.packages"
+  printf '%s\n' apk_inflight >"$STATE/stage.tmp"
+  mv "$STATE/stage.tmp" "$STATE/stage"
+  rm -f /root/apk-guest-s95
+  sync
+  echo 'RESULT SYNTHETIC_INFLIGHT_PREPARED PASS'
+  ;;
+verify_inflight_refusal)
+  settle
+  n=0
+  until [ -f "$STATE/recovery.result" ]; do
+    n=$((n+1)); [ "$n" -lt 90 ]; sleep 2
+  done
+  cat "$STATE/recovery.result" "$STATE/recovery.log"
+  grep -Fx 'FAIL unproven rollback checkpoint' "$STATE/recovery.result"
+  grep -Fx apk_inflight "$STATE/stage"
+  [ -f "$STATE/recovering.marker" ]
+  [ ! -e "$STATE/pending" ]
+  [ ! -e "$STATE/recovered.marker" ]
+  [ ! -e "$STATE/confirmed.marker" ]
+  [ "$(cat "$STATE/worker.boot")" != "$(cat /proc/sys/kernel/random/boot_id)" ]
+  if grep -Fq 'WATCHDOG_APK_APPLY_BEGIN' "$STATE/recovery.log"; then exit 1; fi
+  a info -v | sort >"$STATE/uncertain.current"
+  cmp "$STATE/uncertain.packages" "$STATE/uncertain.current"
+  cmp "$STATE/uncertain.elf" /sbin/usteerd
+  cmp "$STATE/uncertain.init" /etc/init.d/usteer
+  cmp "$STATE/uncertain.config" /etc/config/usteer
+  cmp "$STATE/uncertain.sidecar" /etc/config/usteer.apk-new
+  cmp "$STATE/uncertain.world" /etc/apk/world
+  health
+  cmp "$STATE/uncertain.effective" "$STATE/current.json"
+  echo 'RESULT SYNTHETIC_INFLIGHT_REFUSAL_NO_MUTATION PASS'
+  # Fixture reset ONLY: the controlled pause proves no mutation took place.
+  # Never infer this or rewrite an uncertain checkpoint on a real router.
+  /etc/init.d/apk-lab-recovery stop
+  mv "$STATE/recovery.result" "$STATE/inflight-refusal.result"
+  printf '%s\n' claimed >"$STATE/stage.tmp"
+  mv "$STATE/stage.tmp" "$STATE/stage"
+  sync
+  /etc/init.d/apk-lab-recovery start
+  ;;
+claim_matrix)
+  sh /mnt/lab/claim-test.sh
+  ;;
+*) exit 2;;
+esac
+echo "RESULT APK_GUEST_PHASE_$1 PASS"
+ "$STATE/recovery.log" || :)"
+  [ "$count" -eq 1 ] || { echo "FAIL real downgrade hook count=$count"; exit 1; }
+  echo 'RESULT EXACTLY_ONE_APK_APPLICATION_AND_HOOK PASS'
   health
   cmp "$STATE/baseline.elf" /sbin/usteerd
   cmp "$STATE/baseline.init" "$INIT"

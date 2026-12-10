@@ -79,8 +79,12 @@ case "$(cat "$S/stage")" in
     # Never retry an unproven APK write on reboot.
     stage_write apk_inflight
     cp -p "$S/baseline.config" /etc/config/usteer
+    echo "WATCHDOG_APK_SIMULATION_BEGIN"
     a add --simulate "$S/rollback.apk"
+    echo "WATCHDOG_APK_SIMULATION_END"
+    echo "WATCHDOG_APK_APPLY_BEGIN"
     a -vv add "$S/rollback.apk"
+    echo "WATCHDOG_APK_APPLY_END"
     stage_write apk_done
     pause_fixture apk_done
     ;;

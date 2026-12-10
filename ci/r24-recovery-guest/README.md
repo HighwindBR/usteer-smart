@@ -16,3 +16,7 @@ CI #3 stopped after the two deterministic cases because this BusyBox sleep rejec
 
 ## Bounded recovery resume lab
 A persistent checkpoint is written after exclusive claim, before APK/config mutation (apk_inflight), and after successful APK return (apk_done). On a different boot, resume only from claimed or apk_done. In-flight, missing checkpoint and same-boot resumption refuse; no repair of partial APK writes. Two fixture pauses followed by normal guest reboot test both safe boundaries; apk_done resumes validation and sidecar/world restoration without replaying APK. Worker log appended across reboot. Assert exactly one downgrade and final baseline bytes/service. No forced power-loss, arbitrary crash durability, external lock, or real hardware claim; result/marker finalization gap remains. Lab only.
+
+
+## CI #5 false negative and uncertain-state control
+CI #5 resume_claimed reached watchdog PASS with r1 post-upgrade hook executed once. Old assertion counted the simulation and actual downgrade messages as two. New assertion requires exactly one simulation begin/end, actual APK begin/end and actual r1 post-upgrade hook, plus existing state/health checks. Adds a synthetic apk_inflight marker while paused BEFORE any mutation, reboot and verify fail-closed, candidate/package/config/world/sidecar preserved. A fixture-only repair restores claimed because absence of mutation is known in this lab; no inference about real interrupted APK. No production use, no forced power loss or arbitrary crash consistency claim.
