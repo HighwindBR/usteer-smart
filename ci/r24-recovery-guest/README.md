@@ -8,3 +8,7 @@ After rerunning original two rollbacks, a missing completion marker with no upgr
 
 ## Exclusive marker claim
 Shared same-filesystem rename primitive now claims pending before any rollback mutation; confirmation uses the same primitive. Two deterministic order controls and 32 concurrent marker-only cases on guest rootfs verify a single winner, no repeat claim and unchanged transaction identity. Entire real APK recovery and early-confirmation sequence is rerun. Not proof of strict deadline linearization, concurrent external package manager exclusion, power-loss durability, recovery resumption or actual simultaneous live APK/confirmation. A recovering marker after interruption is explicitly unsupported and blocks new arming. No physical use.
+
+
+## CI #3 harness correction and rollback input controls
+CI #3 stopped after the two deterministic cases because this BusyBox sleep rejects fractional arguments. Replace fractional polling with bounded integer sleeps and explicit two-worker readiness barrier. Additionally, on a completed healthy r24 transaction, remove the local rollback copy, require explicit failure without mutation, then inject a truncated local copy and require digest failure with the same candidate PID/config/world/sidecar/package state. Explicit test-only operator repair restores the exact pinned original and restarts the worker; timeout rollback must then pass. This is NOT autonomous repair of missing/corrupt recovery files. No interruption inside APK, physical use, or power-loss claims.

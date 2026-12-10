@@ -120,7 +120,7 @@ restored|restored_boot)
   if [ "$1" = restored ]; then rm -f /root/apk-guest-s95; fi
   ;;
 
-arm_timeout|arm_boot|arm_missing|arm_confirm)
+arm_timeout|arm_boot|arm_missing|arm_confirm|arm_fault)
   [ ! -e "$STATE/pending" ]
   [ ! -e "$STATE/recovering.marker" ]
   a info -v | grep -Fx 'usteer-ng-0.0.1-r1'
@@ -134,11 +134,11 @@ arm_timeout|arm_boot|arm_missing|arm_confirm)
   touch "$STATE/RECOVERY_LAB_ONLY"
   /etc/init.d/apk-lab-recovery enable
   rm -f "$STATE/recovery.result" "$STATE/recovery.log" "$STATE/recovered.marker" "$STATE/confirmed.marker" "$STATE/transaction.done" "$STATE/sidecar.present" "$STATE/baseline.sidecar"
-  if [ "$1" = arm_timeout ] || [ "$1" = arm_missing ] || [ "$1" = arm_confirm ]; then
+  if [ "$1" = arm_timeout ] || [ "$1" = arm_missing ] || [ "$1" = arm_confirm ] || [ "$1" = arm_fault ]; then
     rm -f /etc/config/usteer.apk-new
     case "$1" in
       arm_missing) duration=30;;
-      arm_confirm) duration=90;;
+      arm_confirm|arm_fault) duration=90;;
       *) duration=90;;
     esac
   else
@@ -270,6 +270,61 @@ confirmed_timeout|confirmed_boot)
   cmp "$STATE/confirmed.effective" "$STATE/current.json"
   echo "RESULT $1 PASS"
   if [ "$1" = confirmed_timeout ]; then rm -f /root/apk-guest-s95; fi
+  ;;
+
+fault_missing)
+  # A completed, healthy candidate is installed. Damage ONLY disposable
+  # recovery copy, never pinned read-only inputs or actual package database.
+  [ -f "$STATE/transaction.done" ]
+  [ -f "$STATE/pending" ]
+  health
+  pidof usteerd >"$STATE/fault.pid"
+  cp "$STATE/current.json" "$STATE/fault.effective"
+  cp -p /sbin/usteerd "$STATE/fault.elf"
+  cp -p /etc/init.d/usteer "$STATE/fault.init"
+  cp -p /etc/config/usteer "$STATE/fault.config"
+  cp -p /etc/config/usteer.apk-new "$STATE/fault.sidecar"
+  cp -p /etc/apk/world "$STATE/fault.world"
+  a info -v | sort >"$STATE/fault.packages"
+  grep -Fx 'usteer-ng-0.2.0-r24' "$STATE/fault.packages"
+  [ "$(($(cat "$STATE/deadline")-$(awk '{print int($1)}' /proc/uptime)))" -ge 15 ]
+  rm "$STATE/rollback.apk"
+  sync
+  ;;
+verify_fault_missing|verify_fault_corrupt)
+  expected='rollback package missing'
+  if [ "$1" = verify_fault_corrupt ]; then expected='rollback package digest mismatch'; fi
+  n=0
+  until [ -f "$STATE/recovery.result" ]; do
+    n=$((n+1)); [ "$n" -lt 90 ]; sleep 2
+  done
+  cat "$STATE/recovery.result"
+  grep -Fx "FAIL $expected" "$STATE/recovery.result"
+  [ -f "$STATE/pending" ]
+  [ ! -e "$STATE/recovering.marker" ]
+  [ ! -e "$STATE/recovered.marker" ]
+  [ ! -e "$STATE/recovery.log" ]
+  a info -v | sort >"$STATE/fault.current"
+  cmp "$STATE/fault.packages" "$STATE/fault.current"
+  cmp "$STATE/fault.elf" /sbin/usteerd
+  cmp "$STATE/fault.init" /etc/init.d/usteer
+  cmp "$STATE/fault.config" /etc/config/usteer
+  cmp "$STATE/fault.sidecar" /etc/config/usteer.apk-new
+  cmp "$STATE/fault.world" /etc/apk/world
+  health
+  cmp "$STATE/fault.effective" "$STATE/current.json"
+  [ "$(pidof usteerd)" = "$(cat "$STATE/fault.pid")" ]
+  echo "RESULT $1 PASS"
+  # Explicit operator-assisted lab repair, not autonomous fault repair.
+  /etc/init.d/apk-lab-recovery stop
+  mv "$STATE/recovery.result" "$STATE/$1.result"
+  if [ "$1" = verify_fault_missing ]; then
+    head -c 128 "$OLD" >"$STATE/rollback.apk"
+  else
+    cp -p "$OLD" "$STATE/rollback.apk"
+  fi
+  sync
+  /etc/init.d/apk-lab-recovery start
   ;;
 claim_matrix)
   sh /mnt/lab/claim-test.sh

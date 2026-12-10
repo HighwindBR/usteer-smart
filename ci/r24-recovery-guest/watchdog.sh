@@ -25,7 +25,10 @@ else
 fi
 [ -f "$S/pending" ] || exit 0
 [ -f "$S/transaction.done" ] || fail 'transaction completion unproven'
-printf '%s  %s\n' 'bfb4a9e64ae769dad1ca0ba934eacc128a860528294e4e5a1b472ea59131549c' "$S/rollback.apk" | sha256sum -c -
+[ -f "$S/rollback.apk" ] || fail 'rollback package missing'
+if ! printf '%s  %s\n' 'bfb4a9e64ae769dad1ca0ba934eacc128a860528294e4e5a1b472ea59131549c' "$S/rollback.apk" | sha256sum -c -; then
+  fail 'rollback package digest mismatch'
+fi
 # Exclusive decision before ANY package or configuration mutation.
 . "$S/claim.sh"
 if ! claim_pending "$S" recovering.marker; then

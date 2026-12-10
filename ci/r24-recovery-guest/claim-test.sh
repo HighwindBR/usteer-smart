@@ -22,15 +22,22 @@ while [ "$i" -lt 34 ]; do
         printf 'recover\n' >"$D/winner-r"
     else
         (
-          while [ ! -f "$D/go" ]; do sleep 0.01; done
+          touch "$D/ready-c"
+          n=0; while [ ! -f "$D/go" ]; do n=$((n+1)); [ "$n" -lt 15 ]; sleep 1; done
           if claim_pending "$D" confirmed.marker; then echo confirm >"$D/winner-c"; fi
         ) & a=$!
         (
-          while [ ! -f "$D/go" ]; do sleep 0.01; done
+          touch "$D/ready-r"
+          n=0; while [ ! -f "$D/go" ]; do n=$((n+1)); [ "$n" -lt 15 ]; sleep 1; done
           if claim_pending "$D" recovering.marker; then echo recover >"$D/winner-r"; fi
         ) & b=$!
+        n=0
+        until [ -f "$D/ready-c" ] && [ -f "$D/ready-r" ]; do
+          n=$((n+1)); [ "$n" -lt 15 ] || { echo "FAIL barrier case=$i"; exit 1; }; sleep 1
+        done
         touch "$D/go"
-        wait "$a"; wait "$b"
+        wait "$a" || { echo "FAIL confirm worker case=$i"; exit 1; }
+        wait "$b" || { echo "FAIL rollback worker case=$i"; exit 1; }
     fi
     [ ! -e "$D/pending" ]
     if [ -f "$D/confirmed.marker" ]; then
