@@ -154,3 +154,47 @@ commands ran in GitHub Actions; test data are synthetic.
 The user-collected inventory itself was not committed to GitHub: only a
 schema/fixture and **non-sensitive** summary were added. `/etc/apk/world`
 has **not** been changed. Issue #8 remains blocked; PR #4 stays DRAFT.
+
+
+## Package-hook lifecycle audit — high priority, offline only
+
+Original CI #90 APK metadata contains three **standard OpenWrt** controls:
+`post-install`, `pre-deinstall`, `post-upgrade`. They delegate to
+`default_postinst`/`default_prerm` in the firmware base-files functions.sh.
+These are **not inert**: the pinned OpenWrt release base-files source
+(commit `64900e756efa667774214f9c6b17c113222e01f7`)
+contains live-root paths that stop or start each packaged init service
+and may disable/enable service symlinks depending on `PKG_UPGRADE`.
+See the exact source at:
+https://github.com/openwrt/openwrt/blob/64900e756efa667774214f9c6b17c113222e01f7/package/base-files/files/lib/functions.sh
+
+A successful **solver-only** or `--no-scripts --no-commit-hooks` scratch
+upgrade therefore does NOT guarantee functional service restoration,
+correct UCI/profile startup, SSH continuity, boot reliability or absence
+of hostapd side effects. The fact that usteer-ng's install and upgrade
+hooks have no extra user-defined commands does NOT mean a live package
+transaction is side-effect-free.
+
+New lab-only script:
+`ci/w6x-r24-readiness/audit_package_hooks.py`.
+Its CI downloads the original pinned CI #90 candidate, the exact
+revision of OpenWrt base-files functions.sh, and the checksum-pinned
+OpenWrt mediatek/filogic SDK host `apk`. It extracts the
+original candidate payload into temporary directories and checks the
+**actual package-generated init file list**. It then executes only the
+three exact audited APK control scripts with `IPKG_INSTROOT` set to
+a nonempty temporary directory, and a fake `rc.common` that merely
+logs `enable`/`disable`. The live path (empty
+`IPKG_INSTROOT`) is intentionally NEVER executed. Mutation tests reject
+changed scripts, missing init filelist, altered base-files semantics,
+missing candidate reference or symlinked payload.
+
+Expected outputs: isolated hook actions PASS, original candidate hash PASS,
+service side effects **possible on a live target**, and release BLOCKED.
+Any real W6x upgrade must be performed only with an explicitly approved
+service-staging/rollback design protected independently of the SSH
+session, retaining original package, config, world constraints, LuCI
+dependency, previous service enable state, hostapd readiness and
+management access. This audit does not validate package signatures,
+actual router trust keys, physical service stop/start or RF effects.
+No actual W6x package action is authorized.

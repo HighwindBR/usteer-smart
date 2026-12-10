@@ -1,0 +1,107 @@
+name: W6x r24 package hook audit - isolated root only
+
+on:
+  push:
+    branches:
+      - lab/w6x-r24-readiness-20261210
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pinned-hooks-scratch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify original APK reference bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/w6x-r24-hooks/{ci90,extracted,evidence}
+          gh run download 48361924294 -R "$GITHUB_REPOSITORY" \
+            -n w6x-telemetry-candidate-25.12.6 \
+            -D /tmp/w6x-r24-hooks/ci90
+          printf '%s  %s\n' \
+            '3888e35fe39da151db6f45066afd9c1175163fb73fd798838cb1bf72aec8cd66' \
+            /tmp/w6x-r24-hooks/ci90/usteer-ng-0.2.0-r24.apk | sha256sum -c -
+          printf '%s  %s\n' \
+            'bfb4a9e64ae769dad1ca0ba934eacc128a860528294e4e5a1b472ea59131549c' \
+            /tmp/w6x-r24-hooks/ci90/rc218-old/usteer-ng-0.0.1-r1.apk | sha256sum -c -
+      - name: Download exact pinned base-files source and SDK tools (not router)
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=/tmp/w6x-r24-hooks
+          curl --fail --location --retry 3 \
+            https://raw.githubusercontent.com/openwrt/openwrt/64900e756efa667774214f9c6b17c113222e01f7/package/base-files/files/lib/functions.sh \
+            -o "$root/functions.sh"
+          grep -Fqx 'default_prerm() {' "$root/functions.sh"
+          grep -Fqx 'default_postinst() {' "$root/functions.sh"
+          sdk=openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+          base=https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic
+          curl --fail --location --retry 3 "$base/$sdk" -o "$root/$sdk"
+          printf '%s  %s\n' \
+            '1c04ac47bdfc361d6aab299eb520d570e368013dedcb8d29cf39dc7168ae642e' \
+            "$root/$sdk" | sha256sum -c -
+          mkdir -p "$root/sdk"
+          tar --zstd -xf "$root/$sdk" -C "$root/sdk" --strip-components=1
+          test -x "$root/sdk/staging_dir/host/bin/apk"
+          sha256sum "$root/functions.sh" > "$root/evidence/pinned-functions.sha256"
+      - name: Extract genuine r24 APK into disposable scratch dir
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=/tmp/w6x-r24-hooks
+          (
+            cd "$root/extracted"
+            "$root/sdk/staging_dir/host/bin/apk" --no-network \
+              --allow-untrusted extract "$root/ci90/usteer-ng-0.2.0-r24.apk"
+          )
+          test -f "$root/extracted/lib/apk/packages/usteer-ng.list"
+          grep -Fxq '/etc/init.d/usteer' \
+            "$root/extracted/lib/apk/packages/usteer-ng.list"
+          sha256sum "$root/extracted/lib/apk/packages/usteer-ng.list" \
+            > "$root/evidence/extracted-filelist.sha256"
+      - name: Audit exact package hooks with pinned functions and fake rc.common
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=/tmp/w6x-r24-hooks
+          python3 ci/w6x-r24-readiness/audit_package_hooks.py \
+            "$root/ci90" "$root/functions.sh" "$root/extracted" \
+            --output "$root/evidence/hook-audit.json"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("/tmp/w6x-r24-hooks/evidence/hook-audit.json").read_text())
+          assert r["status"] == "PASS_SCRATCH_ONLY"
+          assert r["scratch_actions"] == {"pre-deinstall":["disable"],
+                                          "post-install":["enable"],
+                                          "post-upgrade":["enable"]}
+          assert r["source_live_service_paths"]["live_path_executed"] is False
+          assert r["installation_authorized"] is False
+          assert r["release_status"] == "BLOCKED"
+          print("PASS: source-authentic hooks, fake init actions, no real service")
+          PY
+      - name: Independent negative hook-mutation and isolation regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=/tmp/w6x-r24-hooks
+          export W6X_R24_BUNDLE="$root/ci90"
+          export W6X_PINNED_FUNCTIONS="$root/functions.sh"
+          export W6X_R24_EXTRACTED="$root/extracted"
+          python3 ci/w6x-r24-readiness/hook_controls.py
+          echo 'PASS: hook guard negative suite'
+      - name: Archive strictly non-sensitive lab evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: w6x-r24-package-HOOKS-SCRATCH-BLOCKED
+          path: /tmp/w6x-r24-hooks/evidence/
+          retention-days: 7
+          if-no-files-found: warn
