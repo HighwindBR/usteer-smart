@@ -9,6 +9,8 @@ from pathlib import Path
 from verify_manifest import COMMIT, TREE, ORIGINALS, digest, verify
 from bundle_preflight import check
 from installer_check import evaluate
+from installer_stage import stage, FILES
+import stat
 
 
 def run(*args):
@@ -117,6 +119,43 @@ def main():
         negative("signed manifest with wrong valid APK rejected by payload comparison", signed[names[0]], "payload or modes differ")
         require(check(bundle, fp, apk)["bundle_preflight"] == "PASS", "restored bundle positive control")
         results.append("PASS restored original signed bundle")
+        # G3 host staging uses the exact real signed distribution and the
+        # accepted offline checker. No router or persistent lab signer.
+        stage_parent = root / "stages"
+        stage_parent.mkdir(mode=0o700)
+        dest = stage_parent / "candidate"
+        staged = stage(artifact, bundle, fp, apk, dest)
+        require(staged["state"] == "HOST_STAGED" and staged["installation_authorized"] is False
+                and staged["target_staging"] == "NOT_PERFORMED", "host stage scope")
+        require(json.loads((dest / "host-stage.json").read_text()) == staged, "persistent completion record")
+        for relative, _ in FILES:
+            require(digest((dest / relative).read_bytes()) == staged["files_sha256"][relative],
+                    "staged digest mismatch")
+            require(stat.S_IMODE((dest / relative).stat().st_mode) == 0o600, "stage file mode")
+        for d in (dest, dest / "original", dest / "signed"):
+            require(stat.S_IMODE(d.stat().st_mode) == 0o700, "stage directory mode")
+        results.append("PASS private persistent host stage, both APKs and manifest, no authorization")
+        try:
+            stage(artifact, bundle, fp, apk, dest)
+        except FileExistsError:
+            require(json.loads((dest / "host-stage.json").read_text()) == staged, "existing stage altered")
+            results.append("PASS existing stage refused without modification")
+        else:
+            raise RuntimeError("stage overwrite accepted")
+        rejected = stage_parent / "rejected"
+        try:
+            stage(artifact, bundle, "0"*64, apk, rejected)
+        except ValueError:
+            require(not rejected.exists(), "failed stage left a completion record")
+            results.append("PASS wrong independent fingerprint rejected, no completed stage")
+        else:
+            raise RuntimeError("wrong fingerprint accepted")
+        # Prove source changes do not alter the completed stage.
+        source_file = bundle / "signed" / names[1]
+        source_file.write_bytes(b"changed after staging")
+        require(check(dest, fp, apk)["bundle_preflight"] == "PASS", "stage depends on source")
+        results.append("PASS staged snapshot remains independently verifiable after source changes")
+        (evidence / "host-stage.json").write_text(json.dumps(staged, indent=2))
         for result in results:
             print(result)
         (evidence / "results.txt").write_text("\n".join(results) + "\n")
