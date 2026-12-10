@@ -1,0 +1,192 @@
+#!/bin/sh
+# Disposable ARM64 QEMU guest only. No network, no radio, no host paths.
+set -eu
+[ "$(uname -m)" = aarch64 ]
+[ -r /proc/device-tree/model ]
+tr '\000' ' ' </proc/device-tree/model | grep -qi 'virt'
+grep -E '^/dev/vda /mnt/lab ext4 ro[, ]' /proc/mounts >/dev/null
+[ -f /mnt/lab/APK_GUEST_LAB_ONLY ]
+OLD=/mnt/lab/usteer-ng-0.0.1-r1.apk
+NEW=/mnt/lab/usteer-ng-0.2.0-r24.apk
+STATE=/root/apk-guest-lab
+INIT=/etc/init.d/usteer
+mkdir -p "$STATE"
+verify() {
+  printf '%s  %s\n' 'bfb4a9e64ae769dad1ca0ba934eacc128a860528294e4e5a1b472ea59131549c' "$OLD" '3888e35fe39da151db6f45066afd9c1175163fb73fd798838cb1bf72aec8cd66' "$NEW" | sha256sum -c -
+}
+a() {
+  # Exact unsigned lab artifacts only; no repository, no network.
+  apk --repositories-file /dev/null --no-network --no-cache --allow-untrusted --force-non-repository "$@"
+}
+settle() {
+  n=0
+  until [ -f /root/apk-guest-s95 ]; do
+    n=$((n+1)); [ "$n" -lt 150 ]; sleep 1
+  done
+}
+health() {
+  n=0
+  until pidof usteerd >/dev/null && ubus -t 3 call usteer get_config >"$STATE/current.json"; do
+    n=$((n+1)); [ "$n" -lt 45 ]; sleep 2
+  done
+  p="$(pidof usteerd)"
+  case "$p" in *" "*) echo 'multiple usteerd processes'; exit 1;; esac
+  [ -n "$p" ]
+  # Running executable must match the on-disk package, not a deleted old ELF.
+  cmp "/proc/$p/exe" /sbin/usteerd
+  "$INIT" enabled
+  ubus -t 3 call service list '{"name":"usteer","verbose":true}'
+  cat "$STATE/current.json"
+  echo "HEALTH pid=$p"
+  sleep 5
+  [ "$(pidof usteerd)" = "$p" ]
+  ubus -t 3 call usteer get_config >"$STATE/current.json"
+}
+snapshot() {
+  a info -v | sort >"$STATE/$1.packages"
+  cp /etc/apk/world "$STATE/$1.world"
+  sha256sum /sbin/usteerd /etc/init.d/usteer /etc/config/usteer
+  cat "$STATE/$1.world"
+  cat "$STATE/$1.packages"
+}
+transaction() {
+  phase="$1"; pkg="$2"
+  a add --simulate "$pkg" >"$STATE/$phase.plan" 2>&1 || { cat "$STATE/$phase.plan"; return 1; }
+  cat "$STATE/$phase.plan"
+  # No --no-scripts, no --no-commit-hooks, no manual init repair.
+  a -vv add "$pkg" >"$STATE/$phase.log" 2>&1 || { cat "$STATE/$phase.log"; return 1; }
+  cat "$STATE/$phase.log"
+  logread | tail -80 || :
+}
+verify
+case "$1" in
+seed)
+  cp /etc/apk/arch "$STATE/original.arch"
+  printf 'aarch64_cortex-a53\naarch64_generic\nall\n' >/etc/apk/arch
+  transaction seed "$OLD"
+  a info -v | grep -Fx 'usteer-ng-0.0.1-r1'
+  printf '%s  %s\n' '9cae5d8dcc9e06f5330732c78a73f077363386c8852fcd8a4db70919705561ec' /sbin/usteerd | sha256sum -c -
+  health
+  ;;
+configure)
+  # Synthetic, no RF. Establish the same persistent input before both upgrades.
+  uci set 'usteer.@usteer[0].local_mode=1'
+  uci commit usteer
+  "$INIT" restart
+  health
+  cp /etc/config/usteer "$STATE/baseline.config"
+  cp /sbin/usteerd "$STATE/baseline.elf"
+  cp /etc/init.d/usteer "$STATE/baseline.init"
+  cp /etc/rc.local "$STATE/original.rc.local"
+  sed -i '/^exit 0/i touch /root/apk-guest-s95' /etc/rc.local
+  grep -q 'touch /root/apk-guest-s95' /etc/rc.local
+  rm -f /root/apk-guest-s95
+  ;;
+baseline)
+  settle
+  health
+  snapshot baseline
+  cmp "$STATE/baseline.config" /etc/config/usteer
+  ;;
+upgrade)
+  transaction upgrade "$NEW"
+  ;;
+candidate)
+  a info -v | grep -Fx 'usteer-ng-0.2.0-r24'
+  cmp "$STATE/baseline.config" /etc/config/usteer
+  if cmp -s "$STATE/baseline.elf" /sbin/usteerd; then echo 'candidate ELF unchanged'; exit 1; fi
+  health
+  # Require the persistent local mode to appear in effective r24 JSON.
+  jsonfilter -i "$STATE/current.json" -e '@.local_mode' | grep -Ex 'true|1'
+  snapshot candidate
+  sed '/^usteer-ng-/d' "$STATE/baseline.packages" >"$STATE/base.other"
+  sed '/^usteer-ng-/d' "$STATE/candidate.packages" >"$STATE/new.other"
+  cmp "$STATE/base.other" "$STATE/new.other"
+  ;;
+downgrade)
+  transaction downgrade "$OLD"
+  ;;
+restored|restored_boot)
+  if [ "$1" = restored_boot ]; then settle; fi
+  health
+  cmp "$STATE/baseline.elf" /sbin/usteerd
+  cmp "$STATE/baseline.init" /etc/init.d/usteer
+  cmp "$STATE/baseline.config" /etc/config/usteer
+  snapshot "$1"
+  cmp "$STATE/baseline.packages" "$STATE/$1.packages"
+  sort "$STATE/baseline.world" >"$STATE/base.sorted"
+  sort "$STATE/$1.world" >"$STATE/current.sorted"
+  cmp "$STATE/base.sorted" "$STATE/current.sorted"
+  if [ "$1" = restored ]; then rm -f /root/apk-guest-s95; fi
+  ;;
+
+arm_timeout|arm_boot)
+  [ ! -e "$STATE/pending" ]
+  a info -v | grep -Fx 'usteer-ng-0.0.1-r1'
+  health
+  cp "$STATE/current.json" "$STATE/baseline.effective"
+  cp -p "$OLD" "$STATE/rollback.apk"
+  cp /mnt/lab/watchdog.sh "$STATE/watchdog.sh"
+  cp /mnt/lab/recovery-init.sh /etc/init.d/apk-lab-recovery
+  chmod 0755 /etc/init.d/apk-lab-recovery
+  touch "$STATE/RECOVERY_LAB_ONLY"
+  /etc/init.d/apk-lab-recovery enable
+  rm -f "$STATE/recovery.result" "$STATE/recovered.marker" "$STATE/transaction.done" "$STATE/sidecar.present" "$STATE/baseline.sidecar"
+  if [ "$1" = arm_timeout ]; then
+    rm -f /etc/config/usteer.apk-new
+    duration=90
+  else
+    printf '%s\n' 'synthetic preexisting sidecar - laboratory only' >/etc/config/usteer.apk-new
+    cp -p /etc/config/usteer.apk-new "$STATE/baseline.sidecar"
+    touch "$STATE/sidecar.present"
+    duration=600
+  fi
+  cat /proc/sys/kernel/random/boot_id >"$STATE/armed.boot"
+  echo "$(( $(awk '{print int($1)}' /proc/uptime) + duration ))" >"$STATE/deadline"
+  sync
+  touch "$STATE/pending"
+  sync
+  /etc/init.d/apk-lab-recovery start
+  echo "RECOVERY_ARMED $1"
+  ubus -t 3 call service list '{"name":"apk-lab-recovery","verbose":true}'
+  ;;
+upgrade_recovery)
+  [ -f "$STATE/pending" ]
+  transaction upgrade "$NEW"
+  touch "$STATE/transaction.done"
+  sync
+  ;;
+candidate_recovery)
+  [ -f "$STATE/pending" ]
+  a info -v | grep -Fx 'usteer-ng-0.2.0-r24'
+  health
+  jsonfilter -i "$STATE/current.json" -e '@.local_mode' | grep -Ex 'true|1'
+  cmp "$STATE/baseline.config" /etc/config/usteer
+  [ -f /etc/config/usteer.apk-new ]
+  echo "RECOVERY_CANDIDATE_HEALTHY"
+  ;;
+wait_timeout|wait_boot)
+  expected=TIMEOUT
+  if [ "$1" = wait_boot ]; then expected=REBOOT; settle; fi
+  n=0
+  until [ -f "$STATE/recovery.result" ]; do
+    n=$((n+1)); [ "$n" -lt 180 ]; sleep 2
+  done
+  cat "$STATE/recovery.log" "$STATE/recovery.result"
+  grep -q "^PASS $expected pid=" "$STATE/recovery.result"
+  [ ! -e "$STATE/pending" ]
+  [ -f "$STATE/recovered.marker" ]
+  health
+  cmp "$STATE/baseline.effective" "$STATE/current.json"
+  cmp "$STATE/baseline.world" /etc/apk/world
+  if [ "$expected" = TIMEOUT ]; then
+    [ ! -e /etc/config/usteer.apk-new ]
+    rm -f /root/apk-guest-s95
+  else
+    cmp "$STATE/baseline.sidecar" /etc/config/usteer.apk-new
+  fi
+  echo "RESULT AUTONOMOUS_RECOVERY_$expected PASS"
+  ;;
+*) exit 2;;
+esac
+echo "RESULT APK_GUEST_PHASE_$1 PASS"

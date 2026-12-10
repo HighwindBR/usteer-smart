@@ -1,0 +1,62 @@
+name: r24 isolated ARM64 guest - autonomous recovery
+on:
+  push:
+    branches: [lab/r24-recovery-20261210]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check lab harness
+        run: |
+          set -eu
+          sh -n ci/r24-recovery-guest/guest.sh
+          sh -n ci/r24-recovery-guest/watchdog.sh
+          sh -n ci/r24-recovery-guest/recovery-init.sh
+          python3 -m py_compile ci/r24-recovery-guest/run.py
+      - name: Prepare pinned original APKs and disposable no-NIC guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm qemu-utils e2fsprogs
+          work=/tmp/r24-recovery-guest
+          mkdir -p "$work"/{payload,candidate,logs}
+          root=openwrt-25.12.6-armsr-armv8-generic-ext4-rootfs.img.gz
+          kernel=openwrt-25.12.6-armsr-armv8-generic-kernel.bin
+          url=https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8
+          curl --fail --location --retry 4 --retry-all-errors "$url/$root" -o "$work/$root"
+          curl --fail --location --retry 4 --retry-all-errors "$url/$kernel" -o "$work/$kernel"
+          printf '%s  %s\n' '3f25a4ee0537f0a4336833047d7933e884c29450eefb7ac758155cbd0f5278d3' "$work/$root" | sha256sum -c -
+          printf '%s  %s\n' '2b9ce48df5536e993ee691339057828488e4a31be9c2bb5d3f6120f1135fcbb0' "$work/$kernel" | sha256sum -c -
+          gzip -dc "$work/$root" > "$work/rootfs.img"
+          qemu-img create -f qcow2 -F raw -b "$work/rootfs.img" "$work/guest-overlay.qcow2"
+          gh run download 48361924294 -R "$GITHUB_REPOSITORY" -n w6x-telemetry-candidate-25.12.6 -D "$work/candidate"
+          cp "$work/candidate/usteer-ng-0.2.0-r24.apk" "$work/payload/"
+          cp "$work/candidate/rc218-old/usteer-ng-0.0.1-r1.apk" "$work/payload/"
+          printf '%s  %s\n' '3888e35fe39da151db6f45066afd9c1175163fb73fd798838cb1bf72aec8cd66' "$work/payload/usteer-ng-0.2.0-r24.apk" | sha256sum -c -
+          printf '%s  %s\n' 'bfb4a9e64ae769dad1ca0ba934eacc128a860528294e4e5a1b472ea59131549c' "$work/payload/usteer-ng-0.0.1-r1.apk" | sha256sum -c -
+          cp ci/r24-recovery-guest/guest.sh ci/r24-recovery-guest/watchdog.sh ci/r24-recovery-guest/recovery-init.sh "$work/payload/"
+          touch "$work/payload/APK_GUEST_LAB_ONLY"
+          mke2fs -q -t ext4 -d "$work/payload" -F "$work/payload.ext4" 16M
+          sha256sum "$work/payload/"*.apk "$work/$kernel" "$work/$root" > "$work/logs/inputs.sha256"
+      - name: Execute timeout and boot recovery after completed real APK upgrade
+        run: |
+          set -eu
+          work=/tmp/r24-recovery-guest
+          python3 -u ci/r24-recovery-guest/run.py "$work/guest-overlay.qcow2" "$work/payload.ext4" "$work/openwrt-25.12.6-armsr-armv8-generic-kernel.bin" "$work/logs/guest-serial.txt"
+          grep -Fx 'HOST_RESULT RECOVERY_GUEST_ALL_PHASES_PASS' "$work/logs/guest-serial.txt"
+      - name: Preserve lab evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: r24-autonomous-recovery-LAB-ONLY
+          path: /tmp/r24-recovery-guest/logs/
+          retention-days: 7
+          if-no-files-found: warn
