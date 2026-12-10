@@ -120,6 +120,12 @@ jobs:
           if grep -Eq 'Shared library: \[(libc\.so\.6|ld-linux[^]]*)\]' /tmp/a6-arm64-artifact/libc-needed.txt; then
             echo 'ERROR: wrong libc ABI' >&2; exit 1
           fi
+          # AArch64 regression guard: a direct calloc@plt relocation from the
+          # exported calloc shim caused infinite self-recursion in CI #21.
+          readelf -rW /tmp/a6-arm64-artifact/a6_guest_inject_libc.so > /tmp/a6-arm64-artifact/libc-relocations.txt
+          if grep -Eq 'R_AARCH64_JUMP_SLOT[[:space:]]+[^[:space:]]+[[:space:]]+calloc([[:space:]]|$)' /tmp/a6-arm64-artifact/libc-relocations.txt; then
+            echo 'ERROR: self-recursive calloc PLT relocation' >&2; exit 1
+          fi
           sha256sum /tmp/a6-arm64-artifact/a6_guest_inject_libc.so | tee /tmp/a6-arm64-artifact/LIBC_SHA256SUMS
 
           printf '%s\n' 'LAB_ONLY_NOT_ROUTER_DEPLOYABLE' 'DEFAULT_INTERPOSES_BLOB_MEMDUP_ONLY' > /tmp/a6-arm64-artifact/SCOPE.txt
