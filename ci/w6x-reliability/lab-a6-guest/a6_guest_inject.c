@@ -118,17 +118,42 @@ static int a6_libc_fault(const char *name, unsigned int *counter, void *site)
     a6_libc_hook_busy = 0;
     return fail;
 }
-void *calloc(size_t count, size_t size)
+/* A volatile fallback prevents GCC from folding malloc+zero into calloc@plt,
+ * which would recursively call this very interposer on AArch64. */
+static void *a6_calloc_fallback(size_t count, size_t size)
 {
+    size_t bytes;
     void *ptr;
-    if (a6_libc_fault("calloc", &seen_calloc, __builtin_return_address(0)))
-        return NULL;
+    volatile unsigned char *zero;
+    size_t i;
     if (count && size > SIZE_MAX / count)
         return NULL;
-    ptr = malloc(count * size);
-    if (ptr)
-        memset(ptr, 0, count * size);
+    bytes = count * size;
+    ptr = malloc(bytes ? bytes : 1);
+    if (!ptr)
+        return NULL;
+    zero = ptr;
+    for (i = 0; i < bytes; i++)
+        zero[i] = 0;
     return ptr;
+}
+static void *(*a6_real_calloc)(size_t, size_t);
+static __thread int a6_resolving_calloc;
+void *calloc(size_t count, size_t size)
+{
+    void *(*real)(size_t, size_t) =
+        __atomic_load_n(&a6_real_calloc, __ATOMIC_ACQUIRE);
+    if (!real) {
+        if (a6_resolving_calloc)
+            return a6_calloc_fallback(count, size);
+        a6_resolving_calloc = 1;
+        real = dlsym(RTLD_NEXT, "calloc");
+        __atomic_store_n(&a6_real_calloc, real, __ATOMIC_RELEASE);
+        a6_resolving_calloc = 0;
+    }
+    if (a6_libc_fault("calloc", &seen_calloc, __builtin_return_address(0)))
+        return NULL;
+    return real ? real(count, size) : a6_calloc_fallback(count, size);
 }
 char *strdup(const char *value)
 {
