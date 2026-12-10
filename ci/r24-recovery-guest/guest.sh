@@ -120,7 +120,7 @@ restored|restored_boot)
   if [ "$1" = restored ]; then rm -f /root/apk-guest-s95; fi
   ;;
 
-arm_timeout|arm_boot|arm_missing|arm_confirm|arm_fault)
+arm_timeout|arm_boot|arm_missing|arm_confirm|arm_fault|arm_claimed|arm_apk_done)
   [ ! -e "$STATE/pending" ]
   [ ! -e "$STATE/recovering.marker" ]
   a info -v | grep -Fx 'usteer-ng-0.0.1-r1'
@@ -134,11 +134,11 @@ arm_timeout|arm_boot|arm_missing|arm_confirm|arm_fault)
   touch "$STATE/RECOVERY_LAB_ONLY"
   /etc/init.d/apk-lab-recovery enable
   rm -f "$STATE/recovery.result" "$STATE/recovery.log" "$STATE/recovered.marker" "$STATE/confirmed.marker" "$STATE/transaction.done" "$STATE/sidecar.present" "$STATE/baseline.sidecar"
-  if [ "$1" = arm_timeout ] || [ "$1" = arm_missing ] || [ "$1" = arm_confirm ] || [ "$1" = arm_fault ]; then
+  if [ "$1" = arm_timeout ] || [ "$1" = arm_missing ] || [ "$1" = arm_confirm ] || [ "$1" = arm_fault ] || [ "$1" = arm_claimed ] || [ "$1" = arm_apk_done ]; then
     rm -f /etc/config/usteer.apk-new
     case "$1" in
       arm_missing) duration=30;;
-      arm_confirm|arm_fault) duration=90;;
+      arm_confirm|arm_fault|arm_claimed|arm_apk_done) duration=90;;
       *) duration=90;;
     esac
   else
@@ -147,6 +147,11 @@ arm_timeout|arm_boot|arm_missing|arm_confirm|arm_fault)
     touch "$STATE/sidecar.present"
     duration=600
   fi
+  rm -f "$STATE/stage" "$STATE/stage.tmp" "$STATE/worker.boot" "$STATE/test.pause" "$STATE/test.paused"
+  case "$1" in
+    arm_claimed) echo claimed >"$STATE/test.pause";;
+    arm_apk_done) echo apk_done >"$STATE/test.pause";;
+  esac
   cat /proc/sys/kernel/random/boot_id >"$STATE/armed.boot"
   echo "$(( $(awk '{print int($1)}' /proc/uptime) + duration ))" >"$STATE/deadline"
   sync
@@ -325,6 +330,66 @@ verify_fault_missing|verify_fault_corrupt)
   fi
   sync
   /etc/init.d/apk-lab-recovery start
+  ;;
+
+pause_claimed|pause_apk_done)
+  expected=claimed
+  if [ "$1" = pause_apk_done ]; then expected=apk_done; fi
+  n=0
+  until [ -f "$STATE/test.paused" ]; do
+    n=$((n+1)); [ "$n" -lt 180 ]; sleep 2
+  done
+  grep -Fx "$expected" "$STATE/test.paused"
+  grep -Fx "$expected" "$STATE/stage"
+  [ -f "$STATE/recovering.marker" ]
+  [ ! -e "$STATE/pending" ]
+  [ ! -e "$STATE/recovered.marker" ]
+  [ ! -e "$STATE/recovery.result" ]
+  grep -Fx "$(cat /proc/sys/kernel/random/boot_id)" "$STATE/worker.boot"
+  if [ "$expected" = claimed ]; then
+    a info -v | grep -Fx 'usteer-ng-0.2.0-r24'
+    if cmp -s "$STATE/baseline.elf" /sbin/usteerd; then exit 1; fi
+  else
+    a info -v | grep -Fx 'usteer-ng-0.0.1-r1'
+    cmp "$STATE/baseline.elf" /sbin/usteerd
+  fi
+  health
+  cat "$STATE/recovery.log"
+  rm -f /root/apk-guest-s95
+  sync
+  echo "RESULT PAUSED_$expected PASS"
+  ;;
+resume_claimed|resume_apk_done)
+  settle
+  expected=RESUME_CLAIMED
+  if [ "$1" = resume_apk_done ]; then expected=RESUME_APK_DONE; fi
+  n=0
+  until [ -f "$STATE/recovery.result" ]; do
+    n=$((n+1)); [ "$n" -lt 180 ]; sleep 2
+  done
+  cat "$STATE/recovery.log" "$STATE/recovery.result"
+  grep -q "^PASS $expected pid=" "$STATE/recovery.result"
+  [ -f "$STATE/recovered.marker" ]
+  [ ! -e "$STATE/recovering.marker" ]
+  [ ! -e "$STATE/pending" ]
+  [ ! -e "$STATE/confirmed.marker" ]
+  if [ "$expected" = RESUME_APK_DONE ]; then
+    grep -Fx 'WATCHDOG_SKIP_COMPLETED_APK' "$STATE/recovery.log"
+  else
+    if grep -q 'WATCHDOG_SKIP_COMPLETED_APK' "$STATE/recovery.log"; then exit 1; fi
+  fi
+  # Exactly one successful APK downgrade in the combined pre/post boot log.
+  [ "$(grep -c 'Downgrading usteer-ng' "$STATE/recovery.log")" -eq 1 ]
+  health
+  cmp "$STATE/baseline.elf" /sbin/usteerd
+  cmp "$STATE/baseline.init" "$INIT"
+  cmp "$STATE/baseline.config" /etc/config/usteer
+  cmp "$STATE/baseline.effective" "$STATE/current.json"
+  cmp "$STATE/baseline.world" /etc/apk/world
+  a info -v | sort >"$STATE/resumed.packages"
+  cmp "$STATE/baseline.packages" "$STATE/resumed.packages"
+  [ ! -e /etc/config/usteer.apk-new ]
+  echo "RESULT $expected PASS"
   ;;
 claim_matrix)
   sh /mnt/lab/claim-test.sh
