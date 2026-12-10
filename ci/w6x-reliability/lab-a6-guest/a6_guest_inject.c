@@ -97,22 +97,42 @@ static __thread int a6_libc_hook_busy;
 static int a6_libc_fault(const char *name, unsigned int *counter, void *site)
 {
     Dl_info caller = {0};
-    int fail = 0;
+    int fail = 0, in_daemon = 0, is_calloc_a = 0;
+    const char *fault_name = name;
+    unsigned int *fault_counter = counter;
     if (a6_libc_hook_busy)
         return 0;
-    /* Zero ELF/dladdr or log activity during ordinary daemon startup.
-     * This interposer is a no-fault passthrough until explicitly armed. */
+    /* No ELF lookup, logging or allocation when no fault is armed. */
     if (access("/tmp/a6-arm", F_OK) != 0)
         return 0;
     a6_libc_hook_busy = 1;
-    if (dladdr(site, &caller) && caller.dli_fname &&
-        strstr(caller.dli_fname, "/sbin/usteerd") != NULL) {
-        fail = fault(name, counter);
-        if (fail) {
-            char line[96];
-            snprintf(line, sizeof(line),
-                     "A6_CALLER module=/sbin/usteerd pid=%ld\n", (long)getpid());
-            log_file("/tmp/a6-trace", line);
+    if (dladdr(site, &caller) && caller.dli_fname) {
+        in_daemon = strstr(caller.dli_fname, "/sbin/usteerd") != NULL;
+        /* The pinned libubox __calloc_a(size_t,...), unlike its variadic
+         * public ABI, internally calls plain calloc(1, total_size). Hook
+         * THAT libc call, leaving __calloc_a and its args untouched. */
+        is_calloc_a = !strcmp(name, "calloc") &&
+                      strstr(caller.dli_fname, "libubox") != NULL &&
+                      caller.dli_sname &&
+                      !strcmp(caller.dli_sname, "__calloc_a");
+        if (is_calloc_a) {
+            fault_name = "calloc_a";
+            fault_counter = &seen_calloc_a;
+        }
+        if (in_daemon || is_calloc_a) {
+            fail = fault(fault_name, fault_counter);
+            if (fail) {
+                char line[192];
+                if (is_calloc_a)
+                    snprintf(line, sizeof(line),
+                             "A6_CALLER module=libubox symbol=__calloc_a pid=%ld\n",
+                             (long)getpid());
+                else
+                    snprintf(line, sizeof(line),
+                             "A6_CALLER module=/sbin/usteerd pid=%ld\n",
+                             (long)getpid());
+                log_file("/tmp/a6-trace", line);
+            }
         }
     }
     a6_libc_hook_busy = 0;

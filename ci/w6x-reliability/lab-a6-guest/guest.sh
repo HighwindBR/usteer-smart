@@ -51,6 +51,9 @@ libc_prepare)
 rpc_libc)
     exec /bin/sh /mnt/lab/libc-rpc.sh rpc
     ;;
+calloc_a_rpc)
+    exec /bin/sh /mnt/lab/libc-rpc.sh calloc_a
+    ;;
 baseline|smoke|direct|procd|rpc|startup_oom|restore)
     exec /bin/sh /mnt/lab/guest-probe.sh "$1"
     ;;

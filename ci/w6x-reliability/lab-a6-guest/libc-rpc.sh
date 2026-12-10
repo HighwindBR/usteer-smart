@@ -89,5 +89,41 @@ rpc)
         echo "RESULT LIVE_$method""_$symbol""_OOM_PASS pid=$pid"
     done
     ;;
+calloc_a)
+    [ -f /tmp/a6-use-libc ] || die NOT_SELECTED
+    pid=$(pidof usteerd) || die NO_PID
+    grep -Fq 'a6_guest_inject_libc.so' "/proc/$pid/maps" || die NOT_PRELOADED
+    # First and later interface calloc_a call through pinned libubox.
+    # A non-variadic libc calloc hook preserves __calloc_a's real ABI.
+    for spec in 'set_config 1' 'set_config 2' 'update_config 1' 'update_config 2'; do
+        set -- $spec
+        method=$1
+        ordinal=$2
+        case "$method" in
+            set_config) payload=$FULL ;;
+            update_config) payload=$PARTIAL ;;
+        esac
+        ubus -t 3 call usteer set_config "$PASSIVE" >/dev/null || die A_BASELINE
+        ubus -t 3 call usteer get_config >/tmp/a6-before || die A_BEFORE_CONFIG
+        pid=$(pidof usteerd) || die A_BEFORE_PID
+        rm -f /tmp/a6-arm /tmp/a6-trace
+        printf 'calloc_a %s calloc-a-%s-%s-%s\n' "$ordinal" "$method" "$ordinal" "$" >/tmp/a6-arm
+        ubus -t 3 call usteer "$method" "$payload" >/tmp/a6-calloc-a-out 2>/tmp/a6-calloc-a-err
+        rc=$?
+        ubus -t 3 call usteer get_config >/tmp/a6-after || die A_AFTER_CONFIG
+        echo "OBS CALLOC_A_RPC method=$method ordinal=$ordinal rc=$rc pid=$pid"
+        cat /tmp/a6-calloc-a-out /tmp/a6-calloc-a-err /tmp/a6-trace
+        sha256sum /tmp/a6-before /tmp/a6-after
+        [ "$rc" -ne 0 ] || die A_ACCEPTED_AFTER_OOM
+        grep -q "^calloc_a $ordinal FAIL pid=$pid$" /tmp/a6-trace || die A_FAULT_NOT_REACHED
+        grep -q "^A6_CALLER module=libubox symbol=__calloc_a pid=$pid$" /tmp/a6-trace || die A_WRONG_CALLEE
+        cmp -s /tmp/a6-before /tmp/a6-after || die A_PROFILE_CHANGED
+        [ "$(pidof usteerd)" = "$pid" ] || die A_PID_CHANGED
+        [ ! -e /tmp/a6-arm ] || die A_ARM_NOT_CONSUMED
+        ubus -t 3 call usteer "$method" "$payload" >/dev/null || die A_RECOVERY
+        ubus -t 3 call usteer get_config | grep -q a6-test-ssid || die A_RECOVERY_STATE
+        echo "RESULT LIVE_$method""_CALLOC_A_$ordinal""_OOM_PASS pid=$pid"
+    done
+    ;;
 *) exit 2 ;;
 esac
