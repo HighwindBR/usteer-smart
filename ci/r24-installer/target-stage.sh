@@ -96,13 +96,14 @@ target_stage() (
     else
         exit 1
     fi
+    cp "$src/candidate-elf.sha256" "$d/candidate-elf.sha256" || exit 1
     target_packages "$d/baseline.packages" || exit 1
     grep -Fxq 'usteer-ng-0.0.1-r1' "$d/baseline.packages" || exit 1
     target_health "$d/baseline.effective" || exit 1
     target_protected >"$d/baseline.protected" || exit 1
     (
         cd "$d" || exit 1
-        sha256sum baseline.elf baseline.init baseline.config baseline.world baseline.packages baseline.effective baseline.protected sidecar.state >backup.sha256 || exit 1
+        sha256sum baseline.elf baseline.init baseline.config baseline.world baseline.packages baseline.effective baseline.protected sidecar.state candidate-elf.sha256 >backup.sha256 || exit 1
         if [ -f baseline.sidecar ]; then sha256sum baseline.sidecar >>backup.sha256 || exit 1; fi
     ) || exit 1
     target_verify_baseline "$d" || exit 1
@@ -139,4 +140,26 @@ target_verify_baseline() (
     cmp -s "$d/baseline.effective" "$d/current.effective" || exit 1
     target_protected >"$d/current.protected" || exit 1
     cmp -s "$d/baseline.protected" "$d/current.protected" || exit 1
+)
+
+# Candidate readiness checks; expected ELF digest comes from the verified
+# signed package extracted in the host lab. Not a production trust anchor.
+target_verify_candidate() (
+    set -eu
+    d=$1
+    target_verify_stage "$d" || exit 1
+    expected=$(cat "$d/candidate-elf.sha256") || exit 1
+    [ "${#expected}" -eq 64 ] || exit 1
+    case "$expected" in *[!0-9a-f]*) exit 1;; esac
+    printf '%s  %s\n' "$expected" /sbin/usteerd | sha256sum -c || exit 1
+    target_packages "$d/current.packages" || exit 1
+    grep -Fxq usteer-ng-0.2.0-r24 "$d/current.packages" || exit 1
+    sed '/^usteer-ng-/d' "$d/baseline.packages" >"$d/base.other" || exit 1
+    sed '/^usteer-ng-/d' "$d/current.packages" >"$d/current.other" || exit 1
+    cmp "$d/base.other" "$d/current.other" || exit 1
+    cmp "$d/baseline.config" /etc/config/usteer || exit 1
+    target_health "$d/current.effective" || exit 1
+    jsonfilter -i "$d/current.effective" -e '@.local_mode' | grep -Ex 'true|1' || exit 1
+    target_protected >"$d/current.protected" || exit 1
+    cmp "$d/baseline.protected" "$d/current.protected" || exit 1
 )

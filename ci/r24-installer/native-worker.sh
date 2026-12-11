@@ -4,8 +4,8 @@
 set -eu
 [ "$(uname -m)" = aarch64 ]
 tr '\000' ' ' </proc/device-tree/model | grep -qi virt
-[ -f /mnt/lab/APK_GUEST_LAB_ONLY ]
 S=/root/r24-native-installer-lab
+[ -f "$S/APK_GUEST_LAB_ONLY" ]
 d="$S/active"
 . "$S/transaction.sh"
 . "$S/target-stage.sh"
@@ -17,15 +17,30 @@ sync
 while :; do
     IFS=' ' read -r state boot deadline <"$d/journal"
     case "$state" in
-        STAGED|PENDING|UPGRADE_INFLIGHT) sleep 1;;
+        STAGED) sleep 1;;
+        PENDING|UPGRADE_INFLIGHT)
+            if [ "$(journal_boot)" != "$boot" ]; then
+                journal_transition "$d" reconcile
+                exit 1
+            fi
+            sleep 1;;
         CANDIDATE_READY)
             if [ "$(journal_boot)" = "$boot" ] && [ "$(journal_now)" -lt "$deadline" ]; then
                 sleep 1
                 continue
             fi
-            journal_transition "$d" reconcile || exit 1
-            break;;
+            if journal_transition "$d" reconcile; then
+                if [ "$(journal_boot)" != "$boot" ]; then echo "WATCHDOG_REASON REBOOT"; else echo "WATCHDOG_REASON TIMEOUT"; fi
+                break
+            fi
+            # A confirmation may have won the journal lock; re-read.
+            IFS=' ' read -r winner ignored_boot ignored_deadline <"$d/journal"
+            [ "$winner" = CONFIRMED ] && exit 0
+            exit 1;;
         CONFIRMED|RECOVERED) exit 0;;
+        RECOVERY_INFLIGHT)
+            if [ "$(journal_boot)" != "$boot" ]; then journal_transition "$d" reconcile; fi
+            exit 1;;
         *) exit 1;;
     esac
 done

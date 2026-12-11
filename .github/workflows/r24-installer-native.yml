@@ -33,7 +33,7 @@ jobs:
           tree = ast.parse(Path("ci/r24-installer/native-run.py").read_text())
           phases = [ast.literal_eval(n.value) for n in ast.walk(tree)
                     if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "phases" for t in n.targets)]
-          assert phases == [["seed", "configure", "reboot", "baseline", "stage", "arm", "apply", "wait_recovery"]]
+          assert phases == [["seed","configure","reboot","baseline","stage","arm","apply","reboot","wait_recovery","stage_confirm","arm","apply","confirm","reboot","confirmed_boot"]]
           PY
       - name: Prepare pinned original APKs and disposable no-NIC guest
         shell: bash
@@ -66,10 +66,15 @@ jobs:
           mv "$work/payload/guest.sh" "$work/payload/guest-original.sh"
           cp ci/r24-installer/{transaction,target-stage,native-worker,native-init}.sh "$work/payload/"
           cp ci/r24-installer/native-guest.sh "$work/payload/guest.sh"
+          mkdir "$work/extracted-candidate"
+          (cd "$work/extracted-candidate"; "$work/sdk/staging_dir/host/bin/apk" --no-network --keys-dir "$work/payload/trust" extract "$work/payload/usteer-ng-0.2.0-r24.apk")
+          test -f "$work/extracted-candidate/sbin/usteerd"
+          sha256sum "$work/extracted-candidate/sbin/usteerd" | awk '{print $1}' >"$work/payload/candidate-elf.sha256"
+          cp "$work/payload/candidate-elf.sha256" "$work/logs/"
           touch "$work/payload/APK_GUEST_LAB_ONLY"
           mke2fs -q -t ext4 -d "$work/payload" -F "$work/payload.ext4" 32M
           sha256sum "$work/payload/"*.apk "$work/$kernel" "$work/$root" > "$work/logs/inputs.sha256"
-      - name: Execute focused target staging and native timeout recovery
+      - name: Execute focused reboot recovery and explicit confirmation
         run: |
           set -eu
           work=/tmp/r24-installer-native
