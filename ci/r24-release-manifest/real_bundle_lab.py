@@ -12,6 +12,8 @@ from installer_check import evaluate
 from installer_stage import stage, FILES
 import stat
 
+CLI = Path(__file__).with_name("installer.py")
+
 
 def run(*args):
     return subprocess.run(list(map(str, args)), check=True, capture_output=True, timeout=90).stdout
@@ -124,7 +126,17 @@ def main():
         stage_parent = root / "stages"
         stage_parent.mkdir(mode=0o700)
         dest = stage_parent / "candidate"
-        staged = stage(artifact, bundle, fp, apk, dest)
+        def cli(*args, expected=0):
+            result = subprocess.run([sys.executable, str(CLI), *map(str, args)], capture_output=True, text=True, timeout=180)
+            require(result.returncode == expected, f"unexpected CLI return code {result.returncode}: {result.stderr}")
+            return json.loads(result.stdout)
+
+        flags = ("--expected-fingerprint", fp, "--sdk-apk", apk)
+        checked_cli = cli("check", artifact, bundle, *flags)
+        require(checked_cli["state"] == "OFFLINE_CHECKED" and checked_cli["installation_authorized"] is False, "CLI check scope")
+        staged_cli = cli("stage", artifact, bundle, dest, *flags)
+        staged = json.loads((dest / "host-stage.json").read_text())
+        require(staged_cli["state"] == staged["state"] and staged_cli["files_sha256"] == staged["files_sha256"], "CLI stage scope")
         require(staged["state"] == "HOST_STAGED" and staged["installation_authorized"] is False
                 and staged["target_staging"] == "NOT_PERFORMED", "host stage scope")
         require(json.loads((dest / "host-stage.json").read_text()) == staged, "persistent completion record")
@@ -155,6 +167,27 @@ def main():
         source_file.write_bytes(b"changed after staging")
         require(check(dest, fp, apk)["bundle_preflight"] == "PASS", "stage depends on source")
         results.append("PASS staged snapshot remains independently verifiable after source changes")
+        verified = cli("status", artifact, dest, *flags)
+        require(verified["state"] == "HOST_STAGED" and verified["host_stage_verified"] is True
+                and verified["installation_authorized"] is False, "CLI status scope")
+        require(cli("status", artifact, dest, "--expected-fingerprint", "0"*64, "--sdk-apk", apk, expected=1)["state"] == "BLOCKED",
+                "CLI status wrong independent fingerprint")
+        for command in ("apply", "confirm", "recover"):
+            require(cli(command, expected=3)["installation_authorized"] is False, "production mutation must remain blocked")
+        results.append("PASS unified CLI check/stage/status and physical operation refusal")
+        # Change bytes and forge the local receipt; independent trust must still reject.
+        staged_file = dest / "signed" / names[1]
+        original_staged = staged_file.read_bytes()
+        staged_file.write_bytes(b"tampered staged bytes")
+        forged = json.loads((dest / "host-stage.json").read_text())
+        forged["files_sha256"]["signed/" + names[1]] = digest(staged_file.read_bytes())
+        (dest / "host-stage.json").write_text(json.dumps(forged))
+        require(cli("status", artifact, dest, *flags, expected=1)["state"] == "BLOCKED",
+                "forged receipt accepted")
+        staged_file.write_bytes(original_staged)
+        (dest / "host-stage.json").write_text(json.dumps(staged))
+        require(cli("status", artifact, dest, *flags)["host_stage_verified"] is True, "restored stage rejected")
+        results.append("PASS forged local receipt cannot override independent signed bundle verification")
         (evidence / "host-stage.json").write_text(json.dumps(staged, indent=2))
         for result in results:
             print(result)
