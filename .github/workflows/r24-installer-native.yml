@@ -28,8 +28,8 @@ jobs:
           import ast
           from pathlib import Path
           workflow = Path(".github/workflows/r24-installer-native.yml").read_text()
-          assert "python3 -u ci/r24-installer/native-run.py " in workflow
-          assert "python3 -u ci/r24-integrated-deploy/run.py " not in workflow
+          calls = [line.strip() for line in workflow.splitlines() if line.strip().startswith("python3 -u ")]
+          assert len(calls) == 1 and calls[0].startswith("python3 -u ci/r24-installer/native-run.py ")
           tree = ast.parse(Path("ci/r24-installer/native-run.py").read_text())
           phases = [ast.literal_eval(n.value) for n in ast.walk(tree)
                     if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "phases" for t in n.targets)]
