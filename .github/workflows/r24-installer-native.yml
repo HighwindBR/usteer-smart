@@ -24,6 +24,17 @@ jobs:
           sh -n ci/r24-recovery-guest/claim.sh
           sh -n ci/r24-recovery-guest/claim-test.sh
           python3 -m py_compile ci/r24-installer/native-run.py
+          python3 - <<'PY'
+          import ast
+          from pathlib import Path
+          workflow = Path(".github/workflows/r24-installer-native.yml").read_text()
+          assert "python3 -u ci/r24-installer/native-run.py " in workflow
+          assert "python3 -u ci/r24-integrated-deploy/run.py " not in workflow
+          tree = ast.parse(Path("ci/r24-installer/native-run.py").read_text())
+          phases = [ast.literal_eval(n.value) for n in ast.walk(tree)
+                    if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "phases" for t in n.targets)]
+          assert phases == [["seed", "configure", "reboot", "baseline", "stage", "arm", "apply", "wait_recovery"]]
+          PY
       - name: Prepare pinned original APKs and disposable no-NIC guest
         shell: bash
         run: |
@@ -62,8 +73,13 @@ jobs:
         run: |
           set -eu
           work=/tmp/r24-installer-native
-          python3 -u ci/r24-integrated-deploy/run.py "$work/guest-overlay.qcow2" "$work/payload.ext4" "$work/openwrt-25.12.6-armsr-armv8-generic-kernel.bin" "$work/logs/guest-serial.txt"
+          python3 -u ci/r24-installer/native-run.py "$work/guest-overlay.qcow2" "$work/payload.ext4" "$work/openwrt-25.12.6-armsr-armv8-generic-kernel.bin" "$work/logs/guest-serial.txt"
           grep -Fx 'HOST_RESULT INSTALLER_NATIVE_ALL_PHASES_PASS' "$work/logs/guest-serial.txt"
+      - name: Print bounded synthetic guest diagnostics
+        if: failure()
+        run: |
+          f=/tmp/r24-installer-native/logs/guest-serial.txt
+          if [ -f "$f" ]; then tail -n 100 "$f"; fi
       - name: Preserve lab evidence even on failure
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

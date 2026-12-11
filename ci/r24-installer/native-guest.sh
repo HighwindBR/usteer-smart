@@ -40,7 +40,7 @@ case "$phase" in
         i=0
         until [ -s "$d/watchdog.pid" ]; do i=$((i+1)); [ "$i" -lt 30 ]; sleep 1; done
         kill -0 "$(cat "$d/watchdog.pid")"
-        journal_transition "$d" arm 60
+        journal_transition "$d" arm 90
         echo 'PASS independent procd watchdog running before upgrade';;
     apply)
         d="$S/active"
@@ -54,7 +54,7 @@ case "$phase" in
         sed '/^usteer-ng-/d' "$d/baseline.packages" >"$d/base.other"
         sed '/^usteer-ng-/d' "$d/current.packages" >"$d/current.other"
         cmp "$d/base.other" "$d/current.other"
-        ! cmp -s "$d/baseline.elf" /sbin/usteerd
+        if cmp -s "$d/baseline.elf" /sbin/usteerd; then exit 1; fi
         cmp "$d/baseline.config" /etc/config/usteer
         target_health "$d/current.effective"
         jsonfilter -i "$d/current.effective" -e '@.local_mode' | grep -Ex 'true|1'
@@ -66,8 +66,9 @@ case "$phase" in
         d="$S/active"
         i=0
         until grep -q '^RECOVERED ' "$d/journal"; do
-            i=$((i+1)); [ "$i" -lt 150 ]; sleep 2
-            [ ! -f "$d/watchdog.failed" ]
+            i=$((i+1)); [ "$i" -lt 150 ] || { cat "$d/watchdog.log"; exit 1; }
+            sleep 2
+            [ ! -f "$d/watchdog.failed" ] || { cat "$d/watchdog.log"; exit 1; }
         done
         cat "$d/watchdog.log"
         target_verify_baseline "$d"

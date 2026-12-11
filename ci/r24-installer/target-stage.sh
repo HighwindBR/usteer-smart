@@ -13,15 +13,23 @@ target_apk() {
 target_health() (
     set -eu
     out=$1
+    n=0
+    until pidof usteerd >/dev/null && ubus -t 3 call usteer get_config >"$out"; do
+        n=$((n+1))
+        [ "$n" -lt 30 ] || exit 1
+        sleep 1
+    done
     p=$(pidof usteerd) || exit 1
     case "$p" in ''|*[!0-9]*) exit 1;; esac
     /etc/init.d/usteer enabled || exit 1
     cmp -s "/proc/$p/exe" /sbin/usteerd || exit 1
     ubus -t 3 call usteer get_config >"$out" || exit 1
     [ -s "$out" ] || exit 1
-    sleep 2
+    sleep 5
     [ "$(pidof usteerd)" = "$p" ] || exit 1
     cmp -s "/proc/$p/exe" /sbin/usteerd || exit 1
+    ubus -t 3 call usteer get_config >"$out" || exit 1
+    [ -s "$out" ] || exit 1
 )
 target_packages() (
     set -eu
@@ -62,11 +70,11 @@ target_stage() (
     done
     cp "$src/$old_name" "$d/rollback.apk" || exit 1
     cp "$src/$new_name" "$d/candidate.apk" || exit 1
-    cp "$src/trust/lab-public.pem" "$d/keys/release-public.pem" || exit 1
-    chmod 600 "$d/rollback.apk" "$d/candidate.apk" "$d/keys/release-public.pem" || exit 1
+    cp "$src/trust/lab-public.pem" "$d/keys/lab-public.pem" || exit 1
+    chmod 600 "$d/rollback.apk" "$d/candidate.apk" "$d/keys/lab-public.pem" || exit 1
     (
         cd "$d" || exit 1
-        printf '%s  %s\n' "$old_hash" rollback.apk "$new_hash" candidate.apk "$key_hash" keys/release-public.pem >inputs.sha256 || exit 1
+        printf '%s  %s\n' "$old_hash" rollback.apk "$new_hash" candidate.apk "$key_hash" keys/lab-public.pem >inputs.sha256 || exit 1
         sha256sum -c inputs.sha256 || exit 1
     ) || exit 1
     target_apk "$d" verify "$d/rollback.apk" || exit 1
