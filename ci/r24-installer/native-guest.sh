@@ -144,6 +144,49 @@ case "$phase" in
         journal_transition "$d" begin_upgrade
         sync
         echo 'PASS synthetic UPGRADE_INFLIGHT checkpoint';;
+    inspect_uncertain)
+        d="$S/active"
+        i=0
+        until grep -q '^NEEDS_LOCAL_RECOVERY ' "$d/journal" && [ -s "$d/watchdog.failed" ] && ! kill -0 "$(cat "$d/watchdog.pid")" 2>/dev/null; do
+            i=$((i+1)); [ "$i" -lt 60 ] || exit 1; sleep 1
+        done
+        # Snapshot all existing transaction files, package state and live
+        # baseline before invoking read-only inspection.
+        snapshot_inspection() (
+            set -eu
+            find "$d" -type f | sort | xargs sha256sum
+            sha256sum /etc/apk/world /etc/config/usteer /sbin/usteerd /etc/init.d/usteer
+            target_protected
+            apk --no-network info -v | sort
+            pidof usteerd
+        )
+        snapshot_inspection >"$S/inspect.before"
+        rc=0
+        sh /mnt/lab/target-interface.sh recover --inspect-lab-recovery >"$S/inspect.out" || rc=$?
+        [ "$rc" -eq 3 ] || exit 1
+        cat "$S/inspect.out"
+        grep -Fx 'observation=BASELINE_MATCH_LAB' "$S/inspect.out"
+        grep -Fx 'automatic_mutation=false' "$S/inspect.out"
+        snapshot_inspection >"$S/inspect.after"
+        cmp "$S/inspect.before" "$S/inspect.after"
+        echo 'PASS LAB_UNCERTAIN_INSPECTION_BASELINE_NO_MUTATION'
+        # Synthetic corruption of a backup, not an interrupted APK.
+        cp -p "$d/baseline.config" "$S/inspection-fixture-original"
+        printf '\n# corrupted laboratory backup fixture\n' >>"$d/baseline.config"
+        snapshot_inspection >"$S/inspect.before"
+        rc=0
+        sh /mnt/lab/target-interface.sh recover --inspect-lab-recovery >"$S/inspect.out" || rc=$?
+        [ "$rc" -eq 4 ] || exit 1
+        grep -Fx 'observation=UNVERIFIED_INPUTS' "$S/inspect.out"
+        snapshot_inspection >"$S/inspect.after"
+        cmp "$S/inspect.before" "$S/inspect.after"
+        cp -p "$S/inspection-fixture-original" "$d/baseline.config"
+        echo 'PASS LAB_UNCERTAIN_INSPECTION_BAD_BACKUP_REFUSED'
+        rc=0
+        sh /mnt/lab/target-interface.sh recover --verify-lab-recovery || rc=$?
+        [ "$rc" -eq 3 ] || exit 1
+        grep -q '^NEEDS_LOCAL_RECOVERY ' "$d/journal"
+        echo 'PASS LAB_UNCERTAIN_REPLAY_REFUSED';;
     uncertain_boot)
         d="$S/active"
         i=0

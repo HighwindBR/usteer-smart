@@ -47,6 +47,55 @@ state() {
     esac
     printf '%s\n' "$current"
 }
+# Local inspection only: never change the active journal, package set, UCI,
+# services or persistent backups. Reuse verification in private RAM scratch.
+inspect_recovery() (
+    set -eu
+    [ "$(state)" = NEEDS_LOCAL_RECOVERY ] || exit 3
+    [ "$(wc -l <"$d/journal")" -eq 1 ] || exit 4
+    before=$(cat "$d/journal") || exit 4
+    [ ! -e "$d/.journal-lock" ] && [ ! -L "$d/.journal-lock" ] || exit 4
+    [ ! -e "$d/.journal-next" ] && [ ! -L "$d/.journal-next" ] || exit 4
+    # Quiescence is a lab prerequisite, not external-writer exclusion.
+    [ -f "$d/watchdog.pid" ] && [ ! -L "$d/watchdog.pid" ] || exit 4
+    pid=$(cat "$d/watchdog.pid") || exit 4
+    case "$pid" in ''|0|*[!0-9]*) exit 4;; esac
+    if kill -0 "$pid" 2>/dev/null; then exit 4; fi
+    printf '%s\n' 'state=NEEDS_LOCAL_RECOVERY' 'automatic_mutation=false' 'installation_authorized=false'
+    verify_copied_transfer >/dev/null || {
+        echo 'observation=UNVERIFIED_INPUTS'
+        exit 4
+    }
+    scratch=$(mktemp -d /tmp/r24-recovery-inspect.XXXXXX) || exit 4
+    trap 'rm -rf "$scratch"' 0
+    mkdir -m 700 "$scratch/keys" || exit 4
+    for f in rollback.apk candidate.apk inputs.sha256 backup.sha256 baseline.elf baseline.init baseline.config baseline.world baseline.packages baseline.effective baseline.protected sidecar.state candidate-elf.sha256 keys/lab-public.pem; do
+        [ -f "$d/$f" ] && [ ! -L "$d/$f" ] || exit 4
+        cp -p "$d/$f" "$scratch/$f" || exit 4
+    done
+    if [ -f "$d/baseline.sidecar" ] && [ ! -L "$d/baseline.sidecar" ]; then
+        cp -p "$d/baseline.sidecar" "$scratch/baseline.sidecar" || exit 4
+    elif [ -e "$d/baseline.sidecar" ] || [ -L "$d/baseline.sidecar" ]; then
+        exit 4
+    fi
+    target_verify_stage "$scratch" >/dev/null 2>&1 || {
+        echo 'observation=UNVERIFIED_INPUTS'
+        exit 4
+    }
+    if target_verify_baseline "$scratch" >/dev/null 2>&1; then
+        observation=BASELINE_MATCH_LAB
+    else
+        observation=BASELINE_NOT_PROVEN
+    fi
+    [ "$(cat "$d/journal")" = "$before" ] || exit 4
+    [ ! -e "$d/.journal-lock" ] && [ ! -L "$d/.journal-lock" ] || exit 4
+    [ ! -e "$d/.journal-next" ] && [ ! -L "$d/.journal-next" ] || exit 4
+    printf 'observation=%s\n' "$observation"
+    # Even a matching baseline cannot clear an uncertain journal, prove a
+    # consistent native database, or establish physical client connectivity.
+    exit 3
+)
+
 case "$op" in
     check)
         [ "$#" -eq 0 ] || exit 2
@@ -91,6 +140,10 @@ case "$op" in
         [ "$(state)" = CONFIRMED ]
         echo 'PASS LAB_EXPLICIT_CONFIRMATION';;
     recover)
+        if [ "$#" -eq 1 ] && [ "$1" = --inspect-lab-recovery ]; then
+            inspect_recovery
+            exit 3
+        fi
         # Observe accepted watchdog recovery after reboot, never retry an
         # uncertain native APK operation or pretend to provide local rescue.
         require_approval --verify-lab-recovery "$@"

@@ -11,7 +11,7 @@ import socket
 import subprocess
 import time
 
-def execute(image: Path, payload: Path, kernel: Path, log_path: Path, interface=False):
+def execute(image: Path, payload: Path, kernel: Path, log_path: Path, interface=False, recovery_inspect=False):
     serial_path = log_path.parent / "a6-serial.sock"
     if serial_path.exists():
         serial_path.unlink()
@@ -91,6 +91,10 @@ def execute(image: Path, payload: Path, kernel: Path, log_path: Path, interface=
                               "cli:stage", "cli:apply --approve-lab-apply",
                               "reject_profile_confirm", "cli:confirm --approve-lab-confirm",
                               "cli:status", "reboot", "confirmed_boot"]
+                if recovery_inspect:
+                    phases = ["seed", "configure", "reboot", "baseline", "cli:check",
+                              "cli:stage", "arm", "mark_uncertain", "reboot",
+                              "inspect_uncertain", "uncertain_boot"]
                 for i, phase in enumerate(phases):
                     log.write(f"\nHOST_PHASE_BEGIN {i} {phase}\n".encode())
                     if phase == "reboot":
@@ -143,6 +147,8 @@ if __name__ == "__main__":
     ap.add_argument("payload", type=Path)
     ap.add_argument("kernel", type=Path)
     ap.add_argument("log", type=Path)
-    ap.add_argument("--interface", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--interface", action="store_true")
+    mode.add_argument("--recovery-inspect", action="store_true")
     args = ap.parse_args()
-    execute(args.image.resolve(), args.payload.resolve(), args.kernel.resolve(), args.log.resolve(), args.interface)
+    execute(args.image.resolve(), args.payload.resolve(), args.kernel.resolve(), args.log.resolve(), args.interface, args.recovery_inspect)
