@@ -1,0 +1,56 @@
+# r24 production installer design — review only, PRODUCTION_BLOCKED
+
+Date: 2026-12-11. Candidate 35c9543293e2bd028c979664d9f889d96fbff8b8, tree 58de7a95cef47fbdf462126e2bf5476fa66c1ee8. Parent evidence dc4346e1ce626d8686b214e072b88f71fe827fe2. No new daemon, signing, install, merge or release authorized. Keep lab implementation and its historical acceptance unchanged. This preparation branch is not a deployment artifact.
+
+## Source review and production delta
+
+Reviewed installer.py, installer_stage.py, target-interface.sh, target-stage.sh, native-guest.sh, native-worker.sh, transaction.sh, INTERFACE-LAB.md, LOCAL-RECOVERY.md and both operator handoffs by immutable ref. PR #4 is draft/unmerged and candidate branch still points at the frozen commit.
+
+- Host CLI check/stage/status authenticates copied distribution; apply/confirm/recover intentionally exit 3. Keep those guards until a separately reviewed production path is accepted.
+- target-interface.sh check and apply call target_passive_uci; native-guest.sh configure commits the passive fixture BEFORE target_stage snapshots baseline.config. This is correct for that fixture, but cannot preserve the original nonpassive target configuration if transplanted unchanged.
+- target-stage.sh target_verify_candidate compares baseline.config with live UCI. native-worker.sh restores baseline.config before the rollback APK and validates the old baseline. Production needs two distinct immutable config expectations (original and approved candidate), not a changed definition of baseline.
+- target_health requires enabled and running, with one PID and matching executable. The actual reported baseline meets that precondition. For the first production scope, reject a stopped/disabled baseline rather than silently enable it; record enable/run and verify restoration. General support for arbitrary initial service states is out of scope until tested.
+- target_verify_candidate checks package identities excluding usteer-ng, candidate ELF, UCI and runtime profile, but does not compare actual world constraints to an approved candidate world. Add exact candidate content-pin and unchanged other constraints checks; retain virtual usteer and LuCI dependencies.
+- target_protected fingerprints only wireless/network/firewall/dhcp in the lab. Production protection must cover the full approved target-specific inventory and distinguish config bytes, absence, metadata and service behavior. Raw values remain private.
+- target-interface.sh trusts a read-only lab transfer; target-stage.sh uses lab key filenames. Neither is a production trust boundary. Use independent manifest trust and target/transaction binding, without installing global APK trust or permitting untrusted APKs.
+- transaction.sh serializes journal transitions, not all package/config writers. native-worker.sh only reconciles PENDING/UPGRADE_INFLIGHT after reboot and leaves same-boot uncertain cases for inspection. Do not mistake journal locking or a watchdog PID for exclusion of external writers, guaranteed timeout rollback during mutation, or proof of recovery.
+- Native recovery and inspection are guest-only; no physical NAND/power-loss guarantee. Preserve fail-closed stop rules. No guard removal, arbitrary reset, flash or blind replay.
+
+These are production adaptation requirements, not new defects in the frozen daemon or revocation of bounded lab acceptance.
+
+## Contract for original preservation
+
+Two independently validated snapshots: ORIGINAL contains exact pre-migration UCI bytes and file metadata, sidecar presence/bytes, original world bytes and constraints, package identities, baseline ELF/init, service enable/run and effective config, relevant protected fingerprints and original target identity. CANDIDATE_EXPECTED is derived from ORIGINAL in a disposable root using native UCI semantics; keep all unrelated options and sections unchanged and reject ambiguous layout, pending UCI, script or per-MAC override. Do not normalize the original file in place. Verify the six intended scalar changes/additions and all 15 passive scalars; reject any other semantic difference. Preserve raw original UCI for rollback, not a regenerated export. Record candidate config bytes/metadata separately after deterministic preparation; prove that the native hooks retain the intended config and handle sidecars.
+
+Target first-pilot precondition is baseline running/enabled with one expected executable and healthy ubus. Other states refuse before staging; record the state rather than assuming it. Compare effective config semantically where ordering is not contractual, with explicit absent/empty distinction. Protected configuration and package closure checks must be independent of the daemon's own response. Preserve an externally held, verified private backup before live mutation; a DB copy is forensic evidence, not permission to overwrite a live APK database.
+
+## Proposed transaction protocol (not implemented)
+
+1. OFFLINE_CHECKED / HOST_STAGED: existing host contract, final signed inputs and independently held fingerprint. No target action inferred.
+2. ORIGINAL_STAGED: under cooperative exclusive maintenance, verify exact target identity, recent package/ABI/profile fingerprints, space, original state, independent external backup and verified rollback inputs. Stage privately, durably and without changing live UCI, services or APK trust. Verify plan again immediately before apply.
+3. Approval binds target, transaction ID, original snapshot digest, expected candidate profile, manifest digest, exact plan, watchdog deadline and local access evidence. Explicit apply approval cannot be reused for a different transaction; separate explicit confirmation bound to the observed result. Staging is not installation authorization.
+4. ARM before any mutation. A local supervised watchdog must be operational independently of SSH and validated against the same durable transaction. Define failure/timeout behavior for same-boot and reboot; don't rely on clock wall time or a PID alone.
+5. MIGRATION_INFLIGHT recorded before committing the approved candidate UCI; verify exact intended result and preserve original backup. PROFILE_READY only after verified persistent state. Do not restart baseline solely to load candidate-only configuration. Review the real r1/r24 init and APK hook ordering in the disposable native test; if there is a failure or unexpected config/runtime state, refuse further mutation. No automatic replay when a writer or outcome is uncertain.
+6. UPGRADE_INFLIGHT before native APK upgrade; require exact one-package plan and no unapproved change, verify actual package identities, world, ELF, init, UCI, candidate runtime profile, protected fingerprints, sidecar policy and services. CANDIDATE_READY only after all checks. Prior original snapshot remains immutable.
+7. Confirmation is separately approved only after independent local management and functional checks (representative Wi-Fi, DHCP, DNS/AdGuard, LuCI, Tailscale, RF and stability), within the deadline. Atomic claim must exclude watchdog recovery. No automatic confirm.
+8. For known completed candidate and unconfirmed timeout, only the accepted supervised recovery path may claim rollback. Restore original UCI in the order validated against actual hooks, then exact baseline package/world/sidecar/service and protected state. Mark RECOVERED only with required checks; physical management recovery additionally needs operator evidence. For uncertain migration/APK, missing evidence, unverified lock or external writer, NEEDS_LOCAL_RECOVERY; no APK replay, force repair, lock removal or reboot to provoke recovery. Local inspection remains nonmutating and a matching ELF cannot clear uncertainty.
+
+The new states must be implemented and narrowly tested before physical use. Existing lab state names are not evidence that these new transitions already exist.
+
+## G1 storage accounting
+
+Use bytes consistently, count overlay and RAM/tmp separately, including files that coexist. Measure final signed bundle, exact stage subset, backup including sidecars and metadata, journal/worker, candidate/rollback extraction, APK DB/world temporary writes, copy-up and log/scratch overhead. Count the persistent stage in every applicable peak. Measure in disposable environment using the exact final bundle and target filesystem semantics where possible; retain conservative explicit allowance for unmodeled overlay/UBI overhead and concurrent service growth. Do not assume generic PRoot filesystem allocation matches UBIFS. Reserve policy must be recorded and justified; any unknown measurement stays BLOCKED. Historical free-space values are not final budgets; refresh before authorized pilot. Do not add tmp free to overlay free or treat compressed APK size as installed size.
+
+## Narrow tests for new behavior only
+
+- Nonpassive customized r1 original, unrelated options preserved, exact six intended changes/additions, both sidecar cases, enabled/running captured and restored. Candidate must use intended UCI; rollback must restore ORIGINAL bytes, not passive fixture.
+- Refusal for stale original, pending UCI, unsupported service state, override/script, unapproved diff, insufficient/unknown space, wrong target, wrong independent trust or wrong transaction approval.
+- Failures in new migration/checkpoint boundary: before commit, after commit before checkpoint, after verified profile before APK, during uncertainty. No concurrent mutation, no blind replay. Demonstrate accepted known checkpoint recovery with native hooks, actual world and service checks. Test same-boot dead worker and expired authorization without pretending arbitrary interrupted APK writes are safe.
+- Exercise new candidate world verifier against one unrelated constraint change or missing virtual dependency; protected-state verifier against controlled change. Verify immutable original backup and refuse corruption.
+- Production signer final bytes and same-version solver validation are conditional on G2 approval; don't repeat unchanged historical lab tests.
+
+## Gate status / operator decisions
+
+G1 partial accepted (real metadata clone/upgrade/rollback and static ABI). Storage and fresh target evidence pending. G2 dedicated user-controlled production signer custody and encrypted offline backup require approval; Termux private internal storage proposed, not shared Downloads, cloud CI or chat. No production key generation or signing now. G3 production implementation and narrow native tests pending. G4 operator must accept residual hostapd management effects (rrm_nr_set, notify_response, bss_mgmt_enable) and controlled RF pilot; absolute no writes requires reassessment. G5 prepare offline/read-only over Wi-Fi, demonstrate independent wired and specific rescue path, external backup and maintenance window; first mutation only after explicit authorization, preferably wired, no remote-only pilot. G6 remains blocked until prior gates accepted and explicit merge/release consent.
+
+The operator's Termux is not accessible directly from this chat. Private originals and captured files stay on-device; no private paths, configuration, identifiers or raw target hashes in GitHub. No physical test or production signing done in this review.
