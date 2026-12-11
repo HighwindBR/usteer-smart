@@ -1,0 +1,7 @@
+# Native unified command interface — disposable guest only
+
+The host CLI remains offline. In this lab only, the existing ephemeral APK signer also signs the pinned manifest. The host CLI stages and revalidates that signed distribution; the verified host receipt supplies exact expected signed APK and public-key hashes for a read-only QEMU transfer. The candidate ELF digest is derived from the strictly verified package and recorded in the transfer. This is not target-side production manifest authentication: the read-only fixture is the trust boundary.
+
+The lab-only target interface invokes the existing stage, arm/apply, confirm and watchdog recovery phases rather than rewriting their implementations. Separate approval tokens are mandatory for apply/confirm. Status exposes the journal state. Recovery only observes the independently running watchdog at a known checkpoint; it is not a local rescue procedure and does not authorize replay of an uncertain native APK operation. The worker and historical fixtures remain lab-only. Neither interface permits physical deployment.
+
+The focused CI exercises exact host/target transfer, refusal without approval, actual native apply, watchdog reboot recovery and explicit confirmation across reboot. It does not replay the historical 23-phase recovery matrix. Existing accepted checkpoint tests remain applicable to unchanged core. No RF, physical target closure, production signer, actual access continuity, independent local recovery or arbitrary power-loss guarantee.

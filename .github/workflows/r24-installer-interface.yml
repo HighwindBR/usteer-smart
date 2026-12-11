@@ -2,6 +2,9 @@ name: r24 unified installer interface - lab only
 on:
   push:
     branches: [lab/r24-installer-interface-20261210]
+    paths:
+      - 'ci/r24-release-manifest/**'
+      - '.github/workflows/r24-installer-interface.yml'
 permissions:
   contents: read
   actions: read

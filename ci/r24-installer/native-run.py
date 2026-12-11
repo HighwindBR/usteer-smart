@@ -11,7 +11,7 @@ import socket
 import subprocess
 import time
 
-def execute(image: Path, payload: Path, kernel: Path, log_path: Path):
+def execute(image: Path, payload: Path, kernel: Path, log_path: Path, interface=False):
     serial_path = log_path.parent / "a6-serial.sock"
     if serial_path.exists():
         serial_path.unlink()
@@ -86,6 +86,14 @@ def execute(image: Path, payload: Path, kernel: Path, log_path: Path):
 
                 boot()
                 phases = ["seed","configure","reboot","baseline","stage_claimed","arm","apply","reboot","wait_claimed","reboot","resume_claimed","stage_apk_done","arm","apply","reboot","wait_apk_done","reboot","resume_apk_done","stage_uncertain","arm","mark_uncertain","reboot","uncertain_boot"]
+                if interface:
+                    phases = ["seed", "configure", "reboot", "baseline", "cli:check",
+                              "cli:status", "cli:stage", "cli:status",
+                              "reject:apply", "cli:apply --approve-lab-apply",
+                              "cli:status", "reject:confirm", "reboot",
+                              "cli:recover --verify-lab-recovery", "cli:check", "cli:stage",
+                              "cli:apply --approve-lab-apply", "cli:confirm --approve-lab-confirm",
+                              "cli:status", "reboot", "confirmed_boot"]
                 for i, phase in enumerate(phases):
                     log.write(f"\nHOST_PHASE_BEGIN {i} {phase}\n".encode())
                     if phase == "reboot":
@@ -93,7 +101,14 @@ def execute(image: Path, payload: Path, kernel: Path, log_path: Path):
                         wait_for(rb"Restarting system|reboot: Restarting", 90)
                         boot()
                         continue
-                    send(f"sh /mnt/lab/guest.sh {phase}; printf '\\nAUDIT_{i}_%s\\n' $?")
+                    command = f"sh /mnt/lab/guest.sh {phase}"
+                    if phase.startswith("cli:"):
+                        command = f"sh /mnt/lab/target-interface.sh {phase[4:]}"
+                    elif phase.startswith("reject:"):
+                        verb = phase[7:]
+                        command = (f"if sh /mnt/lab/target-interface.sh {verb}; then false; "
+                                   f"else printf 'PASS LAB_MISSING_APPROVAL_REJECTED {verb}\\n'; fi")
+                    send(f"{command}; printf '\\nAUDIT_{i}_%s\\n' $?")
                     status = wait_for(fr"AUDIT_{i}_(\d+)\r?\n".encode(), 540)
                     if status.group(1) != b"0":
                         raise RuntimeError(f"Guest phase {phase} rc={status.group(1).decode()}")
@@ -117,5 +132,6 @@ if __name__ == "__main__":
     ap.add_argument("payload", type=Path)
     ap.add_argument("kernel", type=Path)
     ap.add_argument("log", type=Path)
+    ap.add_argument("--interface", action="store_true")
     args = ap.parse_args()
-    execute(args.image.resolve(), args.payload.resolve(), args.kernel.resolve(), args.log.resolve())
+    execute(args.image.resolve(), args.payload.resolve(), args.kernel.resolve(), args.log.resolve(), args.interface)
