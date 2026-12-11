@@ -15,6 +15,29 @@ from verify_manifest import ORIGINALS, read, require, verify, digest
 def apk_call(apk, *args, cwd=None):
     result = subprocess.run([str(apk), *map(str, args)], cwd=cwd, capture_output=True, timeout=60)
     require(result.returncode == 0, "SDK APK verification or extraction failed")
+    return result.stdout
+
+
+def normalized_control_dump(raw):
+    """Keep every SDK dump line except explicit signature annotations.
+
+    Unknown output changes fail closed, not a reason to drop more fields.
+    Only pinned originals may be dumped without trust; signed input must
+    already pass strict SDK verify. Compare using the same pinned SDK.
+    """
+    lines = raw.splitlines(keepends=True)
+    require(bool(lines), "empty SDK metadata dump")
+    kept = [line for line in lines if not line.startswith(b"# sig ")]
+    require(any(line.startswith(b"scripts:") for line in kept),
+            "SDK metadata dump lacks package scripts")
+    require(any(line.startswith(b"paths:") for line in kept),
+            "SDK metadata dump lacks package file metadata")
+    return b"".join(kept)
+
+
+def check_control_equivalence(before, after):
+    require(normalized_control_dump(before) == normalized_control_dump(after),
+            "signed APK control metadata differs")
 
 
 def payload(root):
@@ -70,10 +93,14 @@ def check(bundle, fingerprint, apk):
             apk_call(apk, "--no-network", "--allow-untrusted", "extract", original, cwd=before)
             apk_call(apk, "--no-network", "--keys-dir", keys, "extract", signed, cwd=after)
             require(payload(before) == payload(after), "signed payload or modes differ")
-            packages[name] = {"sdk_signature": "PASS", "extracted_payload_modes": "PASS"}
+            original_meta = apk_call(apk, "--no-network", "--allow-untrusted", "adbdump", original)
+            signed_meta = apk_call(apk, "--no-network", "--keys-dir", keys, "adbdump", signed)
+            check_control_equivalence(original_meta, signed_meta)
+            packages[name] = {"sdk_signature": "PASS", "extracted_payload_modes": "PASS",
+                              "sdk_control_dump_equivalence": "PASS"}
         result.update({"bundle_preflight": "PASS", "packages": packages,
                        "apk_signature_payload_equivalence": "PASS_SDK_ONLY",
-                       "scope": "offline_snapshot_manifest_sdk_signature_extracted_payload_modes"})
+                       "scope": "offline_snapshot_manifest_sdk_signature_payload_modes_control_dump"})
         return result
 
 

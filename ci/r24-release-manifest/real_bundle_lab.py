@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 from verify_manifest import COMMIT, TREE, ORIGINALS, digest, verify
-from bundle_preflight import check
+from bundle_preflight import check, check_control_equivalence
 from installer_check import evaluate
 from installer_stage import stage, FILES
 import stat
@@ -63,6 +63,27 @@ def main():
         good = check(bundle, fp, apk)
         require(good["bundle_preflight"] == "PASS" and good["installation_authorized"] is False, "positive control")
         results.append("PASS real signed bundle")
+        require(all(p["sdk_control_dump_equivalence"] == "PASS" for p in good["packages"].values()),
+                "control metadata not checked for both packages")
+        results.append("PASS SDK control metadata and hooks unchanged for both real signed APKs")
+        # Negative control on the actual decoded control dump, not a forged APK.
+        # No package writes or script execution. A distinct signature annotation
+        # may differ; any other metadata or script text change must fail.
+        raw = run(apk, "--no-network", "--allow-untrusted", "adbdump", source[names[1]])
+        check_control_equivalence(raw, raw + b"# sig synthetic annotation\n")
+        for label, old, new in (
+            ("dependency", b"libjson-c5", b"libjson-c6"),
+            ("hook", b"default_postinst", b"changed_postinst"),
+        ):
+            require(old in raw, "negative control missing expected field: " + label)
+            changed = raw.replace(old, new, 1)
+            try:
+                check_control_equivalence(raw, changed)
+            except ValueError as exc:
+                require("control metadata differs" in str(exc), "unexpected metadata rejection")
+                results.append("PASS decoded " + label + " change rejected")
+            else:
+                raise RuntimeError("changed metadata accepted: " + label)
         combined = evaluate(artifact, bundle, fp, apk)
         require(combined["offline_checks"] == "PASS" and combined["target_observations"]["status"] == "NOT_PROVIDED"
                 and combined["target_closure"] == "BLOCKED" and combined["installation_authorized"] is False,
