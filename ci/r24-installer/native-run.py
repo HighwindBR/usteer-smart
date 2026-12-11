@@ -89,8 +89,10 @@ def execute(image: Path, payload: Path, kernel: Path, log_path: Path, interface=
                 if interface:
                     phases = ["seed", "configure", "reboot", "baseline", "cli:check",
                               "cli:status", "cli:stage", "cli:status",
-                              "reject:apply", "cli:apply --approve-lab-apply",
-                              "cli:status", "reject:confirm", "reboot",
+                              "reject:apply", "reject:apply wrong", "reject:apply --approve-lab-apply extra",
+                              "cli:apply --approve-lab-apply",
+                              "cli:status", "reject:confirm", "reject:confirm wrong",
+                              "reject:confirm --approve-lab-confirm extra", "reboot",
                               "cli:recover --verify-lab-recovery", "cli:check", "cli:stage",
                               "cli:apply --approve-lab-apply", "cli:confirm --approve-lab-confirm",
                               "cli:status", "reboot", "confirmed_boot"]
@@ -105,9 +107,23 @@ def execute(image: Path, payload: Path, kernel: Path, log_path: Path, interface=
                     if phase.startswith("cli:"):
                         command = f"sh /mnt/lab/target-interface.sh {phase[4:]}"
                     elif phase.startswith("reject:"):
-                        verb = phase[7:]
-                        command = (f"if sh /mnt/lab/target-interface.sh {verb}; then false; "
-                                   f"else printf 'PASS LAB_MISSING_APPROVAL_REJECTED {verb}\\n'; fi")
+                        args = phase[7:]
+                        verb = args.split()[0]
+                        state = "STAGED" if verb == "apply" else "CANDIDATE_READY"
+                        verifier = "target_verify_baseline" if verb == "apply" else "target_verify_candidate"
+                        # Verify refusal code, unchanged journal, expected state and actual package/service health.
+                        command = (
+                            "(set -eu; d=/root/r24-native-installer-lab/active; "
+                            "before=$(cat \"$d/journal\"); "
+                            f"case \"$before\" in '{state} '*) ;; *) exit 1;; esac; "
+                            "rc=0; "
+                            f"sh /mnt/lab/target-interface.sh {args} || rc=$?; "
+                            "test \"$rc\" -eq 3; test \"$(cat \"$d/journal\")\" = \"$before\"; "
+                            ". /mnt/lab/target-stage.sh; "
+                            f"{verifier} \"$d\"; "
+                            "test \"$(cat \"$d/journal\")\" = \"$before\"; "
+                            f"printf 'PASS LAB_APPROVAL_REFUSAL_UNCHANGED {args}\\n')"
+                        )
                     send(f"{command}; printf '\\nAUDIT_{i}_%s\\n' $?")
                     status = wait_for(fr"AUDIT_{i}_(\d+)\r?\n".encode(), 540)
                     if status.group(1) != b"0":
