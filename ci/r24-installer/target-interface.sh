@@ -51,6 +51,7 @@ case "$op" in
     check)
         [ "$#" -eq 0 ] || exit 2
         verify_transfer
+        target_passive_uci
         [ ! -e "$d" ] && [ ! -L "$d" ] || exit 1
         printf '%s  %s\n' '9cae5d8dcc9e06f5330732c78a73f077363386c8852fcd8a4db70919705561ec' /sbin/usteerd | sha256sum -c
         /etc/init.d/usteer enabled
@@ -76,6 +77,7 @@ case "$op" in
     apply)
         require_approval --approve-lab-apply "$@"
         [ "$(state)" = STAGED ]
+        target_passive_uci
         verify_copied_transfer
         sh /mnt/lab/guest.sh arm
         sh /mnt/lab/guest.sh apply

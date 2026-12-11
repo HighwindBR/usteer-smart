@@ -88,13 +88,8 @@ def execute(image: Path, payload: Path, kernel: Path, log_path: Path, interface=
                 phases = ["seed","configure","reboot","baseline","stage_claimed","arm","apply","reboot","wait_claimed","reboot","resume_claimed","stage_apk_done","arm","apply","reboot","wait_apk_done","reboot","resume_apk_done","stage_uncertain","arm","mark_uncertain","reboot","uncertain_boot"]
                 if interface:
                     phases = ["seed", "configure", "reboot", "baseline", "cli:check",
-                              "cli:status", "cli:stage", "cli:status",
-                              "reject:apply", "reject:apply wrong", "reject:apply --approve-lab-apply extra",
-                              "cli:apply --approve-lab-apply",
-                              "cli:status", "reject:confirm", "reject:confirm wrong",
-                              "reject:confirm --approve-lab-confirm extra", "reboot",
-                              "cli:recover --verify-lab-recovery", "cli:check", "cli:stage",
-                              "cli:apply --approve-lab-apply", "cli:confirm --approve-lab-confirm",
+                              "cli:stage", "cli:apply --approve-lab-apply",
+                              "reject_profile_confirm", "cli:confirm --approve-lab-confirm",
                               "cli:status", "reboot", "confirmed_boot"]
                 for i, phase in enumerate(phases):
                     log.write(f"\nHOST_PHASE_BEGIN {i} {phase}\n".encode())

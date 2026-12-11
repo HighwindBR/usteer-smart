@@ -13,8 +13,39 @@ mkdir -p "$S"
 chmod 700 "$S"
 phase=$1
 case "$phase" in
-    seed|configure|baseline)
+    seed|baseline)
         exec sh /mnt/lab/guest-original.sh "$phase";;
+    configure)
+        # Synthetic setup BEFORE the baseline snapshot. Never a production
+        # profile migration and never a change performed by target apply.
+        uci set 'usteer.@usteer[0].local_mode=1'
+        uci set 'usteer.@usteer[0].suppress_btm_query_replies=1'
+        for k in aggressiveness assoc_steering probe_steering load_kick_enabled target_measurement_enabled min_snr min_connect_snr initial_connect_delay band_steering_interval roam_scan_snr roam_trigger_snr link_measurement_interval load_balancing_threshold; do
+            uci set "usteer.@usteer[0].$k=0"
+        done
+        uci -q delete 'usteer.@usteer[0].aggressiveness_mac_list' || :
+        uci -q delete 'usteer.@usteer[0].node_up_script' || :
+        uci commit usteer
+        target_passive_uci
+        exec sh /mnt/lab/guest-original.sh "$phase";;
+    reject_profile_confirm)
+        d="$S/active"
+        before=$(cat "$d/journal")
+        case "$before" in 'CANDIDATE_READY '*) ;; *) exit 1;; esac
+        target_verify_candidate "$d"
+        # Runtime-only divergence; no RF and no persistent UCI change.
+        ubus call usteer set_config '{"suppress_btm_query_replies":false}'
+        ubus call usteer get_config >"$d/profile-negative.json"
+        target_passive_scalar "$d/profile-negative.json" suppress_btm_query_replies 'false|0'
+        rc=0
+        sh /mnt/lab/target-interface.sh confirm --approve-lab-confirm || rc=$?
+        [ "$rc" -ne 0 ] || exit 1
+        [ "$(cat "$d/journal")" = "$before" ] || exit 1
+        cmp "$d/baseline.config" /etc/config/usteer
+        /etc/init.d/usteer reload
+        target_verify_candidate "$d"
+        [ "$(cat "$d/journal")" = "$before" ] || exit 1
+        echo 'PASS LAB_NONPASSIVE_EFFECTIVE_CONFIRM_REFUSED';;
     stage|stage_confirm|stage_claimed|stage_apk_done|stage_uncertain)
         (cd /mnt/lab; sha256sum -c signed-inputs.sha256)
         old=$(sha256sum "/mnt/lab/$old_name" | awk '{print $1}')

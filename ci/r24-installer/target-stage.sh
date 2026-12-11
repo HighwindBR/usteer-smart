@@ -51,6 +51,57 @@ target_protected() (
         fi
     done
 )
+# Reuse the accepted 15-scalar passive contract from r24-passive-profile.
+# The persistent profile is an input, never written by the installer.
+target_passive_uci() (
+    set -eu
+    [ "$(uci -q get 'usteer.@usteer[0]')" = usteer ] || exit 1
+    if uci -q get 'usteer.@usteer[1]' >/dev/null; then exit 1; fi
+    changes=$(uci changes usteer) || exit 1
+    [ -z "$changes" ] || exit 1
+    for k in local_mode suppress_btm_query_replies; do
+        value=$(uci -q get "usteer.@usteer[0].$k") || exit 1
+        case "$value" in 1|on|true|yes|enabled) ;; *) exit 1;; esac
+    done
+    for k in assoc_steering probe_steering load_kick_enabled target_measurement_enabled; do
+        value=$(uci -q get "usteer.@usteer[0].$k") || exit 1
+        case "$value" in 0|off|false|no|disabled) ;; *) exit 1;; esac
+    done
+    for k in aggressiveness min_snr min_connect_snr initial_connect_delay band_steering_interval roam_scan_snr roam_trigger_snr link_measurement_interval load_balancing_threshold; do
+        [ "$(uci -q get "usteer.@usteer[0].$k")" = 0 ] || exit 1
+    done
+    for k in aggressiveness_mac_list node_up_script; do
+        if uci -q get "usteer.@usteer[0].$k" >/dev/null; then exit 1; fi
+    done
+)
+
+target_passive_scalar() (
+    value=$(jsonfilter -i "$1" -e "@.$2") || exit 1
+    printf '%s\n' "$value" | grep -Exq "$3" || {
+        printf 'FAIL passive effective key=%s\n' "$2" >&2
+        exit 1
+    }
+)
+target_passive_effective() (
+    set -eu
+    for k in local_mode suppress_btm_query_replies; do
+        target_passive_scalar "$1" "$k" 'true|1' || exit 1
+    done
+    for k in assoc_steering probe_steering load_kick_enabled target_measurement_enabled; do
+        target_passive_scalar "$1" "$k" 'false|0' || exit 1
+    done
+    for k in aggressiveness min_snr min_connect_snr initial_connect_delay band_steering_interval roam_scan_snr roam_trigger_snr link_measurement_interval load_balancing_threshold; do
+        target_passive_scalar "$1" "$k" '0' || exit 1
+    done
+    # get_config omits absent node_up_script; reject a present field even
+    # if empty, and require the override field to be absent or an empty array.
+    if jsonfilter -i "$1" -e '@.node_up_script' >/dev/null 2>&1; then exit 1; fi
+    if overrides=$(jsonfilter -i "$1" -e '@.aggressiveness_mac_list' 2>/dev/null); then
+        [ "$(printf '%s' "$overrides" | tr -d '[:space:]')" = '[]' ] || exit 1
+    fi
+    echo 'PASS LAB_EFFECTIVE_PASSIVE_PROFILE'
+)
+
 target_stage() (
     set -eu
     umask 077
@@ -100,6 +151,8 @@ target_stage() (
     target_packages "$d/baseline.packages" || exit 1
     grep -Fxq 'usteer-ng-0.0.1-r1' "$d/baseline.packages" || exit 1
     target_health "$d/baseline.effective" || exit 1
+    # Reject a previously effective script, even if UCI no longer contains it.
+    if jsonfilter -i "$d/baseline.effective" -e '@.node_up_script' >/dev/null 2>&1; then exit 1; fi
     target_protected >"$d/baseline.protected" || exit 1
     (
         cd "$d" || exit 1
@@ -159,7 +212,8 @@ target_verify_candidate() (
     cmp "$d/base.other" "$d/current.other" || exit 1
     cmp "$d/baseline.config" /etc/config/usteer || exit 1
     target_health "$d/current.effective" || exit 1
-    jsonfilter -i "$d/current.effective" -e '@.local_mode' | grep -Ex 'true|1' || exit 1
+    target_passive_uci || exit 1
+    target_passive_effective "$d/current.effective" || exit 1
     target_protected >"$d/current.protected" || exit 1
     cmp "$d/baseline.protected" "$d/current.protected" || exit 1
 )

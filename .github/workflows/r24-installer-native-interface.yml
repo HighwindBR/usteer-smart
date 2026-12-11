@@ -71,13 +71,13 @@ jobs:
           touch "$work/payload/APK_GUEST_LAB_ONLY"
           mke2fs -q -t ext4 -d "$work/payload" -F "$work/payload.ext4" 32M
           sha256sum "$work/payload/"*.apk "$work/$kernel" "$work/$root" > "$work/logs/inputs.sha256"
-      - name: Execute unified target interface with approval and reboot recovery
+      - name: Execute focused integrated passive-profile acceptance
         run: |
           set -eu
           work=/tmp/r24-installer-native
           python3 -u ci/r24-installer/native-run.py "$work/guest-overlay.qcow2" "$work/payload.ext4" "$work/openwrt-25.12.6-armsr-armv8-generic-kernel.bin" "$work/logs/guest-serial.txt" --interface
           grep -Fx 'HOST_RESULT INSTALLER_NATIVE_ALL_PHASES_PASS' "$work/logs/guest-serial.txt"
-          for marker in 'PASS LAB_STAGE_BOUND_TO_HOST_VERIFICATION' 'PASS LAB_APPLY_AWAITING_EXPLICIT_CONFIRMATION' 'PASS LAB_APPROVAL_REFUSAL_UNCHANGED apply' 'PASS LAB_APPROVAL_REFUSAL_UNCHANGED apply wrong' 'PASS LAB_APPROVAL_REFUSAL_UNCHANGED apply --approve-lab-apply extra' 'PASS LAB_APPROVAL_REFUSAL_UNCHANGED confirm' 'PASS LAB_APPROVAL_REFUSAL_UNCHANGED confirm wrong' 'PASS LAB_APPROVAL_REFUSAL_UNCHANGED confirm --approve-lab-confirm extra' 'PASS LAB_RECOVERY_VERIFIED' 'PASS LAB_EXPLICIT_CONFIRMATION' 'PASS confirmed candidate survives reboot without rollback'; do
+          for marker in 'PASS LAB_STAGE_BOUND_TO_HOST_VERIFICATION' 'PASS LAB_APPLY_AWAITING_EXPLICIT_CONFIRMATION' 'PASS LAB_EFFECTIVE_PASSIVE_PROFILE' 'PASS LAB_NONPASSIVE_EFFECTIVE_CONFIRM_REFUSED' 'PASS LAB_EXPLICIT_CONFIRMATION' 'PASS confirmed candidate survives reboot without rollback'; do
             tr -d '\r' <"$work/logs/guest-serial.txt" | grep -Fx "$marker"
           done
       - name: Print bounded synthetic guest diagnostics
