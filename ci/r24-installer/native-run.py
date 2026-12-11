@@ -85,7 +85,7 @@ def execute(image: Path, payload: Path, kernel: Path, log_path: Path):
                     wait_for(rb"PAYLOAD_READY\r?\n", 80)
 
                 boot()
-                phases = ["seed","configure","reboot","baseline","stage","arm","apply","reboot","wait_recovery","stage_confirm","arm","apply","confirm","reboot","confirmed_boot"]
+                phases = ["seed","configure","reboot","baseline","stage_claimed","arm","apply","reboot","wait_claimed","reboot","resume_claimed","stage_apk_done","arm","apply","reboot","wait_apk_done","reboot","resume_apk_done","stage_uncertain","arm","mark_uncertain","reboot","uncertain_boot"]
                 for i, phase in enumerate(phases):
                     log.write(f"\nHOST_PHASE_BEGIN {i} {phase}\n".encode())
                     if phase == "reboot":

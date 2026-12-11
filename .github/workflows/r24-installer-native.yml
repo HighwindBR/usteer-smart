@@ -33,7 +33,7 @@ jobs:
           tree = ast.parse(Path("ci/r24-installer/native-run.py").read_text())
           phases = [ast.literal_eval(n.value) for n in ast.walk(tree)
                     if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "phases" for t in n.targets)]
-          assert phases == [["seed","configure","reboot","baseline","stage","arm","apply","reboot","wait_recovery","stage_confirm","arm","apply","confirm","reboot","confirmed_boot"]]
+          assert phases == [["seed","configure","reboot","baseline","stage_claimed","arm","apply","reboot","wait_claimed","reboot","resume_claimed","stage_apk_done","arm","apply","reboot","wait_apk_done","reboot","resume_apk_done","stage_uncertain","arm","mark_uncertain","reboot","uncertain_boot"]]
           PY
       - name: Prepare pinned original APKs and disposable no-NIC guest
         shell: bash
@@ -74,12 +74,15 @@ jobs:
           touch "$work/payload/APK_GUEST_LAB_ONLY"
           mke2fs -q -t ext4 -d "$work/payload" -F "$work/payload.ext4" 32M
           sha256sum "$work/payload/"*.apk "$work/$kernel" "$work/$root" > "$work/logs/inputs.sha256"
-      - name: Execute focused reboot recovery and explicit confirmation
+      - name: Execute focused recovery checkpoint resume and uncertain reboot
         run: |
           set -eu
           work=/tmp/r24-installer-native
           python3 -u ci/r24-installer/native-run.py "$work/guest-overlay.qcow2" "$work/payload.ext4" "$work/openwrt-25.12.6-armsr-armv8-generic-kernel.bin" "$work/logs/guest-serial.txt"
           grep -Fx 'HOST_RESULT INSTALLER_NATIVE_ALL_PHASES_PASS' "$work/logs/guest-serial.txt"
+          for marker in 'PASS resumed RECOVERING with one native rollback' 'PASS resumed RECOVERY_APK_DONE with one native rollback' 'PASS uncertain reboot refuses automatic native APK mutation'; do
+            grep -F "$marker" "$work/logs/guest-serial.txt"
+          done
       - name: Print bounded synthetic guest diagnostics
         if: failure()
         run: |
