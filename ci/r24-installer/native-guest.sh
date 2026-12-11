@@ -96,92 +96,8 @@ case "$phase" in
         done
         cat "$d/watchdog.log"
         grep -Fx "WATCHDOG_RESUME $expected" "$d/watchdog.log"
-        [ "$(grep -c '^WATCHDOG_APK_APPLY_BEGIN
-        i=0
-        until grep -q '^RECOVERED ' "$d/journal"; do
-            i=$((i+1)); [ "$i" -lt 150 ] || { cat "$d/watchdog.log"; exit 1; }
-            sleep 2
-            [ ! -f "$d/watchdog.failed" ] || { cat "$d/watchdog.log"; exit 1; }
-        done
-        cat "$d/watchdog.log"
-        grep -Fx 'WATCHDOG_REASON REBOOT' "$d/watchdog.log"
-        target_verify_baseline "$d"
-        echo 'PASS independent watchdog restored exact baseline'
-        /etc/init.d/r24-installer-lab stop
-        /etc/init.d/r24-installer-lab disable
-        mv "$d" "$S/reboot-complete"
-        echo 'PASS reboot recovery before deadline';;
-    confirm)
-        d="$S/active"
-        target_verify_candidate "$d"
-        journal_transition "$d" confirm
-        grep -q '^CONFIRMED ' "$d/journal"
-        # Watchdog must exit without performing rollback.
-        i=0
-        while kill -0 "$(cat "$d/watchdog.pid")" 2>/dev/null; do
-            i=$((i+1)); [ "$i" -lt 30 ]; sleep 1
-        done
-        [ ! -f "$d/watchdog.failed" ]
-        cp -p /etc/apk/world "$d/confirmed.world"
-        cp "$d/current.effective" "$d/confirmed.effective"
-        sync
-        echo 'PASS explicit confirmation and watchdog exit';;
-    confirmed_boot)
-        d="$S/active"
-        grep -q '^CONFIRMED ' "$d/journal"
-        target_verify_candidate "$d"
-        cmp "$d/confirmed.world" /etc/apk/world
-        cmp "$d/confirmed.effective" "$d/current.effective"
-        [ ! -f "$d/watchdog.failed" ]
-        echo 'PASS confirmed candidate survives reboot without rollback'
-        /etc/init.d/r24-installer-lab stop
-        /etc/init.d/r24-installer-lab disable;;
-    *) exit 2;;
-esac
- "$d/watchdog.log")" -eq 1 ]
-        [ "$(grep -c '^WATCHDOG_APK_APPLY_END
-        i=0
-        until grep -q '^RECOVERED ' "$d/journal"; do
-            i=$((i+1)); [ "$i" -lt 150 ] || { cat "$d/watchdog.log"; exit 1; }
-            sleep 2
-            [ ! -f "$d/watchdog.failed" ] || { cat "$d/watchdog.log"; exit 1; }
-        done
-        cat "$d/watchdog.log"
-        grep -Fx 'WATCHDOG_REASON REBOOT' "$d/watchdog.log"
-        target_verify_baseline "$d"
-        echo 'PASS independent watchdog restored exact baseline'
-        /etc/init.d/r24-installer-lab stop
-        /etc/init.d/r24-installer-lab disable
-        mv "$d" "$S/reboot-complete"
-        echo 'PASS reboot recovery before deadline';;
-    confirm)
-        d="$S/active"
-        target_verify_candidate "$d"
-        journal_transition "$d" confirm
-        grep -q '^CONFIRMED ' "$d/journal"
-        # Watchdog must exit without performing rollback.
-        i=0
-        while kill -0 "$(cat "$d/watchdog.pid")" 2>/dev/null; do
-            i=$((i+1)); [ "$i" -lt 30 ]; sleep 1
-        done
-        [ ! -f "$d/watchdog.failed" ]
-        cp -p /etc/apk/world "$d/confirmed.world"
-        cp "$d/current.effective" "$d/confirmed.effective"
-        sync
-        echo 'PASS explicit confirmation and watchdog exit';;
-    confirmed_boot)
-        d="$S/active"
-        grep -q '^CONFIRMED ' "$d/journal"
-        target_verify_candidate "$d"
-        cmp "$d/confirmed.world" /etc/apk/world
-        cmp "$d/confirmed.effective" "$d/current.effective"
-        [ ! -f "$d/watchdog.failed" ]
-        echo 'PASS confirmed candidate survives reboot without rollback'
-        /etc/init.d/r24-installer-lab stop
-        /etc/init.d/r24-installer-lab disable;;
-    *) exit 2;;
-esac
- "$d/watchdog.log")" -eq 1 ]
+        [ "$(grep -c '^WATCHDOG_APK_APPLY_BEGIN$' "$d/watchdog.log")" -eq 1 ]
+        [ "$(grep -c '^WATCHDOG_APK_APPLY_END$' "$d/watchdog.log")" -eq 1 ]
         if [ "$phase" = resume_apk_done ]; then
             grep -Fx WATCHDOG_SKIP_COMPLETED_APK "$d/watchdog.log"
         fi
@@ -204,49 +120,7 @@ esac
             i=$((i+1)); [ "$i" -lt 60 ]; sleep 1
         done
         target_verify_baseline "$d"
-        if grep -q '^WATCHDOG_APK_APPLY_BEGIN
-        i=0
-        until grep -q '^RECOVERED ' "$d/journal"; do
-            i=$((i+1)); [ "$i" -lt 150 ] || { cat "$d/watchdog.log"; exit 1; }
-            sleep 2
-            [ ! -f "$d/watchdog.failed" ] || { cat "$d/watchdog.log"; exit 1; }
-        done
-        cat "$d/watchdog.log"
-        grep -Fx 'WATCHDOG_REASON REBOOT' "$d/watchdog.log"
-        target_verify_baseline "$d"
-        echo 'PASS independent watchdog restored exact baseline'
-        /etc/init.d/r24-installer-lab stop
-        /etc/init.d/r24-installer-lab disable
-        mv "$d" "$S/reboot-complete"
-        echo 'PASS reboot recovery before deadline';;
-    confirm)
-        d="$S/active"
-        target_verify_candidate "$d"
-        journal_transition "$d" confirm
-        grep -q '^CONFIRMED ' "$d/journal"
-        # Watchdog must exit without performing rollback.
-        i=0
-        while kill -0 "$(cat "$d/watchdog.pid")" 2>/dev/null; do
-            i=$((i+1)); [ "$i" -lt 30 ]; sleep 1
-        done
-        [ ! -f "$d/watchdog.failed" ]
-        cp -p /etc/apk/world "$d/confirmed.world"
-        cp "$d/current.effective" "$d/confirmed.effective"
-        sync
-        echo 'PASS explicit confirmation and watchdog exit';;
-    confirmed_boot)
-        d="$S/active"
-        grep -q '^CONFIRMED ' "$d/journal"
-        target_verify_candidate "$d"
-        cmp "$d/confirmed.world" /etc/apk/world
-        cmp "$d/confirmed.effective" "$d/current.effective"
-        [ ! -f "$d/watchdog.failed" ]
-        echo 'PASS confirmed candidate survives reboot without rollback'
-        /etc/init.d/r24-installer-lab stop
-        /etc/init.d/r24-installer-lab disable;;
-    *) exit 2;;
-esac
- "$d/watchdog.log"; then exit 1; fi
+        if grep -q '^WATCHDOG_APK_APPLY_BEGIN$' "$d/watchdog.log"; then exit 1; fi
         if journal_transition "$d" begin_upgrade; then exit 1; fi
         if journal_transition "$d" begin_recovery; then exit 1; fi
         cat "$d/watchdog.log"
