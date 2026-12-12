@@ -42,3 +42,11 @@ jobs:
           set -eu
           cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/r24_input.c quality.c tests/observer_r24_input.c -o "$RUNNER_TEMP/observer-r24-input"
           ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-r24-input"
+      - name: Test bounded temporal history with sanitizers
+        run: |
+          set -eu
+          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/history.c tests/observer_history.c -o "$RUNNER_TEMP/observer-history"
+          ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-history"
+          cc -std=c99 -Wall -Wextra -Werror -Os -ffreestanding -fno-builtin -c observer/history.c -o "$RUNNER_TEMP/observer-history.o"
+          nm -u "$RUNNER_TEMP/observer-history.o"
+          test -z "$(nm -u "$RUNNER_TEMP/observer-history.o" | awk '{print $NF}' | grep -Ev '^(memset|memmove|memcpy|obs_normalize)$' || true)"
