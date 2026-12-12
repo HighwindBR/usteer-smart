@@ -134,6 +134,43 @@ static void reports(void)
     assert(!obs_normalize(&x).independent_rf);
 }
 
+/* A known numeric signal is retained for inspection, not asserted to
+ * be a valid description of the current association when evidence is limited. */
+static void quality_contract(void)
+{
+    struct obs_input x = fixture();
+    struct obs_normalized n;
+    x.rf_id = 42; x.rf_time_present = true;
+    n = obs_normalize(&x);
+    assert(n.rf_age == OBS_AGE_INVALID && !n.descriptive && !n.independent_rf);
+    x = fixture(); x.replay_verified = true; x.rf_time_present = true;
+    x.rf_id = 1; x.rf_ms = 850; x.rf_ttl_ms = 100;
+    n = obs_normalize(&x);
+    assert(n.signal_known && !n.descriptive && !n.independent_rf);
+    assert(n.rf_age == OBS_AGE_STALE);
+    x.rf_ttl_ms = 500;
+    assert(obs_normalize(&x).independent_rf);
+    x.report_quality_flags = 1u;
+    assert(!obs_normalize(&x).independent_rf);
+    x = fixture(); x.source = OBS_DOWNLINK_BEACON; x.signal_present = false;
+    x.rcpi_present = x.rsni_present = true; x.rcpi = 100; x.rsni = 40;
+    x.compatible_report = true;
+    assert(obs_normalize(&x).descriptive);
+    /* All quality bits (including unknown/future bits) retain raw numeric
+     * evidence but may not mark it current descriptive evidence. */
+    for (unsigned int i = 0; i < 32; ++i) {
+        x.report_quality_flags = UINT32_C(1) << i;
+        n = obs_normalize(&x);
+        assert(n.signal_known && !n.descriptive && !n.independent_rf);
+    }
+    x.report_quality_flags = 0; x.rsni = 0;
+    assert(!obs_normalize(&x).descriptive);
+    x.rsni = 40; x.possible_repeat = true;
+    assert(!obs_normalize(&x).descriptive);
+    x.possible_repeat = false;
+    assert(obs_normalize(&x).descriptive);
+}
+
 int main(void)
 {
     positive_and_clocks();
@@ -141,6 +178,8 @@ int main(void)
     identities();
     puts("PASS missing/context/lifecycle/source/frequency/signal controls");
     reports();
+    quality_contract();
+    puts("PASS strict descriptive quality and contradictory RF metadata controls");
     puts("PASS downlink direction and 256 RCPI + 256 RSNI octet controls");
     return 0;
 }
