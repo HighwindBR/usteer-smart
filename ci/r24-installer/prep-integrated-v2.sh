@@ -327,7 +327,7 @@ INIT
             [ "$(grep -Fxc 'WATCHDOG_REASON BOOT_CHANGED' "$D/worker.log")" -eq 1 ]
             [ "$(grep -Fxc LAB_STOP_AFTER_NATIVE_APK_CHECKPOINT "$D/worker.log")" -eq 1 ]
             [ "$(grep -Fxc LAB_RESUME_POST_APK_NO_REPLAY "$D/worker.log")" -eq 1 ]
-            [ "$(cat "$D/sidecar.state")" = absent ] && [ ! -e "$P" ] && [ ! -L "$P" ]
+            [ "$(cat "$D/sidecar.state")" = absent ] && [ ! -e "$P" ] && [ ! -L "$P" ] || exit 1
             echo 'PASS REBOOT_RECOVERY_POST_APK_RESPAWN_NO_REPLAY_ABSENT_SIDECAR'
         fi
         flock -u 9
