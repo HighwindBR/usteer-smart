@@ -50,3 +50,11 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror -Os -ffreestanding -fno-builtin -c observer/history.c -o "$RUNNER_TEMP/observer-history.o"
           nm -u "$RUNNER_TEMP/observer-history.o"
           test -z "$(nm -u "$RUNNER_TEMP/observer-history.o" | awk '{print $NF}' | grep -Ev '^(memset|memmove|memcpy|obs_normalize)$' || true)"
+      - name: Test bounded candidate comparison with sanitizers
+        run: |
+          set -eu
+          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/history.c observer/candidates.c tests/observer_candidates.c -o "$RUNNER_TEMP/observer-candidates"
+          ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-candidates"
+          cc -std=c99 -Wall -Wextra -Werror -Os -ffreestanding -fno-builtin -c observer/candidates.c -o "$RUNNER_TEMP/observer-candidates.o"
+          nm -u "$RUNNER_TEMP/observer-candidates.o"
+          test -z "$(nm -u "$RUNNER_TEMP/observer-candidates.o" | awk '{print $NF}' | grep -Ev '^(memset|memcpy|obs_history_read|obs_frequency_supported)$' || true)"

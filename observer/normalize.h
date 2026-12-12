@@ -55,6 +55,8 @@ struct obs_normalized {
     bool rcpi_present, rsni_present;
     uint64_t collection_age_ms, rf_age_ms, rf_id;
 };
+/* Shared primary-channel domain, not an inference from a center channel. */
+bool obs_frequency_supported(uint32_t frequency_mhz);
 /* No allocation, external state or callbacks; never grants action eligibility. */
 struct obs_normalized obs_normalize(const struct obs_input *in);
 #endif

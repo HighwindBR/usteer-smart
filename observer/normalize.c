@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "normalize.h"
 
-static bool supported_frequency(uint32_t f)
+bool obs_frequency_supported(uint32_t f)
 {
     return (f >= 2412u && f <= 2472u && (f - 2412u) % 5u == 0u) ||
            f == 2484u ||
@@ -57,8 +57,8 @@ struct obs_normalized obs_normalize(const struct obs_input *in)
         o.reasons |= OBS_SOURCE;
     if (!same_context(&in->observed, &in->current))
         o.reasons |= OBS_CONTEXT;
-    if (!supported_frequency(in->observed.receiver.frequency_mhz) ||
-        !supported_frequency(in->observed.target.frequency_mhz))
+    if (!obs_frequency_supported(in->observed.receiver.frequency_mhz) ||
+        !obs_frequency_supported(in->observed.target.frequency_mhz))
         o.reasons |= OBS_FREQUENCY;
     if ((uplink || in->source == OBS_DOWNLINK_LINK) &&
         !same_ap(in->observed.receiver, in->observed.target))
