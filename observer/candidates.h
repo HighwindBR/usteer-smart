@@ -16,8 +16,10 @@ enum obs_fact { OBS_FACT_UNKNOWN, OBS_FACT_NO, OBS_FACT_YES };
 enum obs_capacity_source { OBS_CAP_UNKNOWN, OBS_CAP_BOUND_REPLAY };
 struct obs_capacity {
     enum obs_capacity_source source;
-    uint64_t observed_ms, ttl_ms;
+    struct obs_ap ap;
+    uint64_t generation, scope_id, observed_ms, ttl_ms;
     uint32_t associated, admission_limit, busy_permille;
+    bool count_known, busy_known;
 };
 struct obs_candidate {
     struct obs_ap ap;
@@ -64,7 +66,9 @@ struct obs_comparison {
 /* Const history: read at same generation/now; no caller-generated summaries.
  * Only Beacon-to-Beacon for same receiver/client/association; domain attests
  * comparability of whole windows, including cross-band if explicitly known.
- * Input rows are one settled inventory generation; capacity times separate.
+ * Input rows are one settled inventory generation; capacity must be bound
+ * to its AP, scope, generation and observed no later than inventory capture.
+ * Current/candidate context may not contradict any known history stream.
  * Current is the reference AP; inventory contains distinct alternatives only. */
 struct obs_comparison obs_compare_candidates(const struct obs_history *history,
     const struct obs_inventory *inventory);

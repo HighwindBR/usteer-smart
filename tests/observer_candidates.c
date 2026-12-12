@@ -11,7 +11,10 @@ static struct obs_candidate candidate(uint64_t id)
     return (struct obs_candidate){
         .ap={id,9,5745}, .scope_id=12, .comparison_domain=11,
         .local=OBS_FACT_YES,.capable=OBS_FACT_YES,
-        .capacity={OBS_CAP_BOUND_REPLAY,3000,5000,2,16,200}
+        .capacity={.source=OBS_CAP_BOUND_REPLAY,.ap={id,9,5745},
+            .generation=1,.scope_id=12,.observed_ms=3000,.ttl_ms=5000,
+            .associated=2,.admission_limit=16,.busy_permille=200,
+            .count_known=true,.busy_known=true}
     };
 }
 static void setup(void)
@@ -139,9 +142,11 @@ static void constraints(void)
     v.rows[0]=candidate(7); v.rows[0].comparison_domain=99;
     assert(compare().reasons==OBS_CMP_DOMAIN);
     v.rows[0]=candidate(7); v.rows[0].ap.frequency_mhz=5955;
-    assert(compare().reasons==OBS_CMP_FREQUENCY);
+    assert(compare().reasons==OBS_CMP_IDENTITY);
     v.rows[0]=candidate(7); v.rows[0].ap.generation++;
-    assert(compare().reasons==OBS_CMP_TARGET_RF);
+    assert(compare().reasons==OBS_CMP_IDENTITY);
+    setup(); v.rows[0].ap.frequency_mhz=5955;
+    assert(compare().reasons==OBS_CMP_FREQUENCY);
     v.rows[0]=candidate(7); v.generation++;
     assert(compare().reasons==OBS_CMP_CONTEXT);
 }
@@ -181,6 +186,52 @@ static void provenance_conflicts(void)
     v.rows[0].capacity.observed_ms=v.captured_ms+1;
     o=compare(); assert(o.status==OBS_COMPARE_INSUFFICIENT &&
         (o.reasons&OBS_CMP_CAPACITY));
+    v.rows[0]=candidate(7); v.rows[0].capacity.ap.id=8;
+    assert(compare().reasons==OBS_CMP_CAPACITY);
+    v.rows[0]=candidate(7); v.rows[0].capacity.ap.generation++;
+    assert(compare().reasons==OBS_CMP_CAPACITY);
+    v.rows[0]=candidate(7); v.rows[0].capacity.generation++;
+    assert(compare().reasons==OBS_CMP_CAPACITY);
+    v.rows[0]=candidate(7); v.rows[0].capacity.scope_id=99;
+    assert(compare().reasons==OBS_CMP_CAPACITY);
+    v.rows[0]=candidate(7); v.rows[0].capacity.count_known=false;
+    assert(compare().reasons==OBS_CMP_CAPACITY);
+    v.rows[0]=candidate(7); v.rows[0].capacity.busy_known=false;
+    assert(compare().reasons==OBS_CMP_CAPACITY);
+    v.rows[0]=candidate(7); v.rows[0].capacity.associated=0;
+    v.rows[0].capacity.busy_permille=0;
+    assert(compare().status==OBS_COMPARE_COMPARABLE);
+    v.rows[0].capacity.ttl_ms=1000;
+    assert(compare().reasons==OBS_CMP_CAPACITY);
+    /* The exact same stored association remains readable after rejection. */
+    v.rows[0]=candidate(7);
+    assert(compare().status==OBS_COMPARE_COMPARABLE);
+}
+
+static void directions(void)
+{
+    struct obs_input x;
+    struct obs_comparison o;
+    setup();
+    x=(struct obs_input){.current=v.current,.observed=v.current,
+        .source=OBS_UPLINK_AVG,.now_ms=3000,.collected_ms=3000,.collection_ttl_ms=5000,
+        .rf_ms=3000,.rf_id=1,.rf_ttl_ms=5000,.rf_time_present=true,.replay_verified=true,
+        .present=true,.collection_time_present=true,.signal_present=true,.uplink_dbm=-90};
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_OK);
+    point(v.rows[0].ap,3000,1,120,true);
+    o=compare();
+    assert(o.status==OBS_COMPARE_INSUFFICIENT && o.reasons==OBS_CMP_REFERENCE_RF);
+    x.source=OBS_DOWNLINK_LINK;
+    x.signal_present=false; x.rcpi_present=x.rsni_present=true;
+    x.rcpi=60; x.rsni=40; x.compatible_report=true;
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_OK);
+    o=compare();
+    assert(o.status==OBS_COMPARE_INSUFFICIENT && o.reasons==OBS_CMP_REFERENCE_RF);
+    point(v.current.receiver,3000,1,60,true);
+    assert(compare().status==OBS_COMPARE_COMPARABLE);
+    /* Unknown newer RF capture cannot lend credit from a historical window. */
+    point(v.rows[0].ap,4000,2,120,false);
+    assert(compare().reasons==OBS_CMP_TARGET_RF);
 }
 
 int main(void)
@@ -191,6 +242,7 @@ int main(void)
     constraints(); puts("PASS scope, capability, capacity, congestion, domain, frequency and generation");
     ties(); puts("PASS eight candidates, stable opaque-ID tie and unresolved alternative blocks ranking");
     provenance_conflicts(); puts("PASS stale association, AP identity and capacity snapshot provenance");
+    directions(); puts("PASS uplink/Link not Beacon substitutes, unknown newer capture cannot borrow RF");
     printf("inventory_bytes=%zu comparison_bytes=%zu\n",sizeof(v),sizeof(struct obs_comparison));
     return 0;
 }

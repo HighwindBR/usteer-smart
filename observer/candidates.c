@@ -7,6 +7,11 @@ static bool same_ap(struct obs_ap a, struct obs_ap b)
         a.frequency_mhz == b.frequency_mhz;
 }
 
+static bool conflicting_ap(struct obs_ap a, struct obs_ap b)
+{
+    return a.id && a.id==b.id && !same_ap(a,b);
+}
+
 static bool fresh(uint64_t now, uint64_t then, uint64_t ttl, uint64_t cap)
 {
     return ttl && now >= then && now-then < ttl && now-then < cap;
@@ -23,12 +28,40 @@ static bool valid_current(const struct obs_history *h,
 {
     const struct obs_context *c = &v->current;
     return h && v->generation && h->generation == v->generation &&
-        !h->clock_blocked && !h->context_blocked && v->now_ms >= h->last_now &&
+        !h->clock_blocked && !h->context_blocked && h->used<=OBS_HISTORY_SLOTS &&
+        v->now_ms >= h->last_now &&
         c->session && c->session == h->session && c->client && c->lifecycle &&
         c->epoch && c->settled && c->associated && c->local_scope &&
         c->receiver.id && c->receiver.generation &&
         obs_frequency_supported(c->receiver.frequency_mhz) &&
         same_ap(c->receiver,c->target) && v->scope_id;
+}
+
+/* No evidence is needed to exclude a genuinely incompatible candidate,
+ * but identity contradictions must never be hidden behind exclusions or
+ * a supposedly empty inventory. Scan only the fixed-size history store.
+ * Unknown/never-observed identity is still a producer contract. */
+static uint32_t identity_conflicts(const struct obs_history *h,
+                                  const struct obs_inventory *v)
+{
+    const struct obs_context *current=&v->current;
+    uint32_t reasons=0;
+    for (unsigned int i=0;i<h->used;++i) {
+        const struct obs_context *old=&h->slots[i].key.context;
+        if (old->client==current->client &&
+            (old->session!=current->session || old->lifecycle!=current->lifecycle ||
+             old->epoch!=current->epoch || !same_ap(old->receiver,current->receiver)))
+            reasons|=OBS_CMP_CONTEXT;
+        if (conflicting_ap(old->receiver,current->receiver) ||
+            conflicting_ap(old->target,current->receiver))
+            reasons|=OBS_CMP_IDENTITY;
+        for (unsigned int j=0;j<v->count;++j) {
+            struct obs_ap ap=v->rows[j].ap;
+            if (conflicting_ap(old->receiver,ap) || conflicting_ap(old->target,ap))
+                reasons|=OBS_CMP_IDENTITY;
+        }
+    }
+    return reasons;
 }
 
 static bool read_rf(const struct obs_history *h, const struct obs_inventory *v,
@@ -91,6 +124,9 @@ static struct obs_candidate_result compare_one(const struct obs_history *h,
         return o;
     }
     if (cap->source!=OBS_CAP_BOUND_REPLAY ||
+        !same_ap(cap->ap,c->ap) || cap->generation!=v->generation ||
+        cap->scope_id!=c->scope_id || !cap->count_known || !cap->busy_known ||
+        cap->observed_ms>v->captured_ms ||
         !fresh(v->now_ms,cap->observed_ms,cap->ttl_ms,OBS_CAPACITY_MAX_AGE_MS) ||
         !cap->admission_limit || cap->busy_permille>1000u) {
         o.reasons=OBS_CMP_CAPACITY;
@@ -163,6 +199,13 @@ struct obs_comparison obs_compare_candidates(const struct obs_history *h,
         for (j=i;j && v->rows[order[j-1u]].ap.id>a.id;--j)
             order[j]=order[j-1u];
         order[j]=i;
+    }
+    {
+        uint32_t conflicts=identity_conflicts(h,v);
+        if (conflicts) {
+            o.reasons|=conflicts;
+            return o;
+        }
     }
     ref_valid=read_rf(h,v,v->current.receiver,&ref);
     o.count=v->count;
