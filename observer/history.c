@@ -111,6 +111,7 @@ static void invalidate_window(struct obs_history_slot *s,
     enum obs_history_fault fault, uint32_t reasons)
 {
     s->collection_valid = false;
+    s->capture_accepted = false;
     s->count = 0;
     s->fault = fault;
     s->last_reasons = reasons;
@@ -176,11 +177,27 @@ enum obs_history_status obs_history_ingest(struct obs_history *h,
         s->used = true;
         s->key = key;
     }
-    if (capture_id == s->capture_high)
+    if (capture_id == s->capture_high) {
+        /* An already rejected token cannot resurrect evidence. A repeated
+         * accepted token must still describe exactly the same collection. */
+        if (s->capture_accepted &&
+            (!n.descriptive || in->collected_ms != s->collected_ms ||
+             in->collection_ttl_ms != s->collection_ttl_ms ||
+             n.signal_dbm_x2 != s->collected_signal_x2 ||
+             n.rf_id != s->capture_rf_id ||
+             n.rsni_present != s->capture_rsni_present ||
+             (n.rsni_present && n.rsni != s->capture_rsni) ||
+             (n.independent_rf && (in->rf_ms != s->capture_rf_ms ||
+                in->rf_ttl_ms != s->capture_rf_ttl_ms)))) {
+            invalidate_window(s, OBS_H_FAULT_CAPTURE_CONFLICT, n.reasons);
+            return OBS_H_INVALID;
+        }
         return OBS_H_DUPLICATE;
+    }
     if (capture_id < s->capture_high)
         return OBS_H_OUT_OF_ORDER;
     s->capture_high = capture_id;
+    s->capture_accepted = false;
     if (!n.descriptive) {
         invalidate_window(s, OBS_H_FAULT_NORMALIZATION, n.reasons);
         return OBS_H_INVALID;
@@ -208,6 +225,12 @@ enum obs_history_status obs_history_ingest(struct obs_history *h,
     s->fault = OBS_H_FAULT_NONE;
     s->last_reasons = n.reasons;
     s->collection_valid = true;
+    s->capture_accepted = true;
+    s->capture_rf_id = n.rf_id;
+    s->capture_rf_ms = n.independent_rf ? in->rf_ms : 0;
+    s->capture_rf_ttl_ms = n.independent_rf ? in->rf_ttl_ms : 0;
+    s->capture_rsni_present = n.rsni_present;
+    s->capture_rsni = n.rsni_present ? n.rsni : 0;
     s->collected_ms = in->collected_ms;
     s->collection_ttl_ms = in->collection_ttl_ms;
     s->collected_signal_x2 = n.signal_dbm_x2;

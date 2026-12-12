@@ -295,6 +295,7 @@ static void capture_contradictions(void)
     assert(obs_history_ingest(&h,1,1,&x)==OBS_H_INVALID);
     s=read_sample(x,1500);
     assert(!s.collection_fresh && !s.rf_count && s.collection_total==1);
+    assert(s.fault==OBS_H_FAULT_CAPTURE_CONFLICT);
     x.uplink_dbm=-80;
     assert(obs_history_ingest(&h,1,1,&x)==OBS_H_DUPLICATE);
     assert(!read_sample(x,1500).collection_fresh);

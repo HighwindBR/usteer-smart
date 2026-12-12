@@ -29,20 +29,22 @@ struct obs_history_point {
 };
 enum obs_history_fault {
     OBS_H_FAULT_NONE, OBS_H_FAULT_NORMALIZATION,
-    OBS_H_FAULT_COLLECTION_ORDER, OBS_H_FAULT_RF_CONFLICT
+    OBS_H_FAULT_COLLECTION_ORDER, OBS_H_FAULT_RF_CONFLICT,
+    OBS_H_FAULT_CAPTURE_CONFLICT
 };
 struct obs_history_slot {
     struct obs_history_key key;
     struct obs_history_point points[OBS_HISTORY_POINTS];
     uint64_t capture_high, rf_high, rf_time_high;
+    uint64_t capture_rf_id, capture_rf_ms, capture_rf_ttl_ms;
     uint64_t collected_ms, collection_ttl_ms;
     uint64_t collection_total, rf_total;
     uint32_t last_reasons;
     enum obs_history_fault fault;
     int32_t collected_signal_x2, rf_signal_high;
-    uint16_t rf_rsni_high;
+    uint16_t rf_rsni_high, capture_rsni;
     unsigned int count;
-    bool used, collection_valid, rf_seen;
+    bool used, collection_valid, rf_seen, capture_accepted, capture_rsni_present;
 };
 struct obs_history {
     struct obs_history_slot slots[OBS_HISTORY_SLOTS];

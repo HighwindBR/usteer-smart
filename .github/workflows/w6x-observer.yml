@@ -40,7 +40,7 @@ jobs:
       - name: Test frozen r24 value adapter with sanitizers
         run: |
           set -eu
-          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/r24_input.c quality.c tests/observer_r24_input.c -o "$RUNNER_TEMP/observer-r24-input"
+          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/history.c observer/r24_input.c quality.c tests/observer_r24_input.c -o "$RUNNER_TEMP/observer-r24-input"
           ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-r24-input"
       - name: Test bounded temporal history with sanitizers
         run: |

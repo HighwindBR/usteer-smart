@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "../observer/r24_input.h"
+#include "../observer/history.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,7 +13,7 @@ static struct obs_r24_binding binding(void)
         .settled=true, .associated=true, .local_scope=true
     };
     return (struct obs_r24_binding){
-        .captured=ctx, .current=ctx, .captured_ms=900, .capture_bound=true,
+        .captured=ctx, .current=ctx, .captured_ms=900, .capture_id=1, .capture_bound=true,
         .receiver_bssid={2,0,0,0,0,1}, .target_bssid={2,0,0,0,0,1}
     };
 }
@@ -29,6 +30,8 @@ static void uplink(void)
     assert(n.rf_age == OBS_AGE_UNKNOWN && !n.independent_rf && !n.rf_id);
     assert(!obs_r24_uplink(&s, 0, 1000, 3000).descriptive);
     b.capture_bound=false;
+    assert(!obs_r24_uplink(&s, &b, 1000, 3000).descriptive);
+    b=binding(); b.capture_id=0;
     assert(!obs_r24_uplink(&s, &b, 1000, 3000).descriptive);
     b=binding(); b.captured.associated=false;
     assert(!obs_r24_uplink(&s, &b, 1000, 3000).descriptive);
@@ -102,11 +105,70 @@ static void downlink(void)
     assert(!obs_r24_downlink(&s, MEAS_SOURCE_BEACON, &b, 1000, 3000, true, 0).descriptive);
 }
 
+static void history_bridge(void)
+{
+    static struct obs_history h;
+    struct obs_r24_binding b=binding();
+    struct usteer_uplink_sample up={0};
+    struct usteer_telemetry_sample down={0};
+    struct obs_r24_observation o;
+    struct obs_history_key k;
+    struct obs_history_summary summary;
+    assert(obs_history_begin(&h,1,1,0)==OBS_H_OK);
+    for (uint64_t i=1;i<=1000;i++) {
+        b.capture_id=i; b.captured_ms=900+i;
+        usteer_uplink_record(&up,-72,true,b.captured_ms);
+        o=obs_r24_uplink_observation(&up,&b,b.captured_ms+100,3000);
+        assert(o.capture_id==i && !o.input.replay_verified &&
+               !o.input.rf_time_present && !o.input.rf_id);
+        assert(obs_history_ingest(&h,1,o.capture_id,&o.input)==OBS_H_COLLECTION_ONLY);
+        assert(obs_history_ingest(&h,1,o.capture_id,&o.input)==OBS_H_DUPLICATE);
+    }
+    k=(struct obs_history_key){.context=b.current,.source=OBS_UPLINK_AVG};
+    assert(obs_history_read(&h,1,&k,2000,&summary)==OBS_H_OK);
+    assert(summary.collection_total==1000 && summary.rf_total==0 &&
+           summary.collection_fresh && !summary.rf_count && !summary.trend_known);
+    o=obs_r24_uplink_observation(&up,&b,4900,3000);
+    assert(obs_history_ingest(&h,1,o.capture_id,&o.input)==OBS_H_INVALID);
+    assert(obs_history_read(&h,1,&k,4900,&summary)==OBS_H_OK);
+    assert(!summary.collection_fresh && summary.collection_total==1000);
+    assert(obs_history_begin(&h,1,2,4900)==OBS_H_OK);
+    b=binding(); b.captured_ms=4900;
+    down.present=true; down.received_ms=4900; down.last_received_ms=4900;
+    down.rcpi=100; down.rsni=40; down.receiver_connected_at_receive=true;
+    down.receiver_context=6; down.target_context=6; down.association_epoch=4;
+    down.receiver_freq=2462; down.freq=2462;
+    memcpy(down.receiver_bssid,b.receiver_bssid,6);
+    memcpy(down.target_bssid,b.target_bssid,6);
+    down.metadata.present=1u << REPORT_DIALOG_TOKEN;
+    down.metadata.value[REPORT_DIALOG_TOKEN]=1;
+    down.correlation.status=CORRELATION_COMPATIBLE;
+    o=obs_r24_downlink_observation(&down,MEAS_SOURCE_LINK,&b,5000,3000,true,0);
+    assert(!o.input.replay_verified && !o.input.rf_time_present && !o.input.rf_id);
+    assert(obs_history_ingest(&h,2,o.capture_id,&o.input)==OBS_H_COLLECTION_ONLY);
+    k=(struct obs_history_key){.context=b.current,.source=OBS_DOWNLINK_LINK};
+    down.possible_repeat=true; down.last_received_ms=5100;
+    o=obs_r24_downlink_observation(&down,MEAS_SOURCE_LINK,&b,5100,3000,true,0);
+    assert(o.input.collected_ms==4900);
+    assert(obs_history_ingest(&h,2,o.capture_id,&o.input)==OBS_H_INVALID);
+    assert(obs_history_read(&h,2,&k,5100,&summary)==OBS_H_OK);
+    assert(!summary.collection_fresh && summary.collection_total==1 && !summary.rf_total);
+    down.possible_repeat=false; down.received_ms=5200; down.last_received_ms=5200;
+    b.captured_ms=5200; b.capture_id=2;
+    o=obs_r24_downlink_observation(&down,MEAS_SOURCE_LINK,&b,5300,3000,true,0);
+    assert(obs_history_ingest(&h,2,o.capture_id,&o.input)==OBS_H_COLLECTION_ONLY);
+    assert(obs_history_read(&h,2,&k,5300,&summary)==OBS_H_OK);
+    assert(summary.collection_fresh && summary.collection_total==2 &&
+           !summary.rf_total && !summary.rf_count && !summary.trend_known);
+}
+
 int main(void)
 {
     uplink();
     puts("PASS r24 uplink mapping, unbound/pre-association/lifecycle and TTL controls");
     downlink();
     puts("PASS r24 downlink mapping, real quality helper, context/repeat/heuristic controls");
+    history_bridge();
+    puts("PASS r24 adapter-to-history: 1000 bound collections, repeated reads, stale/repeat invalidation, zero RF credit");
     return 0;
 }

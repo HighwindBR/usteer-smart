@@ -8,16 +8,24 @@ static void bind_capture(struct obs_input *in, const struct obs_r24_binding *b)
         return;
     in->observed = b->captured;
     in->current = b->current;
-    if (!b->capture_bound || b->captured_ms != in->collected_ms)
+    if (!b->capture_bound || !b->capture_id || b->captured_ms != in->collected_ms)
         in->observed.settled = false;
 }
 
-struct obs_normalized obs_r24_uplink(const struct usteer_uplink_sample *s,
+static struct obs_r24_observation observation(struct obs_input in,
+    const struct obs_r24_binding *b)
+{
+    return (struct obs_r24_observation){ .input = in, .capture_id = b ? b->capture_id : 0 };
+}
+
+struct obs_r24_observation obs_r24_uplink_observation(const struct usteer_uplink_sample *s,
     const struct obs_r24_binding *b, uint64_t now, uint64_t ttl)
 {
-    struct obs_input in = {0};
-    if (!s || s->source == UPLINK_SOURCE_NONE)
-        return obs_normalize(&in);
+    struct obs_input in = { .now_ms = now };
+    if (!s || s->source == UPLINK_SOURCE_NONE) {
+        bind_capture(&in, b);
+        return observation(in, b);
+    }
     in.present = in.collection_time_present = in.signal_present = true;
     in.now_ms = now;
     in.collection_ttl_ms = ttl;
@@ -30,16 +38,23 @@ struct obs_normalized obs_r24_uplink(const struct usteer_uplink_sample *s,
     }
     bind_capture(&in, b);
     /* No legacy signal projection, RF timestamp or independent RF ID. */
-    return obs_normalize(&in);
+    return observation(in, b);
 }
 
-struct obs_normalized obs_r24_downlink(const struct usteer_telemetry_sample *s,
+struct obs_r24_observation obs_r24_downlink_observation(const struct usteer_telemetry_sample *s,
     enum usteer_measurement_source source, const struct obs_r24_binding *b,
     uint64_t now, uint32_t ttl, bool quality_available, uint32_t quality_flags)
 {
-    struct obs_input in = {0};
-    if (!s || !s->present)
-        return obs_normalize(&in);
+    struct obs_input in = { .now_ms = now };
+    switch (source) {
+    case MEAS_SOURCE_BEACON: in.source = OBS_DOWNLINK_BEACON; break;
+    case MEAS_SOURCE_LINK: in.source = OBS_DOWNLINK_LINK; break;
+    default: in.source = OBS_SOURCE_UNKNOWN; break;
+    }
+    if (!s || !s->present) {
+        bind_capture(&in, b);
+        return observation(in, b);
+    }
     in.present = in.collection_time_present = true;
     in.now_ms = now;
     in.collection_ttl_ms = ttl;
@@ -53,11 +68,6 @@ struct obs_normalized obs_r24_downlink(const struct usteer_telemetry_sample *s,
     in.report_quality_flags = quality_flags;
     if (!quality_available)
         in.report_quality_flags |= QUALITY_SOURCE;
-    switch (source) {
-    case MEAS_SOURCE_BEACON: in.source = OBS_DOWNLINK_BEACON; break;
-    case MEAS_SOURCE_LINK: in.source = OBS_DOWNLINK_LINK; break;
-    default: in.source = OBS_SOURCE_UNKNOWN; break;
-    }
     bind_capture(&in, b);
     if (!b || !s->receiver_connected_at_receive || s->association_invalidated ||
         s->receiver_context != in.observed.receiver.generation ||
@@ -80,5 +90,21 @@ struct obs_normalized obs_r24_downlink(const struct usteer_telemetry_sample *s,
         in.current.target.generation == s->target_context &&
         s->freq > 0 && in.current.target.frequency_mhz == (uint32_t)s->freq);
     /* Correlation and reception timestamps never set replay_verified. */
-    return obs_normalize(&in);
+    return observation(in, b);
+}
+
+struct obs_normalized obs_r24_uplink(const struct usteer_uplink_sample *s,
+    const struct obs_r24_binding *b, uint64_t now, uint64_t ttl)
+{
+    struct obs_r24_observation o = obs_r24_uplink_observation(s, b, now, ttl);
+    return obs_normalize(&o.input);
+}
+
+struct obs_normalized obs_r24_downlink(const struct usteer_telemetry_sample *s,
+    enum usteer_measurement_source source, const struct obs_r24_binding *b,
+    uint64_t now, uint32_t ttl, bool quality_available, uint32_t quality_flags)
+{
+    struct obs_r24_observation o = obs_r24_downlink_observation(s, source, b, now,
+        ttl, quality_available, quality_flags);
+    return obs_normalize(&o.input);
 }
