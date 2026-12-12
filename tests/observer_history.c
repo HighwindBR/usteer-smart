@@ -156,6 +156,57 @@ static void capacity(void)
     assert(s.collection_total==UINT64_MAX && s.rf_total==UINT64_MAX);
     assert(obs_history_begin(&h,1,2,2000)==OBS_H_OK && h.used==0);
 }
+static void contradictions(void)
+{
+    struct obs_input x;
+    struct obs_history_summary s;
+    struct obs_history_key k;
+    start();
+    x=sample(1000,1,-80);
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_OK);
+    x.now_ms=2000; x.collected_ms=2000;
+    assert(obs_history_ingest(&h,1,2,&x)==OBS_H_DUPLICATE);
+    assert(read_sample(x,2000).collection_total==2);
+    /* The same RF ID cannot describe a different RF value or time. */
+    x.now_ms=3000; x.collected_ms=3000; x.uplink_dbm=-30;
+    assert(obs_history_ingest(&h,1,3,&x)==OBS_H_INVALID);
+    s=read_sample(x,3000);
+    assert(s.collection_total==2 && !s.collection_fresh && !s.rf_count);
+    x=sample(4000,2,-70);
+    assert(obs_history_ingest(&h,1,4,&x)==OBS_H_OK);
+    assert(read_sample(x,4000).rf_count==1);
+    x.now_ms=5000; x.collected_ms=5000; x.rf_ms=4500;
+    assert(obs_history_ingest(&h,1,5,&x)==OBS_H_INVALID);
+    assert(!read_sample(x,5000).rf_count);
+
+    start();
+    x=sample(1000,1,-80);
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_OK);
+    k=(struct obs_history_key){.context=x.current,.source=x.source};
+    x=sample(2000,1,-60);
+    x.current.lifecycle=x.observed.lifecycle=99;
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_GENERATION);
+    assert(obs_history_read(&h,1,&k,2000,&s)==OBS_H_GENERATION);
+    assert(!s.rf_count);
+    assert(obs_history_begin(&h,1,2,2000)==OBS_H_OK);
+    assert(obs_history_ingest(&h,2,1,&x)==OBS_H_OK);
+    k=(struct obs_history_key){.context=x.current,.source=x.source};
+    x.now_ms=3000; x.current.associated=false;
+    assert(obs_history_ingest(&h,2,2,&x)==OBS_H_GENERATION);
+    assert(obs_history_read(&h,2,&k,3000,&s)==OBS_H_GENERATION);
+
+    start();
+    x=sample(1000,1,-80);
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_OK);
+    k=(struct obs_history_key){.context=x.current,.source=x.source};
+    x=sample(2000,1,-60);
+    x.current.client=x.observed.client=44;
+    x.current.receiver.generation=x.observed.receiver.generation=77;
+    x.current.target.generation=x.observed.target.generation=77;
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_GENERATION);
+    assert(obs_history_read(&h,1,&k,2000,&s)==OBS_H_GENERATION);
+}
+
 int main(void)
 {
     cached(); puts("PASS 1000 distinct collections and duplicate reads, zero verified RF");
@@ -163,6 +214,7 @@ int main(void)
     bounded(); puts("PASS bounded ring, evicted-ID watermark, gap and expiry");
     resets(); puts("PASS invalidation, generation and clock rollback recovery");
     capacity(); puts("PASS admission cap, existing stream retained, counter saturation");
+    contradictions(); puts("PASS RF identity contradiction and unannounced context transition controls");
     printf("history_bytes=%zu slot_bytes=%zu point_bytes=%zu\n",
         sizeof(h),sizeof(h.slots[0]),sizeof(h.slots[0].points[0]));
     assert(sizeof(h)<=OBS_HISTORY_BUDGET);
