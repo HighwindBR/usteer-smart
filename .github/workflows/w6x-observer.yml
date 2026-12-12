@@ -1,0 +1,39 @@
+name: W6x Observer offline core
+on:
+  push:
+    branches: ['w6x/smart-steering-observer-0.3.0']
+    paths:
+      - 'observer/**'
+      - 'tests/observer_*.c'
+      - '.github/workflows/w6x-observer.yml'
+permissions:
+  contents: read
+jobs:
+  normalize:
+    if: github.repository == 'HighwindBR/usteer-smart'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify frozen ancestry
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor 35c9543293e2bd028c979664d9f889d96fbff8b8 HEAD
+          test "$(git rev-parse 35c9543293e2bd028c979664d9f889d96fbff8b8^{tree})" = 58de7a95cef47fbdf462126e2bf5476fa66c1ee8
+          git rev-parse HEAD HEAD^{tree}
+          cc --version
+      - name: Normalize pure core with sanitizers
+        run: |
+          set -eu
+          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c tests/observer_normalize.c -o "$RUNNER_TEMP/observer-normalize"
+          ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-normalize"
+          nm -u "$RUNNER_TEMP/observer-normalize"
+      - name: Verify core has no external function dependencies
+        run: |
+          set -eu
+          cc -std=c99 -Wall -Wextra -Werror -Os -ffreestanding -fno-builtin -c observer/normalize.c -o "$RUNNER_TEMP/observer-normalize.o"
+          test -z "$(nm -u "$RUNNER_TEMP/observer-normalize.o")"
