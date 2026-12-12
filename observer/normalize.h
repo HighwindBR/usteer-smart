@@ -45,6 +45,10 @@ struct obs_normalized {
     uint32_t reasons, report_quality_flags;
     enum obs_age collection_age, rf_age;
     enum obs_source source;
+    /* signal_known: raw numeric value available, not proof of validity.
+     * descriptive: coherent fresh collection, RF age may be unknown.
+     * independent_rf: synthetic identity eligible for temporal deduplication;
+     * normalization alone never proves uniqueness across observations. */
     bool signal_known, descriptive, independent_rf;
     int32_t signal_dbm_x2;
     uint16_t rcpi, rsni;

@@ -81,7 +81,8 @@ struct obs_normalized obs_normalize(const struct obs_input *in)
             o.signal_known = true;
             o.signal_dbm_x2 = in->uplink_dbm * 2;
         }
-        if (in->rcpi_present || in->rsni_present)
+        if (in->rcpi_present || in->rsni_present || in->compatible_report ||
+            in->report_quality_flags)
             o.reasons |= OBS_SOURCE;
     } else if (downlink) {
         if (!in->rcpi_present || in->rcpi > 220u)
@@ -102,9 +103,12 @@ struct obs_normalized obs_normalize(const struct obs_input *in)
     if (in->possible_repeat)
         o.reasons |= OBS_REPEAT;
     if (!in->replay_verified) {
-        o.reasons |= OBS_RF_UNKNOWN;
-        if (in->rf_time_present || in->rf_id)
+        if (in->rf_time_present || in->rf_id) {
+            o.rf_age = OBS_AGE_INVALID;
             o.reasons |= OBS_RF_INVALID;
+        } else {
+            o.reasons |= OBS_RF_UNKNOWN;
+        }
     } else if (!in->rf_id || !in->rf_time_present ||
                !in->collection_time_present || in->rf_ms > in->collected_ms) {
         o.rf_age = OBS_AGE_INVALID;
@@ -116,10 +120,10 @@ struct obs_normalized obs_normalize(const struct obs_input *in)
         else if (o.rf_age != OBS_AGE_FRESH)
             o.reasons |= OBS_RF_INVALID;
     }
-    /* Descriptive does not mean a new independent RF observation. */
-    o.descriptive = o.signal_known &&
-        !(o.reasons & ~(uint32_t)(OBS_RF_UNKNOWN | OBS_RF_STALE |
-                                 OBS_RSNI_LIMITED | OBS_REPORT_LIMITED | OBS_REPEAT));
+    /* Raw numeric evidence remains visible but only a fresh, coherent
+     * collection with no quality limitations may describe current context.
+     * Unknown RF age is allowed for description, never for RF inference. */
+    o.descriptive = o.signal_known && !(o.reasons & ~(uint32_t)OBS_RF_UNKNOWN);
     o.independent_rf = o.signal_known && o.rf_age == OBS_AGE_FRESH && !o.reasons;
     if (o.independent_rf)
         o.rf_id = in->rf_id;
