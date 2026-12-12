@@ -83,6 +83,7 @@ read_state() {
 verify_stage() {
     for f in anchor backup.sha256 inputs.sha256 baseline.config baseline.world baseline.init baseline.elf baseline.packages baseline.effective baseline.protected sidecar.state candidate-elf.sha256 original.export expected.export original.meta candidate.apk rollback.apk keys/lab-public.pem; do regular "$D/$f" || return 1; done
     if [ "$(cat "$D/sidecar.state")" = present ]; then regular "$D/baseline.sidecar" && regular "$D/sidecar.meta" || return 1; fi
+    [ "$(sha256sum "$D/anchor" | awk '{print $1}')" = "$binding" ] || return 1
     (cd "$D" && sha256sum -c anchor) >/dev/null || return 1
     target_verify_stage "$D" >/dev/null
 }
@@ -157,6 +158,7 @@ finish_restore() {
 }
 ready() {
     # Acknowledgement is bound to the staged transaction, boot, and procd PID.
+    regular "$D/ready" || return 1
     IFS=' ' read -r rb rp rt extra <"$D/ready" || return 1
     [ -z "$extra" ] && [ "$rb" = "$(boot_id)" ] && [ "$rt" = "$binding" ] || return 1
     case "$rp" in ''|0|*[!0-9]*) return 1;; esac
@@ -225,6 +227,7 @@ INIT
         /etc/init.d/r24-prep-lab start;;
     worker)
         flock -x 9; read_state; verify_stage
+        optional "$D/worker.log"; exec >>"$D/worker.log" 2>&1
         printf '%s %s %s\n' "$(boot_id)" "$$" "$binding" >"$D/ready.next"
         mv "$D/ready.next" "$D/ready"; flock -u 9
         while :; do flock -x 9; worker_tick; flock -u 9; sleep 1; done;;
@@ -255,7 +258,12 @@ INIT
         verify_candidate; write_state CANDIDATE_READY
         echo 'PASS NATIVE_MIGRATION_AND_APK_HOOKS';;
     restart-worker)
-        flock -x 9; read_state; [ "$state" = ORIGINAL_STAGED ]; ready; oldpid=$rp
+        i=0; while :; do
+            flock -x 9; read_state; [ "$state" = ORIGINAL_STAGED ]
+            if ready; then break; fi
+            flock -u 9; i=$((i+1)); [ "$i" -lt 30 ]; sleep 1
+        done
+        oldpid=$rp
         kill -KILL "$oldpid"; flock -u 9
         i=0; while :; do
             flock -x 9; read_state
@@ -271,7 +279,10 @@ INIT
             [ "$state" != NEEDS_LOCAL_RECOVERY ]; flock -u 9
             i=$((i+1)); [ "$i" -lt 180 ]; sleep 2
         done
-        target_verify_baseline "$D"; flock -u 9
+        target_verify_baseline "$D"; cat "$D/worker.log"
+        [ "$(grep -Fxc R24_NATIVE_ROLLBACK_BEGIN "$D/worker.log")" -eq 1 ]
+        [ "$(grep -Fxc R24_NATIVE_ROLLBACK_END "$D/worker.log")" -eq 1 ]
+        flock -u 9
         /etc/init.d/r24-prep-lab stop 9>&-
         flock -x 9; read_state; [ "$state" = RECOVERED ]; [ ! -e "$S/recovered-first" ]
         mv "$D" "$S/recovered-first"
