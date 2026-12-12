@@ -160,6 +160,29 @@ static void ties(void)
     o=compare(); assert(o.status==OBS_COMPARE_INSUFFICIENT && !o.best_id &&
         o.comparable_count==7 && o.unknown_count==1);
 }
+static void provenance_conflicts(void)
+{
+    struct obs_comparison o;
+    setup(); pair(60,100);
+    /* Even when nothing is comparable, an obsolete association cannot
+     * assert that no alternative exists in the current generation. */
+    v.current.lifecycle++; v.count=0;
+    o=compare(); assert(o.status==OBS_COMPARE_INSUFFICIENT &&
+        (o.reasons&OBS_CMP_CONTEXT));
+    setup(); pair(60,100);
+    v.current.epoch++; v.rows[0].capable=OBS_FACT_NO;
+    o=compare(); assert(o.status==OBS_COMPARE_INSUFFICIENT &&
+        (o.reasons&OBS_CMP_CONTEXT));
+    setup(); pair(60,100);
+    v.rows[0].ap.generation++; v.rows[0].capable=OBS_FACT_NO;
+    o=compare(); assert(o.status==OBS_COMPARE_INSUFFICIENT &&
+        (o.reasons&OBS_CMP_IDENTITY));
+    setup(); pair(60,100);
+    v.rows[0].capacity.observed_ms=v.captured_ms+1;
+    o=compare(); assert(o.status==OBS_COMPARE_INSUFFICIENT &&
+        (o.reasons&OBS_CMP_CAPACITY));
+}
+
 int main(void)
 {
     positive(); puts("PASS matched Beacon pairs, positive/negative/tie delta and const history");
@@ -167,6 +190,7 @@ int main(void)
     inventory(); puts("PASS complete/partial/oversized/duplicate inventory, age and history saturation");
     constraints(); puts("PASS scope, capability, capacity, congestion, domain, frequency and generation");
     ties(); puts("PASS eight candidates, stable opaque-ID tie and unresolved alternative blocks ranking");
+    provenance_conflicts(); puts("PASS stale association, AP identity and capacity snapshot provenance");
     printf("inventory_bytes=%zu comparison_bytes=%zu\n",sizeof(v),sizeof(struct obs_comparison));
     return 0;
 }
