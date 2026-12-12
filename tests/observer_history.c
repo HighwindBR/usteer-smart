@@ -113,7 +113,8 @@ static void resets(void)
     assert(obs_history_ingest(&h,1,2,&x)==OBS_H_INVALID);
     s=read_sample(x,2000);
     assert(!s.rf_count && !s.collection_fresh && s.rf_total==1);
-    x=sample(3000,1,-80); assert(obs_history_ingest(&h,1,3,&x)==OBS_H_DUPLICATE);
+    x=sample(3000,1,-80); x.rf_ms=1000;
+    assert(obs_history_ingest(&h,1,3,&x)==OBS_H_DUPLICATE);
     assert(!read_sample(x,3000).rf_count);
     assert(obs_history_begin(&h,1,2,3000)==OBS_H_OK);
     assert(obs_history_read(&h,1,&k,3000,&s)==OBS_H_GENERATION);
@@ -172,6 +173,7 @@ static void contradictions(void)
     assert(obs_history_ingest(&h,1,3,&x)==OBS_H_INVALID);
     s=read_sample(x,3000);
     assert(s.collection_total==2 && !s.collection_fresh && !s.rf_count);
+    assert(s.fault==OBS_H_FAULT_RF_CONFLICT);
     x=sample(4000,2,-70);
     assert(obs_history_ingest(&h,1,4,&x)==OBS_H_OK);
     assert(read_sample(x,4000).rf_count==1);
@@ -207,6 +209,78 @@ static void contradictions(void)
     assert(obs_history_read(&h,1,&k,2000,&s)==OBS_H_GENERATION);
 }
 
+static struct obs_input beacon(uint64_t now, uint64_t id, uint16_t rcpi)
+{
+    struct obs_input x=sample(now,id,-70);
+    x.source=OBS_DOWNLINK_BEACON;
+    x.signal_present=false;
+    x.rcpi_present=x.rsni_present=true;
+    x.rcpi=rcpi; x.rsni=40; x.compatible_report=true;
+    x.current.target=x.observed.target=(struct obs_ap){7,9,5745};
+    return x;
+}
+static void interleaved(void)
+{
+    struct obs_input up, down, event;
+    struct obs_history_summary s;
+    start();
+    up=sample(1000,1,-80);
+    assert(obs_history_ingest(&h,1,1,&up)==OBS_H_OK);
+    down=beacon(1000,1,100);
+    assert(obs_history_ingest(&h,1,1,&down)==OBS_H_OK);
+    event=sample(1000,1,-50); event.source=OBS_UPLINK_EVENT;
+    assert(obs_history_ingest(&h,1,1,&event)==OBS_H_OK);
+    assert(h.used==3);
+    assert(read_sample(up,1000).median_x4==-320);
+    assert(read_sample(down,1000).median_x4==-240);
+    assert(read_sample(event,1000).median_x4==-200);
+    down.now_ms=2000; down.collected_ms=2000; down.rsni=42;
+    assert(obs_history_ingest(&h,1,2,&down)==OBS_H_INVALID);
+    s=read_sample(down,2000);
+    assert(s.fault==OBS_H_FAULT_RF_CONFLICT && !s.rf_count);
+    assert(read_sample(up,2000).rf_count==1);
+    assert(read_sample(event,2000).rf_count==1);
+    up=sample(3000,2,-70);
+    assert(obs_history_ingest(&h,1,2,&up)==OBS_H_OK);
+    up=sample(4000,3,-30);
+    assert(obs_history_ingest(&h,1,1,&up)==OBS_H_OUT_OF_ORDER);
+    s=read_sample(up,4000);
+    assert(s.collection_total==2 && s.rf_total==2 && s.collected_signal_x2==-140);
+    up=sample(5000,1,-40);
+    assert(obs_history_ingest(&h,1,3,&up)==OBS_H_OUT_OF_ORDER);
+    s=read_sample(up,5000);
+    assert(s.collection_total==2 && s.rf_total==2 && s.collected_signal_x2==-140);
+    /* A target AP later observed as a receiver must have the same context. */
+    up=sample(6000,1,-70);
+    up.current.client=up.observed.client=77;
+    up.current.receiver=up.observed.receiver=(struct obs_ap){7,10,5745};
+    up.current.target=up.observed.target=up.current.receiver;
+    assert(obs_history_ingest(&h,1,1,&up)==OBS_H_GENERATION);
+    assert(h.context_blocked && !h.used);
+}
+
+static void expiry_suffix(void)
+{
+    struct obs_input x;
+    struct obs_history_summary s;
+    start();
+    x=sample(1000,1,-80); x.rf_ttl_ms=UINT64_MAX;
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_OK);
+    assert(h.slots[0].points[0].ttl_ms==OBS_HISTORY_WINDOW_MS);
+    x=sample(2000,2,-70); x.rf_ttl_ms=1500;
+    assert(obs_history_ingest(&h,1,2,&x)==OBS_H_OK);
+    x=sample(3000,3,-60);
+    assert(obs_history_ingest(&h,1,3,&x)==OBS_H_OK);
+    s=read_sample(x,3499); assert(s.rf_count==3 && s.trend_known);
+    s=read_sample(x,3500); assert(s.rf_count==1 && !s.trend_known && s.median_x4==-240);
+    x=sample(4000,4,-50);
+    assert(obs_history_ingest(&h,1,4,&x)==OBS_H_OK);
+    s=read_sample(x,4000); assert(s.rf_count==2 && s.span_ms==1000);
+    s=read_sample(x,UINT64_MAX);
+    assert(!s.rf_count && !s.collection_fresh && !s.trend_known);
+    assert(h.last_now==4000);
+}
+
 int main(void)
 {
     cached(); puts("PASS 1000 distinct collections and duplicate reads, zero verified RF");
@@ -215,6 +289,8 @@ int main(void)
     resets(); puts("PASS invalidation, generation and clock rollback recovery");
     capacity(); puts("PASS admission cap, existing stream retained, counter saturation");
     contradictions(); puts("PASS RF identity contradiction and unannounced context transition controls");
+    interleaved(); puts("PASS interleaved source/target streams and cross-role AP identity");
+    expiry_suffix(); puts("PASS per-point TTL, contiguous suffix and UINT64_MAX read");
     printf("history_bytes=%zu slot_bytes=%zu point_bytes=%zu\n",
         sizeof(h),sizeof(h.slots[0]),sizeof(h.slots[0].points[0]));
     assert(sizeof(h)<=OBS_HISTORY_BUDGET);

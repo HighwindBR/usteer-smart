@@ -15,6 +15,8 @@
  * Caller supplies authoritative settled current context and generation.
  * Generation MUST advance before any lifecycle/topology/scope/config reset.
  * For this first gate reset is global and conservative; no implicit eviction.
+ * A detected contradictory current association or AP context blocks that
+ * generation, even if the caller forgot to advance it. No live RF IDs yet.
  * Capture and verified synthetic RF IDs are strictly increasing per stream.
  * Neither a timestamp nor a poll count constitutes an RF ID. */
 struct obs_history_key {
@@ -25,6 +27,10 @@ struct obs_history_point {
     uint64_t rf_ms, ttl_ms;
     int32_t signal_x2;
 };
+enum obs_history_fault {
+    OBS_H_FAULT_NONE, OBS_H_FAULT_NORMALIZATION,
+    OBS_H_FAULT_COLLECTION_ORDER, OBS_H_FAULT_RF_CONFLICT
+};
 struct obs_history_slot {
     struct obs_history_key key;
     struct obs_history_point points[OBS_HISTORY_POINTS];
@@ -32,7 +38,9 @@ struct obs_history_slot {
     uint64_t collected_ms, collection_ttl_ms;
     uint64_t collection_total, rf_total;
     uint32_t last_reasons;
-    int32_t collected_signal_x2;
+    enum obs_history_fault fault;
+    int32_t collected_signal_x2, rf_signal_high;
+    uint16_t rf_rsni_high;
     unsigned int count;
     bool used, collection_valid, rf_seen;
 };
@@ -40,7 +48,7 @@ struct obs_history {
     struct obs_history_slot slots[OBS_HISTORY_SLOTS];
     uint64_t session, generation, last_now, rejected_capacity;
     unsigned int used;
-    bool clock_blocked;
+    bool clock_blocked, context_blocked;
 };
 enum obs_history_status {
     OBS_H_OK, OBS_H_COLLECTION_ONLY, OBS_H_DUPLICATE, OBS_H_OUT_OF_ORDER,
@@ -51,6 +59,7 @@ struct obs_history_summary {
     uint64_t collection_total, rf_total, collection_age_ms;
     uint64_t span_ms, max_gap_ms, newest_rf_age_ms;
     uint32_t last_reasons;
+    enum obs_history_fault fault;
     unsigned int rf_count;
     int32_t collected_signal_x2, median_x4, range_x2, delta_x2;
     bool collection_fresh, median_known, range_known, trend_known;

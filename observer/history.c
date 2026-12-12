@@ -10,14 +10,44 @@ static bool same_ap(struct obs_ap a, struct obs_ap b)
         a.frequency_mhz == b.frequency_mhz;
 }
 
+static bool ap_present(struct obs_ap ap)
+{
+    return ap.id && ap.generation && ap.frequency_mhz;
+}
+
+static bool association_valid(const struct obs_context *c)
+{
+    return c->session && c->client && c->lifecycle && c->epoch &&
+        c->settled && c->associated && c->local_scope && ap_present(c->receiver);
+}
+
 static bool key_valid(const struct obs_history_key *k)
 {
-    const struct obs_context *c = &k->context;
-    return c->session && c->client && c->lifecycle && c->epoch &&
-        c->settled && c->associated && c->local_scope &&
-        c->receiver.id && c->receiver.generation && c->receiver.frequency_mhz &&
-        c->target.id && c->target.generation && c->target.frequency_mhz &&
+    return association_valid(&k->context) && ap_present(k->context.target) &&
         k->source >= OBS_UPLINK_EVENT && k->source <= OBS_DOWNLINK_LINK;
+}
+
+static bool ap_conflict(struct obs_ap a, struct obs_ap b)
+{
+    return ap_present(a) && ap_present(b) && a.id == b.id && !same_ap(a, b);
+}
+
+/* Current context is supplied by the trusted internal producer. A changed
+ * association or reused AP ID without a generation boundary is ambiguous.
+ * Different sources and targets within the same association remain distinct. */
+static bool context_conflict(const struct obs_context *old,
+                             const struct obs_context *current)
+{
+    if (old->client == current->client &&
+        (!association_valid(current) || old->lifecycle != current->lifecycle ||
+         old->epoch != current->epoch || !same_ap(old->receiver, current->receiver)))
+        return true;
+    if (!association_valid(current))
+        return false;
+    return ap_conflict(old->receiver, current->receiver) ||
+        ap_conflict(old->target, current->receiver) ||
+        ap_conflict(old->receiver, current->target) ||
+        ap_conflict(old->target, current->target);
 }
 
 static bool key_equal(const struct obs_history_key *a,
@@ -53,17 +83,37 @@ enum obs_history_status obs_history_begin(struct obs_history *h,
     return OBS_H_OK;
 }
 
-static enum obs_history_status validate(const struct obs_history *h,
-    uint64_t generation, const struct obs_history_key *key, uint64_t now)
+static enum obs_history_status validate_generation(const struct obs_history *h,
+    uint64_t generation, uint64_t session, uint64_t now)
 {
-    if (!h || !key || !generation || generation != h->generation ||
-        key->context.session != h->session)
+    if (!h || !generation || generation != h->generation || session != h->session)
         return OBS_H_GENERATION;
     if (h->clock_blocked || now < h->last_now)
         return OBS_H_CLOCK;
-    if (!key_valid(key))
-        return OBS_H_INVALID;
+    if (h->context_blocked)
+        return OBS_H_GENERATION;
     return OBS_H_OK;
+}
+
+static enum obs_history_status validate(const struct obs_history *h,
+    uint64_t generation, const struct obs_history_key *key, uint64_t now)
+{
+    enum obs_history_status status;
+    if (!key)
+        return OBS_H_INVALID;
+    status = validate_generation(h, generation, key->context.session, now);
+    if (status != OBS_H_OK)
+        return status;
+    return key_valid(key) ? OBS_H_OK : OBS_H_INVALID;
+}
+
+static void invalidate_window(struct obs_history_slot *s,
+    enum obs_history_fault fault, uint32_t reasons)
+{
+    s->collection_valid = false;
+    s->count = 0;
+    s->fault = fault;
+    s->last_reasons = reasons;
 }
 
 static bool point_fresh(const struct obs_history_point *p, uint64_t now)
@@ -89,10 +139,11 @@ enum obs_history_status obs_history_ingest(struct obs_history *h,
     struct obs_normalized n;
     enum obs_history_status status;
     unsigned int i;
-    if (!in)
+    bool repeat_rf = false;
+    if (!h || !in)
         return OBS_H_INVALID;
     key = (struct obs_history_key){ .context = in->current, .source = in->source };
-    status = validate(h, generation, &key, in->now_ms);
+    status = validate_generation(h, generation, key.context.session, in->now_ms);
     if (status == OBS_H_CLOCK && h && !h->clock_blocked) {
         memset(h->slots, 0, sizeof(h->slots));
         h->used = 0;
@@ -101,14 +152,19 @@ enum obs_history_status obs_history_ingest(struct obs_history *h,
     if (status != OBS_H_OK)
         return status;
     h->last_now = in->now_ms;
-    if (!capture_id)
+    for (i = 0; i < h->used; ++i) {
+        if (context_conflict(&h->slots[i].key.context, &key.context)) {
+            memset(h->slots, 0, sizeof(h->slots));
+            h->used = 0;
+            h->context_blocked = true;
+            return OBS_H_GENERATION;
+        }
+        if (key_equal(&h->slots[i].key, &key))
+            s = &h->slots[i];
+    }
+    if (!capture_id || !key_valid(&key))
         return OBS_H_INVALID;
     n = obs_normalize(in);
-    for (i = 0; i < h->used; ++i)
-        if (key_equal(&h->slots[i].key, &key)) {
-            s = &h->slots[i];
-            break;
-        }
     if (!s) {
         if (!n.descriptive)
             return OBS_H_INVALID;
@@ -125,13 +181,32 @@ enum obs_history_status obs_history_ingest(struct obs_history *h,
     if (capture_id < s->capture_high)
         return OBS_H_OUT_OF_ORDER;
     s->capture_high = capture_id;
-    s->last_reasons = n.reasons;
-    if (!n.descriptive || (s->collection_total &&
-                          in->collected_ms < s->collected_ms)) {
-        s->collection_valid = false;
-        s->count = 0;
+    if (!n.descriptive) {
+        invalidate_window(s, OBS_H_FAULT_NORMALIZATION, n.reasons);
         return OBS_H_INVALID;
     }
+    if (s->collection_total && in->collected_ms < s->collected_ms) {
+        invalidate_window(s, OBS_H_FAULT_COLLECTION_ORDER, n.reasons);
+        return OBS_H_INVALID;
+    }
+    /* Validate RF identity before crediting a new collection. An exact
+     * repeat may describe a real new capture but cannot extend RF TTL/span.
+     * An older RF identity is ignored; the last accepted evidence remains. */
+    if (n.independent_rf && s->rf_seen) {
+        if (n.rf_id == s->rf_high) {
+            if (in->rf_ms != s->rf_time_high ||
+                n.signal_dbm_x2 != s->rf_signal_high ||
+                (n.rsni_present && n.rsni != s->rf_rsni_high)) {
+                invalidate_window(s, OBS_H_FAULT_RF_CONFLICT, n.reasons);
+                return OBS_H_INVALID;
+            }
+            repeat_rf = true;
+        } else if (n.rf_id < s->rf_high || in->rf_ms <= s->rf_time_high) {
+            return OBS_H_OUT_OF_ORDER;
+        }
+    }
+    s->fault = OBS_H_FAULT_NONE;
+    s->last_reasons = n.reasons;
     s->collection_valid = true;
     s->collected_ms = in->collected_ms;
     s->collection_ttl_ms = in->collection_ttl_ms;
@@ -139,11 +214,9 @@ enum obs_history_status obs_history_ingest(struct obs_history *h,
     s->collection_total = inc(s->collection_total);
     if (!n.independent_rf)
         return OBS_H_COLLECTION_ONLY;
+    if (repeat_rf)
+        return OBS_H_DUPLICATE;
     if (s->rf_seen) {
-        if (n.rf_id == s->rf_high)
-            return OBS_H_DUPLICATE;
-        if (n.rf_id < s->rf_high || in->rf_ms <= s->rf_time_high)
-            return OBS_H_OUT_OF_ORDER;
         if (in->rf_ms - s->rf_time_high > OBS_HISTORY_MAX_GAP_MS ||
             fresh_start(s, in->now_ms) == s->count)
             s->count = 0;
@@ -162,6 +235,8 @@ enum obs_history_status obs_history_ingest(struct obs_history *h,
     s->rf_seen = true;
     s->rf_high = n.rf_id;
     s->rf_time_high = in->rf_ms;
+    s->rf_signal_high = n.signal_dbm_x2;
+    s->rf_rsni_high = n.rsni_present ? n.rsni : 0;
     s->rf_total = inc(s->rf_total);
     return OBS_H_OK;
 }
@@ -190,6 +265,7 @@ enum obs_history_status obs_history_read(const struct obs_history *h,
     out->collection_total = s->collection_total;
     out->rf_total = s->rf_total;
     out->last_reasons = s->last_reasons;
+    out->fault = s->fault;
     if (s->collection_valid && now >= s->collected_ms) {
         out->collection_age_ms = now - s->collected_ms;
         out->collection_fresh = out->collection_age_ms < s->collection_ttl_ms;
