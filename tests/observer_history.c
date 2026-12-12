@@ -281,6 +281,35 @@ static void expiry_suffix(void)
     assert(h.last_now==4000);
 }
 
+static void capture_contradictions(void)
+{
+    struct obs_input x;
+    struct obs_history_summary s;
+    start();
+    x=sample(1000,1,-80);
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_OK);
+    x.now_ms=1500;
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_DUPLICATE);
+    assert(read_sample(x,1500).collection_total==1);
+    x.uplink_dbm=-30;
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_INVALID);
+    s=read_sample(x,1500);
+    assert(!s.collection_fresh && !s.rf_count && s.collection_total==1);
+    x.uplink_dbm=-80;
+    assert(obs_history_ingest(&h,1,1,&x)==OBS_H_DUPLICATE);
+    assert(!read_sample(x,1500).collection_fresh);
+    x=sample(2000,2,-70);
+    assert(obs_history_ingest(&h,1,2,&x)==OBS_H_OK);
+    x.now_ms=2500; x.possible_repeat=true;
+    assert(obs_history_ingest(&h,1,2,&x)==OBS_H_INVALID);
+    assert(!read_sample(x,2500).rf_count);
+    x=sample(3000,3,-60);
+    assert(obs_history_ingest(&h,1,3,&x)==OBS_H_OK);
+    x=sample(4000,4,-60);
+    assert(obs_history_ingest(&h,1,3,&x)==OBS_H_INVALID);
+    assert(!read_sample(x,4000).rf_count);
+}
+
 int main(void)
 {
     cached(); puts("PASS 1000 distinct collections and duplicate reads, zero verified RF");
@@ -291,6 +320,7 @@ int main(void)
     contradictions(); puts("PASS RF identity contradiction and unannounced context transition controls");
     interleaved(); puts("PASS interleaved source/target streams and cross-role AP identity");
     expiry_suffix(); puts("PASS per-point TTL, contiguous suffix and UINT64_MAX read");
+    capture_contradictions(); puts("PASS contradictory reused capture identity cannot retain valid evidence");
     printf("history_bytes=%zu slot_bytes=%zu point_bytes=%zu\n",
         sizeof(h),sizeof(h.slots[0]),sizeof(h.slots[0].points[0]));
     assert(sizeof(h)<=OBS_HISTORY_BUDGET);
