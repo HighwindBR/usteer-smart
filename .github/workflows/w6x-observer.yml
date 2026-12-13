@@ -82,3 +82,11 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror -Os -ffreestanding -fno-builtin -c observer/registry.c -o "$RUNNER_TEMP/observer-registry.o"
           nm -u "$RUNNER_TEMP/observer-registry.o"
           test -z "$(nm -u "$RUNNER_TEMP/observer-registry.o" | awk '{print $NF}' | grep -Ev '^(memset|memcpy|obs_frequency_supported)$' || true)"
+      - name: Test bounded producer lifetime identities with sanitizers
+        run: |
+          set -eu
+          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/lifetime.c tests/observer_lifetime.c -o "$RUNNER_TEMP/observer-lifetime"
+          ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-lifetime"
+          cc -std=c99 -Wall -Wextra -Werror -Os -ffreestanding -fno-builtin -c observer/lifetime.c -o "$RUNNER_TEMP/observer-lifetime.o"
+          nm -u "$RUNNER_TEMP/observer-lifetime.o"
+          test -z "$(nm -u "$RUNNER_TEMP/observer-lifetime.o" | awk '{print $NF}' | grep -Ev '^(memset|memcpy)$' || true)"
