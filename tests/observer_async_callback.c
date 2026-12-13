@@ -51,6 +51,13 @@ static int finish(struct ubus_context *ctx, struct ubus_object *obj,
     held = false;
     return 0;
 }
+static struct ubus_object extra, added;
+static int add_peer(struct ubus_context *ctx, struct ubus_object *obj,
+    struct ubus_request_data *req, const char *method, struct blob_attr *msg)
+{
+    assert(!ubus_add_object(ctx, &added));
+    return 0;
+}
 static const struct ubus_method methods[] = {
     UBUS_METHOD_NOARG("get_clients", hold),
     UBUS_METHOD_NOARG("data", send_data),
@@ -58,10 +65,19 @@ static const struct ubus_method methods[] = {
     UBUS_METHOD_NOARG("empty_data", send_data),
     UBUS_METHOD_NOARG("finish_ok", finish),
     UBUS_METHOD_NOARG("finish_error", finish),
+    UBUS_METHOD_NOARG("add_peer", add_peer),
 };
 static struct ubus_object_type type = UBUS_OBJECT_TYPE("hostapd.synthetic-async", methods);
 static struct ubus_object obj = {
     .name = "hostapd.synthetic-async", .type = &type,
+    .methods = methods, .n_methods = ARRAY_SIZE(methods),
+};
+static struct ubus_object extra = {
+    .name = "hostapd.synthetic-topology-extra", .type = &type,
+    .methods = methods, .n_methods = ARRAY_SIZE(methods),
+};
+static struct ubus_object added = {
+    .name = "hostapd.synthetic-topology-added", .type = &type,
     .methods = methods, .n_methods = ARRAY_SIZE(methods),
 };
 static void call(uint32_t id, const char *method)
@@ -89,6 +105,61 @@ static void begin(struct usteer_local_node *ln)
     usteer_local_node_state_next(&ln->req_timer);
     assert(ln->req_state == REQ_CLIENTS);
 }
+static bool added_seen;
+static void new_node_seen(struct usteer_node *node)
+{
+    if (!strcmp(usteer_node_name(node), added.name)) {
+        added_seen = true;
+        uloop_end();
+    }
+}
+static void topology_fixture(bool empty)
+{
+    usteer_local_nodes_init(ubus_ctx);
+    struct obs_discovery captured;
+    assert(obs_discovery_read(&observer_discovery,71,usteer_policy_config_generation,
+        observer_now(),&captured));
+    assert(captured.count == (empty ? 0u : 2u));
+    if (empty) {
+        assert(avl_is_empty(&local_nodes));
+        puts("PASS actual successful empty broker enumeration has bounded discovery evidence");
+        return;
+    }
+    uint32_t id;
+    assert(!ubus_lookup_id(ubus_ctx,obj.name,&id));
+    struct usteer_node *node;
+    unsigned int n = 0;
+    for_each_local_node(node) {
+        struct usteer_local_node *ln = container_of(node,struct usteer_local_node,node);
+        uloop_timeout_cancel(&ln->update);
+        bool found = false;
+        for (unsigned int i=0; i<captured.count; ++i)
+            if (captured.members[i].ap == node->observer_id &&
+                captured.members[i].peer == ln->obj_id)
+                found = true;
+        assert(found);
+        ++n;
+    }
+    assert(n == 2);
+    struct usteer_node_handler hook = { .init_node = new_node_seen };
+    list_add(&hook.list, &node_handlers);
+    call(id,"add_peer");
+    if (!added_seen)
+        uloop_run_timeout(100);
+    assert(added_seen);
+    assert(!obs_discovery_read(&observer_discovery,71,usteer_policy_config_generation,
+        observer_now(),&captured));
+    assert(!observer_discovery.valid && observer_discovery.bad);
+    list_del(&hook.list);
+    n = 0;
+    while (!avl_is_empty(&local_nodes)) {
+        struct usteer_local_node *ln = avl_first_element(&local_nodes, ln, node.avl);
+        usteer_free_node(ubus_ctx,ln);
+        ++n;
+    }
+    assert(n == 3);
+    puts("PASS actual two-AP discovery and real object-add event revoke evidence without truncating legacy membership");
+}
 int main(int argc, char **argv)
 {
     assert(argc == 3);
@@ -100,14 +171,20 @@ int main(int argc, char **argv)
     ubus_ctx = ubus_connect(argv[2]);
     assert(ubus_ctx);
     ubus_add_uloop(ubus_ctx);
-    if (!strcmp(argv[1], "server")) {
+    if (!strcmp(argv[1], "server") || !strcmp(argv[1], "topology-server")) {
         assert(!ubus_add_object(ubus_ctx, &obj));
+        if (!strcmp(argv[1], "topology-server"))
+            assert(!ubus_add_object(ubus_ctx, &extra));
         puts("READY");
         uloop_run();
         return 0;
     }
     assert(obs_daemon_start(71));
     obs_daemon_coverage_set(true);
+    if (!strcmp(argv[1], "topology-client") || !strcmp(argv[1], "empty-client")) {
+        topology_fixture(!strcmp(argv[1], "empty-client"));
+        goto cleanup;
+    }
     uint32_t id;
     assert(!ubus_lookup_id(ubus_ctx, obj.name, &id));
     usteer_local_nodes_init(ubus_ctx); /* actual existing lookup + subscription */
@@ -212,6 +289,7 @@ int main(int argc, char **argv)
     for (unsigned int i = 0; i < OBS_LIFE_AP_MAX; ++i)
         assert(!observer_requests.slots[i].ticket);
     puts("PASS actual AP teardown aborts pending stage and ignores late wire response");
+cleanup:
     obs_daemon_coverage_set(false);
     obs_daemon_stop();
     ubus_free(ubus_ctx);
