@@ -3,12 +3,15 @@
 #define USTEER_OBSERVER_DAEMON_LIFETIME_H
 #include "lifetime.h"
 
-/* Lab-only hooks. No runtime enable or exported RPC yet. A trusted fixture
+/* Lab-only hooks. No exported RPC. A trusted laboratory process or fixture
  * starts once before objects exist. Never retain legacy pointers: callers
  * store opaque tokens in lab-only object fields. A revision is a fence,
  * not a capture timestamp, registry generation or RF observation. */
 bool obs_daemon_start(uint64_t session);
 bool obs_daemon_ready(void);
+uint64_t obs_daemon_session(void);
+/* Internal local callback switch; no UCI or RPC activation. */
+void obs_daemon_coverage_set(bool enabled);
 void obs_daemon_stop(void);
 void obs_daemon_fault(void);
 void obs_daemon_gap(void);

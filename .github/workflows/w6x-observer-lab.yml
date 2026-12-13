@@ -4,6 +4,9 @@ on:
     branches: ['w6x/smart-steering-observer-0.3.0']
     paths:
       - 'CMakeLists.txt'
+      - 'main.c'
+      - 'observer/session.*'
+      - 'tests/observer_session.c'
       - 'local_node.c'
       - 'sta.c'
       - 'usteer.h'

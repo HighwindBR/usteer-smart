@@ -6,7 +6,7 @@
 
 static struct obs_lifetime life;
 static uint64_t revision, gap_token;
-static bool enabled;
+static bool enabled, terminated;
 
 bool obs_daemon_ready(void)
 {
@@ -29,7 +29,7 @@ static void advance(void)
 bool obs_daemon_start(uint64_t session)
 {
     /* No retroactive attachment to objects which lack allocation evidence. */
-    if (!avl_is_empty(&stations) || !avl_is_empty(&local_nodes) ||
+    if (terminated || !avl_is_empty(&stations) || !avl_is_empty(&local_nodes) ||
         obs_life_init(&life, session) != OBS_LIFE_OK)
         return false;
     revision = gap_token = 1;
@@ -39,8 +39,16 @@ bool obs_daemon_start(uint64_t session)
 void obs_daemon_stop(void)
 {
     enabled = false;
+    terminated = true;
     life.blocked = true;
+    memset(life.aps, 0, sizeof(life.aps));
+    memset(life.clients, 0, sizeof(life.clients));
+    memset(life.entries, 0, sizeof(life.entries));
     /* Keep session and high watermark; this process cannot re-enable. */
+}
+uint64_t obs_daemon_session(void)
+{
+    return obs_daemon_ready() ? life.session : 0;
 }
 uint64_t obs_daemon_revision(void)
 {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native build-only laboratory; no daemon execution, RF or production APK.
+# Native isolated laboratory; no physical device, RF or production APK.
 set -Eeuo pipefail
 repo="$(git rev-parse --show-toplevel)"
 work="$(mktemp -d)"
@@ -60,7 +60,7 @@ flags=(-std=gnu99 -O1 -g -Wall -Werror -fno-pie -fno-omit-frame-pointer
     -fsanitize=address,undefined -fno-sanitize-recover=all -I"$prefix/include"
     -DUSTEER_OBSERVER_LAB=1)
 cc "${flags[@]}" -Dmain=usteer_unused_daemon_main -c "$repo/main.c" -o "$work/coverage-main.o"
-sources=(node.c sta.c policy.c ubus.c remote.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c diagnostics.c correlation.c quality.c observer/coverage.c observer/lifetime.c observer/daemon_lifetime.c)
+sources=(node.c sta.c policy.c ubus.c remote.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c diagnostics.c correlation.c quality.c observer/coverage.c observer/lifetime.c observer/daemon_lifetime.c observer/session.c)
 for i in "${!sources[@]}"; do sources[$i]="$repo/${sources[$i]}"; done
 cc "${flags[@]}" -no-pie "$repo/tests/observer_capture_callback.c" "$work/coverage-main.o" "${sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--wrap=calloc -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-capture-callback"

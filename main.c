@@ -26,6 +26,10 @@
 #include "usteer.h"
 #include "event.h"
 #include "node.h"
+#ifdef USTEER_OBSERVER_LAB
+#include "observer/daemon_lifetime.h"
+#include "observer/session.h"
+#endif
 
 struct ubus_context *ubus_ctx;
 struct usteer_config config = {};
@@ -176,6 +180,9 @@ static int usage(const char *prog)
 	fprintf(stderr, "Usage: %s [options]\n"
 		"Options:\n"
 		" -c <json>:    Managed startup with validated configuration snapshot\n"
+#ifdef USTEER_OBSERVER_LAB
+		" --lab-socket <path> [--observer] -c <json>: isolated laboratory only\n"
+#endif
 		" -C <json>:    Validate configuration and exit (no runtime actions)\n"
 		" -v:           Increase debug level (repeat for more messages):\n"
 		"               1: info messages\n"
@@ -228,6 +235,22 @@ int main(int argc, char **argv)
 	bool managed = argc == 3 && !strcmp(argv[1], "-c");
 	bool check = argc == 3 && !strcmp(argv[1], "-C");
 	int ch;
+#ifdef USTEER_OBSERVER_LAB
+	const char *lab_socket = NULL;
+	bool lab_observer = false;
+	uint64_t lab_session = 0;
+	/* Explicit managed invocation only. No implicit socket or env switch. */
+	if (argc > 1 && !strcmp(argv[1], "--lab-socket")) {
+		if ((argc != 5 && argc != 6) || argv[2][0] != '/')
+			return usage(argv[0]);
+		lab_socket = argv[2];
+		lab_observer = argc == 6 && !strcmp(argv[3], "--observer");
+		if ((argc == 6 && !lab_observer) || strcmp(argv[argc-2], "-c"))
+			return usage(argv[0]);
+		managed = true;
+		check = false;
+	}
+#endif
 
 	usteer_init_defaults();
 
@@ -237,7 +260,7 @@ int main(int argc, char **argv)
 		int ret;
 
 		if (blob_buf_init(&initial, 0) ||
-		    !blobmsg_add_json_from_string(&initial, argv[2])) {
+		    !blobmsg_add_json_from_string(&initial, argv[argc-1])) {
 			fprintf(stderr, "usteer: invalid startup JSON\n");
 			blob_buf_free(&initial);
 			return 2;
@@ -268,14 +291,36 @@ int main(int argc, char **argv)
 		}
 	}
 
+#ifdef USTEER_OBSERVER_LAB
+	/* No operational object or broker connection before entropy succeeds. */
+	if (lab_observer && (!obs_session_generate(&lab_session) ||
+	    !obs_daemon_start(lab_session))) {
+		fprintf(stderr, "observer-lab: session unavailable\n");
+		blob_buf_free(&initial);
+		return 2;
+	}
+	if (lab_observer)
+		obs_daemon_coverage_set(true);
+#endif
+
 	openlog("usteer", 0, LOG_USER);
 
 	config_set_event_log_types(NULL);
 	usteer_update_time();
 	uloop_init();
 
+#ifdef USTEER_OBSERVER_LAB
+	ubus_ctx = ubus_connect(lab_socket);
+#else
 	ubus_ctx = ubus_connect(NULL);
+#endif
 	if (!ubus_ctx) {
+#ifdef USTEER_OBSERVER_LAB
+		if (lab_observer) {
+			obs_daemon_coverage_set(false);
+			obs_daemon_stop();
+		}
+#endif
 		fprintf(stderr, "Failed to connect to ubus\n");
 		blob_buf_free(&initial);
 		uloop_done();
@@ -290,6 +335,12 @@ int main(int argc, char **argv)
 
 		blob_buf_free(&initial);
 		if (ret) {
+#ifdef USTEER_OBSERVER_LAB
+			if (lab_observer) {
+				obs_daemon_coverage_set(false);
+				obs_daemon_stop();
+			}
+#endif
 			ubus_free(ubus_ctx);
 			uloop_done();
 			return ret;
@@ -302,7 +353,22 @@ int main(int argc, char **argv)
 		usteer_ubus_init(ubus_ctx);
 		usteer_local_nodes_init(ubus_ctx);
 	}
+#ifdef USTEER_OBSERVER_LAB
+	if (lab_observer)
+		fprintf(stderr, "observer-lab: session started\n");
+#endif
 	uloop_run();
+#ifdef USTEER_OBSERVER_LAB
+	if (lab_observer) {
+		obs_daemon_coverage_set(false);
+		obs_daemon_stop();
+		fprintf(stderr, "observer-lab: session stopped\n");
+	}
+	if (lab_socket) {
+		ubus_free(ubus_ctx);
+		ubus_ctx = NULL;
+	}
+#endif
 
 	uloop_done();
 	return 0;

@@ -35,8 +35,12 @@
 #ifdef USTEER_OBSERVER_LAB
 #include "observer/coverage.h"
 #include "observer/daemon_lifetime.h"
-/* Dormant in the daemon; explicitly enabled only by native fixture for now. */
+/* Default disabled; only the explicit lab main or fixture enables this. */
 static struct obs_coverage observer_coverage;
+void obs_daemon_coverage_set(bool enabled)
+{
+	obs_coverage_enable(&observer_coverage, enabled && obs_daemon_ready());
+}
 #endif
 
 #define USTEER_BTM_QUERY_LIMIT 32U
