@@ -36,7 +36,7 @@ with log.open("w") as output:
         # Actual daemon main, empty private topology; no hostapd/RF or live device.
         # All legacy measurement/steering options remain disabled in test config.
         config = json.dumps(dict(local_mode=True, syslog=False, aggressiveness=0,
-                                 probe_steering=0, assoc_steering=0,
+                                 probe_steering=False, assoc_steering=False,
                                  band_steering_interval=0, roam_scan_snr=0,
                                  roam_trigger_snr=0, link_measurement_interval=0,
                                  target_measurement_enabled=False, min_snr=0,
@@ -70,6 +70,9 @@ with log.open("w") as output:
         reject(fault, activation + [config], expected="session unavailable", exact=2)
         reject(fault, activation + ["not-json"], dict(env, TEST_NO_ENTROPY_CALL="1"),
                expected="invalid startup JSON", exact=2)
+        invalid = json.dumps(dict(json.loads(config), aggressiveness=99))
+        reject(fault, activation + [invalid], dict(env, TEST_NO_ENTROPY_CALL="1"),
+               expected="startup configuration rejected", exact=2)
         preflight = subprocess.run([fault, "-C", config], capture_output=True, text=True,
                                    env=dict(env, TEST_NO_ENTROPY_CALL="1"), timeout=5)
         assert preflight.returncode == 0, preflight.stderr
