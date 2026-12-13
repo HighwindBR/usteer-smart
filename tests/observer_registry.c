@@ -115,6 +115,21 @@ static void capacity(void)
     for(unsigned int i=0;i<c.client_count;++i)
         assert(obs_registry_lookup(&r,1,r.generation,1u+i,1000,&out)==OBS_REG_OK);
 }
+static void repeated_census(void)
+{
+    setup(); assert(obs_registry_commit(&r,&c)==OBS_REG_CHANGED);
+    c.generation=r.generation; c.now_ms=1001;
+    /* With no new capture, a contradictory row cannot replace the
+     * association bound to the already accepted AP observation. */
+    c.clients[0].epoch++;
+    assert(obs_registry_commit(&r,&c)==OBS_REG_INVALID && !r.ready);
+    setup(); c.ap_count=c.client_count=0;
+    assert(obs_registry_commit(&r,&c)==OBS_REG_CHANGED);
+    c.generation=r.generation; c.now_ms=5999;
+    assert(obs_registry_commit(&r,&c)==OBS_REG_OK);
+    assert(lookup(6000)==OBS_REG_EXPIRED);
+}
+
 int main(void)
 {
     stable(); puts("PASS stable census, order independence, read isolation and expiry gap reset");
@@ -122,6 +137,7 @@ int main(void)
     invalid(); puts("PASS ambiguous/incomplete census, counts, skew and bounds fail closed");
     fences(); puts("PASS invalidation fence, stale writer, clock, exhaustion and empty expiry");
     capacity(); puts("PASS 16 APs and 32 clients complete bounded census");
+    repeated_census(); puts("PASS contradictory repeated capture and empty topology cannot renew freshness");
     printf("registry_bytes=%zu census_bytes=%zu context_bytes=%zu\n",sizeof(r),sizeof(c),sizeof(out));
     return 0;
 }
