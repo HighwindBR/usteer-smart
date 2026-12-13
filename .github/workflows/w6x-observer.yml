@@ -69,7 +69,7 @@ jobs:
       - name: Test offline immutable snapshot with sanitizers
         run: |
           set -eu
-          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/snapshot.c tests/observer_snapshot.c -o "$RUNNER_TEMP/observer-snapshot"
+          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/history.c observer/candidates.c observer/decision.c observer/snapshot.c tests/observer_snapshot.c -o "$RUNNER_TEMP/observer-snapshot"
           ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-snapshot"
           cc -std=c99 -Wall -Wextra -Werror -Os -ffreestanding -fno-builtin -c observer/snapshot.c -o "$RUNNER_TEMP/observer-snapshot.o"
           nm -u "$RUNNER_TEMP/observer-snapshot.o"

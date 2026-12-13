@@ -190,6 +190,94 @@ static void invalidate_fence(void)
     assert(obs_snapshot_read(&s,&q,10002,true,&page)==OBS_SNAP_OK);
 }
 
+/* Public order must not encode the relative order of private association
+ * identifiers. Identical public rows are indistinguishable. */
+static void private_order(void)
+{
+    static struct obs_page first;
+    setup(2);
+    p.rows[0].decision.delta_x4=40;
+    p.rows[1].decision.delta_x4=80;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_OK);
+    assert(obs_snapshot_read(&s,&q,10000,true,&page)==OBS_SNAP_OK);
+    first=page;
+    {
+        uint64_t k=p.rows[0].association_key;
+        p.rows[0].association_key=p.rows[1].association_key;
+        p.rows[1].association_key=k;
+    }
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_OK);
+    assert(obs_snapshot_read(&s,&q,10000,true,&page)==OBS_SNAP_OK);
+    for(unsigned int i=0;i<page.count;++i) {
+        assert(page.rows[i].row_id==first.rows[i].row_id);
+        assert(page.rows[i].delta_x4==first.rows[i].delta_x4);
+    }
+}
+
+static struct obs_history history;
+static struct obs_decision_state state;
+static struct obs_inventory inventory;
+static void pipeline_point(struct obs_ap target,uint64_t now,uint64_t id,uint16_t rcpi)
+{
+    struct obs_input x={.current=inventory.current,.observed=inventory.current,
+        .source=OBS_DOWNLINK_BEACON,.now_ms=now,.collected_ms=now,
+        .collection_ttl_ms=30000,.rf_ms=now,.rf_ttl_ms=30000,.rf_id=id,
+        .present=true,.collection_time_present=true,.replay_verified=true,
+        .rf_time_present=true,.rcpi=rcpi,.rsni=40,.rcpi_present=true,
+        .rsni_present=true,.compatible_report=true};
+    x.current.target=x.observed.target=target;
+    assert(obs_history_ingest(&history,1,id,&x)==OBS_H_OK);
+}
+static void pipeline(void)
+{
+    static struct obs_history before;
+    struct obs_decision_state before_state;
+    setup(1);
+    memset(&history,0,sizeof(history)); memset(&state,0,sizeof(state));
+    inventory=(struct obs_inventory){
+        .current={.session=1,.client=2,.lifecycle=3,.epoch=4,
+            .receiver={5,6,2462},.target={5,6,2462},
+            .settled=true,.associated=true,.local_scope=true},
+        .generation=1,.ttl_ms=5000,.scope_id=12,.comparison_domain=11,
+        .complete=true,.count=1,
+        .rows={{.ap={7,9,5745},.scope_id=12,.comparison_domain=11,
+            .local=OBS_FACT_YES,.capable=OBS_FACT_YES,
+            .capacity={.source=OBS_CAP_BOUND_REPLAY,.ap={7,9,5745},.generation=1,
+                .scope_id=12,.ttl_ms=5000,.associated=2,.admission_limit=16,
+                .busy_permille=200,.count_known=true,.busy_known=true}}}
+    };
+    assert(obs_history_begin(&history,1,1,0)==OBS_H_OK);
+    for(uint64_t id=1;id<=5;id++) {
+        uint64_t now=id*2000;
+        pipeline_point(inventory.current.receiver,now,id,60);
+        pipeline_point(inventory.rows[0].ap,now,id,76);
+        inventory.now_ms=inventory.captured_ms=inventory.rows[0].capacity.observed_ms=now;
+        p.now_ms=p.rows[0].evaluation_ms=now;
+        p.rows[0].validity_ms=1000;
+        p.rows[0].decision=obs_decide(&state,&history,&inventory,true);
+        assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_OK);
+        assert(obs_snapshot_read(&s,&q,now,true,&page)==OBS_SNAP_OK);
+        assert(page.rows[0].status==(id==5?OBS_DEC_WOULD_CONSIDER:OBS_DEC_OBSERVE));
+        assert(page.rows[0].comparison_known && page.rows[0].delta_x4==32);
+    }
+    before=history; before_state=state;
+    for(unsigned int i=0;i<1000;i++)
+        assert(obs_snapshot_read(&s,&q,10001,true,&page)==OBS_SNAP_OK);
+    assert(!memcmp(&history,&before,sizeof(history)));
+    assert(!memcmp(&state,&before_state,sizeof(state)));
+    inventory.complete=false;
+    p.now_ms=p.rows[0].evaluation_ms=10001;
+    inventory.now_ms=10001;
+    p.rows[0].decision=obs_decide(&state,&history,&inventory,true);
+    p.rows[0].candidate_frequency=0;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_OK);
+    assert(obs_snapshot_read(&s,&q,10001,true,&page)==OBS_SNAP_OK);
+    assert(page.rows[0].status==OBS_DEC_INSUFFICIENT && !page.rows[0].comparison_known);
+    assert(page.rows[0].comparison_reasons&OBS_CMP_COVERAGE);
+    assert(obs_snapshot_read(&s,&q,11001,true,&page)==OBS_SNAP_EXPIRED);
+    empty_output();
+}
+
 int main(void)
 {
     pagination(); puts("PASS immutable pagination, default/max page, 1000 read no-ops");
@@ -199,6 +287,8 @@ int main(void)
     projection(); puts("PASS projected ordinal-only identity, unknown evidence and minimum row validity");
     contradictions(); puts("PASS contradictory decision reason/state rejected");
     invalidate_fence(); puts("PASS invalidation fence prevents old publication resurrection");
+    pipeline(); puts("PASS real offline core-to-publication pipeline and read isolation");
+    private_order(); puts("PASS private association relabeling cannot change public row order");
     printf("snapshot_store_bytes=%zu page_bytes=%zu producer_bytes=%zu\n",sizeof(s),sizeof(page),sizeof(p));
     return 0;
 }
