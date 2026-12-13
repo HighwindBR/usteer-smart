@@ -102,9 +102,18 @@ int main(int argc, char **argv)
     obs_daemon_coverage_set(true);
     uint32_t id;
     assert(!ubus_lookup_id(ubus_ctx, obj.name, &id));
-    struct usteer_local_node *ln = usteer_get_node(ubus_ctx, obj.name);
-    assert(ln);
-    ln->obj_id = id;
+    usteer_local_nodes_init(ubus_ctx); /* actual existing lookup + subscription */
+    struct usteer_local_node *ln = avl_find_element(&local_nodes, obj.name, ln, node.avl);
+    assert(ln && ln->obj_id == id);
+    struct obs_discovery captured;
+    uint64_t read_at = observer_now();
+    assert(obs_discovery_read(&observer_discovery,71,usteer_policy_config_generation,read_at,&captured));
+    assert(captured.count == 1 && captured.members[0].peer == id &&
+        captured.members[0].ap == ln->node.observer_id && captured.serial);
+    assert(!obs_discovery_read(&observer_discovery,71,usteer_policy_config_generation,
+        captured.captured_ms+OBS_DISCOVERY_TTL_MS,&captured));
+    puts("PASS actual private broker discovery terminal and exact membership; no expiry renewal");
+    uloop_timeout_cancel(&ln->update);
     ln->node.freq = 2462;
     usteer_telemetry_context_changed(&ln->node);
     begin(ln);
@@ -182,6 +191,7 @@ int main(int argc, char **argv)
     begin(ln);
     call(id, "data");
     usteer_free_node(ubus_ctx, ln);
+    assert(!observer_discovery.valid && observer_discovery.bad);
     call(id, "data");
     call(id, "finish_ok");
     assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));

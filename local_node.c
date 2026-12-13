@@ -36,10 +36,12 @@
 #include "observer/coverage.h"
 #include "observer/daemon_lifetime.h"
 #include "observer/request.h"
+#include "observer/discovery.h"
 #include <time.h>
 /* Default disabled; only the explicit lab main or fixture enables this. */
 static struct obs_coverage observer_coverage;
 static struct obs_req_pool observer_requests;
+static struct obs_discovery observer_discovery;
 
 /* A collection receipt clock, separate from RF acquisition and legacy time. */
 static uint64_t observer_now(void)
@@ -65,6 +67,7 @@ void obs_daemon_coverage_set(bool enabled)
 	obs_coverage_enable(&observer_coverage, enabled && obs_daemon_ready());
 	if (!enabled) {
 		obs_req_clear(&observer_requests);
+		obs_discovery_invalidate(&observer_discovery);
 		obs_daemon_gap();
 	}
 }
@@ -115,6 +118,7 @@ usteer_free_node(struct ubus_context *ctx, struct usteer_local_node *ln)
 {
 	struct usteer_node_handler *h;
 #ifdef USTEER_OBSERVER_LAB
+	obs_discovery_invalidate(&observer_discovery);
 	/* Revoke before any destructor callback. Remove parent after children. */
 	obs_daemon_gap();
 	obs_coverage_reject(&observer_coverage);
@@ -749,6 +753,10 @@ usteer_check_node_enabled(struct usteer_local_node *ln)
 		return;
 
 	ln->node.disabled = ssid_disabled;
+#ifdef USTEER_OBSERVER_LAB
+	if (!observer_discovery.active)
+		obs_discovery_invalidate(&observer_discovery);
+#endif
 	/* A new SSID membership may invalidate pending telemetry context. */
 	usteer_telemetry_context_changed(&ln->node);
 
@@ -765,7 +773,12 @@ usteer_check_node_enabled(struct usteer_local_node *ln)
 	}
 
 	MSG(INFO, "Connecting to local node %s\n", usteer_node_name(&ln->node));
+#ifdef USTEER_OBSERVER_LAB
+	if (ubus_subscribe(ubus_ctx, &ln->ev, ln->obj_id))
+		obs_discovery_invalidate(&observer_discovery);
+#else
 	ubus_subscribe(ubus_ctx, &ln->ev, ln->obj_id);
+#endif
 	uloop_timeout_set(&ln->update, 1);
 	usteer_node_run_update_script(&ln->node);
 }
@@ -1088,7 +1101,14 @@ usteer_get_node(struct ubus_context *ctx, const char *name)
 	ln->ev.cb = usteer_handle_event;
 	ln->update.cb = usteer_local_node_update;
 	ln->req_timer.cb = usteer_local_node_state_next;
+#ifdef USTEER_OBSERVER_LAB
+	if (!observer_discovery.active)
+		obs_discovery_invalidate(&observer_discovery);
+	if (ubus_register_subscriber(ctx, &ln->ev))
+		obs_discovery_invalidate(&observer_discovery);
+#else
 	ubus_register_subscriber(ctx, &ln->ev);
+#endif
 	avl_insert(&local_nodes, &node->avl);
 	kvlist_init(&ln->node_info, kvlist_blob_len);
 	INIT_LIST_HEAD(&node->sta_info);
@@ -1121,8 +1141,10 @@ usteer_register_node(struct ubus_context *ctx, const char *name, uint32_t id)
 #ifdef USTEER_OBSERVER_LAB
 	/* A reused local object for a different hostapd object is not proof
 	 * of the same AP lifetime. Refuse this session until a new producer. */
-	if (ln->obj_id && ln->obj_id != id)
+	if (ln->obj_id && ln->obj_id != id) {
+		obs_discovery_invalidate(&observer_discovery);
 		obs_daemon_fault();
+	}
 #endif
 	if (ln->obj_id != id)
 		usteer_telemetry_context_changed(&ln->node);
@@ -1162,6 +1184,12 @@ usteer_event_handler(struct ubus_context *ctx, struct ubus_event_handler *ev,
 	};
 	struct blob_attr *tb[2];
 	const char *path;
+#ifdef USTEER_OBSERVER_LAB
+	/* Discovery cannot be renewed from event delivery; even an event
+	 * during lookup may represent an ambiguous enumeration window. */
+	if (observer_discovery.session)
+		obs_discovery_invalidate(&observer_discovery);
+#endif
 
 	if (!msg || !usteer_parse_fields(policy, 2, tb, blob_data(msg), blob_len(msg)))
 		return;
@@ -1173,20 +1201,37 @@ usteer_event_handler(struct ubus_context *ctx, struct ubus_event_handler *ev,
 	usteer_register_node(ctx, path, blobmsg_get_u32(tb[0]));
 }
 
-static void
+static int
 usteer_register_events(struct ubus_context *ctx)
 {
 	static struct ubus_event_handler handler = {
 	    .cb = usteer_event_handler
 	};
 
-	ubus_register_event_handler(ctx, &handler, "ubus.object.add");
+	return ubus_register_event_handler(ctx, &handler, "ubus.object.add");
 }
 
 static void
 node_list_cb(struct ubus_context *ctx, struct ubus_object_data *obj, void *priv)
 {
+#ifdef USTEER_OBSERVER_LAB
+	if (observer_discovery.active &&
+	    strncmp(obj->path, "hostapd.", sizeof("hostapd.") - 1) == 0)
+		(void)obs_discovery_note(&observer_discovery, obj->id);
+	else if (observer_discovery.active)
+		obs_discovery_invalidate(&observer_discovery);
+#endif
 	usteer_register_node(ctx, obj->path, obj->id);
+#ifdef USTEER_OBSERVER_LAB
+	if (observer_discovery.active && !observer_discovery.bad) {
+		struct usteer_local_node *ln;
+		ln = avl_find_element(&local_nodes, obj->path, ln, node.avl);
+		if (!ln || ln->obj_id != obj->id)
+			obs_discovery_invalidate(&observer_discovery);
+		else
+			(void)obs_discovery_bind(&observer_discovery, obj->id, ln->node.observer_id);
+	}
+#endif
 }
 
 int
@@ -1294,6 +1339,35 @@ void config_get_aggressiveness_mac_list(struct blob_buf *buf)
 
 void usteer_local_nodes_init(struct ubus_context *ctx)
 {
+#ifdef USTEER_OBSERVER_LAB
+	int events_ret = usteer_register_events(ctx);
+	if (obs_daemon_ready())
+		(void)obs_discovery_begin(&observer_discovery, obs_daemon_session(),
+			usteer_policy_config_generation, observer_now(), events_ret == 0);
+	int lookup_ret = ubus_lookup(ctx, "hostapd.*", node_list_cb, NULL);
+	if (observer_discovery.active) {
+		unsigned int matched = 0;
+		struct usteer_node *node;
+		/* Bounded validation only: membership must agree with the actual
+		 * tracked objects, including disabled nodes. No additional RPC. */
+		for_each_local_node(node) {
+			struct usteer_local_node *ln = container_of(node, struct usteer_local_node, node);
+			bool found = false;
+			for (unsigned int i = 0; i < observer_discovery.count; ++i)
+				if (observer_discovery.members[i].ap == node->observer_id &&
+				    observer_discovery.members[i].peer == ln->obj_id)
+					found = true;
+			if (!found || matched == OBS_LIFE_AP_MAX) {
+				obs_discovery_invalidate(&observer_discovery);
+				break;
+			}
+			matched++;
+		}
+		(void)obs_discovery_finish(&observer_discovery, obs_daemon_session(),
+			usteer_policy_config_generation, observer_now(), lookup_ret == 0, matched);
+	}
+#else
 	usteer_register_events(ctx);
 	ubus_lookup(ctx, "hostapd.*", node_list_cb, NULL);
+#endif
 }
