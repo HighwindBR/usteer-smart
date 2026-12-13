@@ -1149,6 +1149,12 @@ usteer_register_node(struct ubus_context *ctx, const char *name, uint32_t id)
 	if (ln->obj_id != id)
 		usteer_telemetry_context_changed(&ln->node);
 	ln->obj_id = id;
+#ifdef USTEER_OBSERVER_LAB
+	/* Bind scalar identities before any reentrant RPC. The lookup DATA
+	 * path and object pointer are not retained across those calls. */
+	if (observer_discovery.active && !observer_discovery.bad)
+		(void)obs_discovery_bind(&observer_discovery, id, ln->node.observer_id);
+#endif
 	ln->iface = usteer_node_name(&ln->node) + offset;
 	ln->ifindex = if_nametoindex(ln->iface);
 
@@ -1222,16 +1228,6 @@ node_list_cb(struct ubus_context *ctx, struct ubus_object_data *obj, void *priv)
 		obs_discovery_invalidate(&observer_discovery);
 #endif
 	usteer_register_node(ctx, obj->path, obj->id);
-#ifdef USTEER_OBSERVER_LAB
-	if (observer_discovery.active && !observer_discovery.bad) {
-		struct usteer_local_node *ln;
-		ln = avl_find_element(&local_nodes, obj->path, ln, node.avl);
-		if (!ln || ln->obj_id != obj->id)
-			obs_discovery_invalidate(&observer_discovery);
-		else
-			(void)obs_discovery_bind(&observer_discovery, obj->id, ln->node.observer_id);
-	}
-#endif
 }
 
 int
