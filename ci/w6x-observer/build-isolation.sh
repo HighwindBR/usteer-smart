@@ -72,10 +72,10 @@ cc "${flags[@]}" -no-pie "$repo/tests/observer_lifetime_callback.c" "$work/cover
 mkdir "$work/acl"
 "$prefix/sbin/ubusd" -A "$work/acl" -s "$work/observer.sock" > "$work/broker.log" 2>&1 &
 broker=$!
-trap 'kill "$broker" 2>/dev/null || true; wait "$broker" 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'kill -KILL "$broker" 2>/dev/null || true; wait "$broker" 2>/dev/null || true; rm -rf "$work"' EXIT
 for i in $(seq 1 100); do
     [[ -S "$work/observer.sock" ]] && break
     sleep 0.05
 done
 test -S "$work/observer.sock"
-ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-lifetime-callback" "$work/observer.sock"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout -k 5s 30s "$work/observer-lifetime-callback" "$work/observer.sock"

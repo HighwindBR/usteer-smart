@@ -20,6 +20,20 @@ static struct obs_life_entry read_entry(uint64_t id)
     assert(obs_daemon_read(71, id, &e));
     return e;
 }
+static struct usteer_local_node *other_ap;
+static bool cross_gap, late_disconnect;
+static void adversarial_update(struct usteer_node *node, struct sta_info *si)
+{
+    if (cross_gap) {
+        cross_gap = false;
+        usteer_telemetry_context_changed(&other_ap->node);
+    }
+    if (late_disconnect && si->sta->addr[5] == 2) {
+        late_disconnect = false;
+        struct usteer_local_node *ln = container_of(node, struct usteer_local_node, node);
+        usteer_sta_disconnected(first(ln));
+    }
+}
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -72,6 +86,29 @@ int main(int argc, char **argv)
     run_rows(ln, 2, false, false, true);
     assert(read_entry(id).epoch && ln->node.n_assoc == 2);
     puts("PASS real malformed/context/OOM gaps revoke epoch without changing legacy outcomes");
+    other_ap = usteer_get_node(ctx, "hostapd.synthetic-other");
+    assert(other_ap && other_ap->node.observer_id);
+    struct usteer_node_handler adversary = { .update_sta = adversarial_update };
+    list_add(&adversary.list, &node_handlers);
+    cross_gap = true;
+    run_rows(ln, 2, false, false, true);
+    assert(!cross_gap && ln->node.n_assoc == 2);
+    assert(!read_entry(id).epoch); /* unrelated AP context gap fences this attempt */
+    list_del(&adversary.list);
+    usteer_free_node(ctx, other_ap);
+    other_ap = NULL;
+    run_rows(ln, 2, false, false, true);
+    assert(read_entry(id).epoch);
+    puts("PASS cross-AP context gap fences in-flight reconciliation");
+    list_add(&adversary.list, &node_handlers);
+    late_disconnect = true;
+    run_rows(ln, 2, false, false, true);
+    assert(!late_disconnect && first(ln)->connected == STA_NOT_CONNECTED);
+    assert(!read_entry(id).epoch); /* row changed after accounting */
+    list_del(&adversary.list);
+    run_rows(ln, 2, false, false, true);
+    assert(read_entry(id).epoch);
+    puts("PASS settled association set rejects late row mutation");
     usteer_free_node(ctx, ln);
     assert(!obs_daemon_read(71, id, &e) && !e.id);
     assert(avl_is_empty(&stations));
