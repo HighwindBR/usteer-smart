@@ -7,7 +7,8 @@ typedef char page_budget_check[sizeof(struct obs_page)<=OBS_RESPONSE_BUDGET?1:-1
 typedef char total_budget_check[
     sizeof(struct obs_history)+OBS_HISTORY_SLOTS*sizeof(struct obs_decision_state)+
     sizeof(struct obs_snapshot_store)+sizeof(struct obs_inventory)+
-    sizeof(struct obs_comparison)+sizeof(struct obs_decision)<=256u*1024u?1:-1];
+    sizeof(struct obs_comparison)+sizeof(struct obs_decision)+
+    sizeof(struct obs_publish)+sizeof(struct obs_page)<=256u*1024u?1:-1];
 
 enum obs_snapshot_status obs_snapshot_init(struct obs_snapshot_store *s,uint64_t instance)
 {
@@ -37,6 +38,10 @@ static enum obs_snapshot_status writer_begin(struct obs_snapshot_store *s,
         return OBS_SNAP_CLOCK;
     }
     revoke(s);
+    if (context_generation>s->context_generation) {
+        s->evaluation_floor_ms=s->last_now;
+        s->fenced=false;
+    }
     s->last_now=now;
     s->context_generation=context_generation;
     if (s->generation==UINT64_MAX)
@@ -48,15 +53,62 @@ static enum obs_snapshot_status writer_begin(struct obs_snapshot_store *s,
 enum obs_snapshot_status obs_snapshot_invalidate(struct obs_snapshot_store *s,
     uint64_t context_generation,uint64_t now)
 {
-    return writer_begin(s,context_generation,now);
+    enum obs_snapshot_status rc=writer_begin(s,context_generation,now);
+    if (rc==OBS_SNAP_OK) {
+        s->fenced=true;
+        s->evaluation_floor_ms=now;
+    }
+    return rc;
 }
 
-static bool row_valid(const struct obs_publish_row *r,uint64_t now)
+static bool decision_valid(const struct obs_decision *d)
+{
+    if (d->pairs==0u && d->sustained_ms)
+        return false;
+    switch (d->status) {
+    case OBS_DEC_INSUFFICIENT:
+        if (d->reason==OBS_DEC_R_COMPARISON)
+            return d->comparison_reasons!=0;
+        return !d->comparison_reasons &&
+            (d->reason==OBS_DEC_R_DISABLED || d->reason==OBS_DEC_R_CONTEXT ||
+             d->reason==OBS_DEC_R_CLOCK || d->reason==OBS_DEC_R_DISCONTINUITY);
+    case OBS_DEC_NO_CANDIDATE:
+        return d->reason==OBS_DEC_R_NO_CANDIDATE && !d->comparison_reasons;
+    case OBS_DEC_STAY:
+        return d->reason==OBS_DEC_R_MARGIN && !d->pairs &&
+            d->delta_x4<OBS_ENTER_X4;
+    case OBS_DEC_OBSERVE:
+        switch (d->reason) {
+        case OBS_DEC_R_TEMPORAL: case OBS_DEC_R_VARIABILITY:
+            return !d->pairs && d->delta_x4>=OBS_EXIT_X4;
+        case OBS_DEC_R_DWELL: case OBS_DEC_R_DISCONTINUITY:
+            return d->pairs && d->delta_x4>=OBS_ENTER_X4 &&
+                (d->pairs<OBS_PAIR_MIN || d->sustained_ms<OBS_DWELL_MS);
+        case OBS_DEC_R_REPEATED:
+            return d->pairs && d->delta_x4>=OBS_ENTER_X4 &&
+                (d->pairs<OBS_PAIR_MIN || d->sustained_ms<OBS_DWELL_MS);
+        case OBS_DEC_R_UNPAIRED:
+            return d->pairs && d->delta_x4>=OBS_EXIT_X4;
+        default:
+            return false;
+        }
+    case OBS_DEC_WOULD_CONSIDER:
+        return (d->reason==OBS_DEC_R_SUSTAINED || d->reason==OBS_DEC_R_REPEATED) &&
+            d->pairs==OBS_PAIR_MIN && d->sustained_ms>=OBS_DWELL_MS &&
+            d->delta_x4>=OBS_EXIT_X4;
+    default:
+        return false;
+    }
+}
+
+static bool row_valid(const struct obs_publish_row *r,uint64_t now,
+                      uint64_t generation,uint64_t floor)
 {
     const struct obs_decision *d=&r->decision;
     bool compared=d->status==OBS_DEC_STAY || d->status==OBS_DEC_OBSERVE ||
         d->status==OBS_DEC_WOULD_CONSIDER;
     if (!r->association_key || !r->validity_ms ||
+        r->context_generation!=generation || r->evaluation_ms<floor ||
         r->evaluation_ms>now || now-r->evaluation_ms>=r->validity_ms ||
         now-r->evaluation_ms>=OBS_SNAPSHOT_TTL_MS ||
         !obs_frequency_supported(r->current_frequency) ||
@@ -72,11 +124,7 @@ static bool row_valid(const struct obs_publish_row *r,uint64_t now)
     } else if (d->candidate_id || r->candidate_frequency || d->delta_x4 ||
                d->pairs || d->sustained_ms)
         return false;
-    if (d->status==OBS_DEC_WOULD_CONSIDER &&
-        (d->pairs!=OBS_PAIR_MIN || d->sustained_ms<OBS_DWELL_MS ||
-         d->delta_x4<OBS_EXIT_X4))
-        return false;
-    return true;
+    return decision_valid(d);
 }
 
 static struct obs_public_row project(const struct obs_publish_row *r,unsigned int id)
@@ -99,6 +147,9 @@ enum obs_snapshot_status obs_snapshot_publish(struct obs_snapshot_store *s,
     enum obs_snapshot_status rc;
     if (!p)
         return OBS_SNAP_INVALID;
+    if (s && s->fenced && !s->clock_blocked &&
+        p->context_generation<=s->context_generation)
+        return OBS_SNAP_RETRY;
     rc=writer_begin(s,p->context_generation,p->now_ms);
     if (rc!=OBS_SNAP_OK)
         return rc;
@@ -107,7 +158,7 @@ enum obs_snapshot_status obs_snapshot_publish(struct obs_snapshot_store *s,
     for (i=0;i<p->count;++i) {
         const struct obs_publish_row *r=&p->rows[i];
         uint64_t age,remaining;
-        if (!row_valid(r,p->now_ms))
+        if (!row_valid(r,p->now_ms,p->context_generation,s->evaluation_floor_ms))
             return OBS_SNAP_INVALID;
         for (j=0;j<i;++j)
             if (p->rows[j].association_key==r->association_key)

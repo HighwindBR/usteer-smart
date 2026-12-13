@@ -15,9 +15,11 @@
  * association_key is process-local internal identity used only to order
  * and reject duplicates. No address, name, pointer, or free text accepted.
  * evaluation_ms and validity_ms describe the evaluated result, not reads.
- * A producer must invalidate on lifecycle/config/enable changes. */
+ * Each row must carry its original context generation. A producer must
+ * invalidate on lifecycle/config/enable changes; publication after explicit
+ * invalidation requires a strictly newer context generation. */
 struct obs_publish_row {
-    uint64_t association_key, evaluation_ms, validity_ms;
+    uint64_t association_key, context_generation, evaluation_ms, validity_ms;
     struct obs_decision decision;
     uint32_t current_frequency, candidate_frequency;
 };
@@ -42,8 +44,8 @@ struct obs_snapshot {
  * Keep watermarks across invalidation. Zero initialize once per instance. */
 struct obs_snapshot_store {
     struct obs_snapshot snapshot;
-    uint64_t last_now, generation, context_generation, instance;
-    bool clock_blocked;
+    uint64_t last_now, generation, context_generation, instance, evaluation_floor_ms;
+    bool clock_blocked, fenced;
 };
 enum obs_snapshot_status {
     OBS_SNAP_OK, OBS_SNAP_INVALID, OBS_SNAP_RETRY, OBS_SNAP_UNAVAILABLE,

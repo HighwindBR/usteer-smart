@@ -15,7 +15,7 @@ static void setup(unsigned int n)
     p.context_generation=1; p.now_ms=10000; p.complete=true; p.count=n;
     for (unsigned int i=0;i<n;++i) {
         p.rows[i]=(struct obs_publish_row){
-            .association_key=UINT64_C(90000000)+n-i,.evaluation_ms=10000,
+            .association_key=UINT64_C(90000000)+n-i,.context_generation=1,.evaluation_ms=10000,
             .validity_ms=4000,.current_frequency=2462,.candidate_frequency=5745,
             .decision={.status=OBS_DEC_WOULD_CONSIDER,.reason=OBS_DEC_R_SUSTAINED,
                 .candidate_id=UINT64_C(88000000)+i,.delta_x4=32,.pairs=3,.sustained_ms=4000}
@@ -158,6 +158,19 @@ static void contradictions(void)
         .reason=OBS_DEC_R_NO_CANDIDATE,.comparison_reasons=OBS_CMP_COVERAGE};
     p.rows[0].candidate_frequency=0;
     assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_INVALID);
+    p.rows[0].decision.comparison_reasons=0;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_OK);
+    setup(1);
+    p.rows[0].decision=(struct obs_decision){.status=OBS_DEC_OBSERVE,
+        .reason=OBS_DEC_R_UNPAIRED,.candidate_id=8,.delta_x4=20,.pairs=3,.sustained_ms=4000};
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_OK);
+    p.rows[0].decision.reason=OBS_DEC_R_DWELL;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_INVALID);
+    p.rows[0].decision=(struct obs_decision){.status=OBS_DEC_STAY,
+        .reason=OBS_DEC_R_MARGIN,.candidate_id=8,.delta_x4=31};
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_OK);
+    p.rows[0].decision.delta_x4=32;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_INVALID);
 }
 static void invalidate_fence(void)
 {
@@ -171,6 +184,8 @@ static void invalidate_fence(void)
     /* Old evaluation may not be relabeled into a new generation. */
     assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_INVALID);
     p.rows[0].evaluation_ms=10002;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_INVALID);
+    p.rows[0].context_generation=2;
     assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_OK);
     assert(obs_snapshot_read(&s,&q,10002,true,&page)==OBS_SNAP_OK);
 }

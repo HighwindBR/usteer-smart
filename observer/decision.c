@@ -131,7 +131,9 @@ struct obs_decision obs_decide(struct obs_decision_state *s,
             c=&comparison.rows[i];
     if (!c) {
         clear_progress(s);
-        return result(OBS_DEC_INSUFFICIENT,OBS_DEC_R_COMPARISON);
+        o=result(OBS_DEC_INSUFFICIENT,OBS_DEC_R_COMPARISON);
+        o.comparison_reasons=OBS_CMP_IDENTITY;
+        return o;
     }
     same=s->pairs && same_ap(s->candidate,c->ap);
     if (!same)
@@ -160,7 +162,7 @@ struct obs_decision obs_decide(struct obs_decision_state *s,
         (ref_advance ? rt<=s->ref_last : rt!=s->ref_last) ||
         (target_advance ? tt<=s->target_last : tt!=s->target_last)) {
         clear_progress(s);
-        return describe(s,c,OBS_DEC_INSUFFICIENT,OBS_DEC_R_DISCONTINUITY);
+        return result(OBS_DEC_INSUFFICIENT,OBS_DEC_R_DISCONTINUITY);
     }
     if (!ref_advance && !target_advance)
         return describe(s,c,s->qualified?OBS_DEC_WOULD_CONSIDER:OBS_DEC_OBSERVE,
