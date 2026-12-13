@@ -66,3 +66,11 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror -Os -ffreestanding -fno-builtin -c observer/decision.c -o "$RUNNER_TEMP/observer-decision.o"
           nm -u "$RUNNER_TEMP/observer-decision.o"
           test -z "$(nm -u "$RUNNER_TEMP/observer-decision.o" | awk '{print $NF}' | grep -Ev '^(memset|memcpy|obs_compare_candidates|obs_frequency_supported)$' || true)"
+      - name: Test offline immutable snapshot with sanitizers
+        run: |
+          set -eu
+          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/snapshot.c tests/observer_snapshot.c -o "$RUNNER_TEMP/observer-snapshot"
+          ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-snapshot"
+          cc -std=c99 -Wall -Wextra -Werror -Os -ffreestanding -fno-builtin -c observer/snapshot.c -o "$RUNNER_TEMP/observer-snapshot.o"
+          nm -u "$RUNNER_TEMP/observer-snapshot.o"
+          test -z "$(nm -u "$RUNNER_TEMP/observer-snapshot.o" | awk '{print $NF}' | grep -Ev '^(memset|memcpy|obs_frequency_supported)$' || true)"
