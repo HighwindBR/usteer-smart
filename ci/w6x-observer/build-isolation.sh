@@ -69,13 +69,6 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work
 # Private broker for actual AP object allocation/free; no daemon main or RF.
 cc "${flags[@]}" -no-pie "$repo/tests/observer_lifetime_callback.c" "$work/coverage-main.o" "${sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--wrap=calloc -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-lifetime-callback"
-mkdir "$work/acl"
-"$prefix/sbin/ubusd" -A "$work/acl" -s "$work/observer.sock" > "$work/broker.log" 2>&1 &
-broker=$!
-trap 'kill -KILL "$broker" 2>/dev/null || true; wait "$broker" 2>/dev/null || true; rm -rf "$work"' EXIT
-for i in $(seq 1 100); do
-    [[ -S "$work/observer.sock" ]] && break
-    sleep 0.05
-done
-test -S "$work/observer.sock"
-ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 timeout -k 5s 30s "$work/observer-lifetime-callback" "$work/observer.sock"
+# Reuse the established private-broker pattern: root only in ephemeral CI.
+# A single supervisor owns both child processes and reports startup errors.
+sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/lifetime-broker.py" "$work"
