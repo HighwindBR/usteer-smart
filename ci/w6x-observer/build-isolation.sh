@@ -97,6 +97,7 @@ cc "${flags[@]}" -no-pie "$repo/tests/observer_continuity.c" "$repo/observer/con
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-continuity"
 # Real asynchronous get_clients fixture (same private broker).
 cc "${flags[@]}" -no-pie "$repo/tests/observer_async_callback.c" "$work/coverage-main.o" "${sources[@]}" \
+    "$repo/observer/continuity.c" "$repo/observer/normalize.c" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-async-callback"
 # Reuse the established private-broker pattern: root only in ephemeral CI.
 # A single supervisor owns both child processes and reports startup errors.

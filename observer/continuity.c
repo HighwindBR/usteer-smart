@@ -74,10 +74,11 @@ static bool expired(const struct obs_continuity *s,uint64_t now)
     return now<start || now-start>=OBS_REG_TTL_MS;
 }
 static bool collect(const struct obs_continuity *s,const struct obs_completed_pool *p,
-    const struct obs_closed_scope *c,uint64_t now,struct obs_continuity_record *next)
+    const struct obs_closed_scope *c,uint64_t now,uint64_t event_capture,struct obs_continuity_record *next)
 {
     struct obs_completed_ap cap;
     uint64_t min=now,max=0;
+    bool event_matched=!event_capture;
     *next=s->active;
     next->revision=c->revision;
     for(unsigned int i=0;i<c->count;++i) {
@@ -89,11 +90,12 @@ static bool collect(const struct obs_continuity *s,const struct obs_completed_po
                          cap.captured_ms<s->active.capture_ms[i]))) return false;
         for(unsigned int j=0;j<i;++j)
             if(next->capture_ids[j]==cap.capture_id) return false;
+        if(cap.capture_id==event_capture && cap.completed_ms==now) event_matched=true;
         next->capture_ids[i]=cap.capture_id; next->capture_ms[i]=cap.captured_ms;
         if(cap.captured_ms<min) min=cap.captured_ms;
         if(cap.captured_ms>max) max=cap.captured_ms;
     }
-    if(max-min>OBS_REG_SKEW_MS) return false;
+    if(!event_matched || max-min>OBS_REG_SKEW_MS) return false;
     next->validated_ms=min;
     return true;
 }
@@ -116,7 +118,7 @@ enum obs_continuity_status obs_continuity_observe(struct obs_continuity *s,
     /* The pool's serial and terminal timestamp originate at record().
      * An old capture or a later invocation cannot masquerade as that event. */
     if(!event_capture || p->serial!=event_capture || p->last_ms!=now ||
-        !collect(s,p,c,now,&next)) return OBS_CONT_WAIT;
+        !collect(s,p,c,now,event_capture,&next)) return OBS_CONT_WAIT;
     bool event_member=false;
     for(unsigned int i=0;i<c->count;++i) {
         if(next.capture_ids[i]==event_capture) event_member=true;
@@ -142,7 +144,7 @@ bool obs_continuity_read(const struct obs_continuity *s,const struct obs_discove
     memset(out,0,sizeof(*out));
     if(!s || !d || !p || !c || !s->ready || s->blocked || now<s->last_ms ||
         expired(s,now) || !current_ok(s,d,c,token) ||
-        c->revision!=s->active.revision || !collect(s,p,c,now,&next)) return false;
+        c->revision!=s->active.revision || !collect(s,p,c,now,0,&next)) return false;
     /* Do not claim a lease over different or pending captures. */
     for(unsigned int i=0;i<c->count;++i)
         if(next.capture_ids[i]!=s->active.capture_ids[i] ||

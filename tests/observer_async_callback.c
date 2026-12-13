@@ -2,6 +2,10 @@
 /* Actual pinned libubus DATA and terminal STATUS, private broker only. */
 #include <stdio.h>
 #include "../observer/discovery.h"
+#include "../observer/continuity.h"
+#include <unistd.h>
+static bool lease_record(struct obs_completed_pool *, const struct obs_req_stage *,
+    struct obs_completed_fence, uint64_t, const struct obs_life_entry *);
 static void fixture_invalidate(struct obs_discovery *d, int line)
 {
     fprintf(stderr, "discovery invalidate at local_node.c:%d active=%d count=%u\n", line, d->active, d->count);
@@ -17,7 +21,9 @@ static int fixture_lookup(struct ubus_context *ctx, const char *path,
 }
 #define obs_discovery_invalidate(d) fixture_invalidate((d), __LINE__)
 #define ubus_lookup(ctx,path,cb,priv) fixture_lookup((ctx),(path),(cb),(priv))
+#define obs_completed_record lease_record
 #include "../local_node.c"
+#undef obs_completed_record
 #undef ubus_lookup
 #undef obs_discovery_invalidate
 #include <assert.h>
@@ -193,6 +199,41 @@ static void topology_fixture(bool empty, const char *socket)
     assert(n == 3);
     puts("PASS actual two-AP discovery and real object-add event revoke evidence without truncating legacy membership");
 }
+/* Explicit fixture configuration, independent of successful enumeration.
+ * This is NOT a production authority or proof of ACL/event completeness. */
+static const char *const expected_names[]={"hostapd.synthetic-async",
+    "hostapd.synthetic-topology-extra"};
+static struct obs_continuity lease;
+static bool lease_enabled;
+static enum obs_continuity_status lease_status;
+static unsigned int lease_events;
+static bool lease_current(struct obs_closed_scope *c)
+{
+    memset(c,0,sizeof(*c));
+    c->session=obs_daemon_session(); c->config=usteer_policy_config_generation;
+    c->gap=obs_daemon_gap_token(); c->revision=obs_daemon_revision();
+    c->topology_id=observer_discovery.serial; c->topology_ms=observer_discovery.captured_ms;
+    c->count=ARRAY_SIZE(expected_names);
+    c->authoritative=c->continuous=true; /* controlled synthetic authority only */
+    for(unsigned int i=0;i<c->count;++i) {
+        struct usteer_local_node *ln=avl_find_element(&local_nodes,expected_names[i],ln,node.avl);
+        if(!ln) return false;
+        c->members[i]=(struct obs_scope_member){.fence=observer_capture_fence(ln),.scope_id=42};
+    }
+    return true;
+}
+static bool lease_record(struct obs_completed_pool *p,const struct obs_req_stage *stage,
+    struct obs_completed_fence f,uint64_t now,const struct obs_life_entry *rows)
+{
+    bool ok=obs_completed_record(p,stage,f,now,rows);
+    if(ok && lease_enabled) {
+        struct obs_closed_scope c;
+        assert(lease_current(&c));
+        lease_status=obs_continuity_observe(&lease,&observer_discovery,p,&c,42,p->serial,now);
+        ++lease_events;
+    }
+    return ok;
+}
 static void capture_both(void)
 {
     usteer_local_nodes_init(ubus_ctx);
@@ -205,6 +246,15 @@ static void capture_both(void)
     usteer_telemetry_context_changed(&a->node);
     usteer_telemetry_context_changed(&bnode->node);
     struct obs_completed_ap ca, cb;
+    struct obs_closed_scope current;
+    assert(lease_current(&current));
+    struct obs_continuity_authority authority={.session=current.session,.config=current.config,
+        .gap=current.gap,.scope_token=42,.count=current.count,.verified=true,.event_continuity=true};
+    for(unsigned int i=0;i<current.count;++i)
+        authority.members[i]=(struct obs_continuity_member){.ap=current.members[i].fence.ap,
+            .peer=current.members[i].fence.peer,.scope_id=42};
+    assert(obs_continuity_bind(&lease,&authority,&observer_discovery,observer_now()));
+    lease_enabled=true;
     begin(a); call(a->obj_id,"data"); call(a->obj_id,"finish_ok");
     assert(completed(a,&ca) && ca.count==1);
     uint64_t old_capture=ca.capture_id, old_epoch=ca.rows[0].epoch;
@@ -227,8 +277,33 @@ static void capture_both(void)
     call(a->obj_id,"data"); call(a->obj_id,"finish_ok");
     assert(completed(a,&ca) && completed(bnode,&cb) && cb.capture_id==b_capture);
     puts("PASS real pending AP capture does not refresh or erase unrelated stable capture");
+    assert(lease_events==4 && lease.ready && lease.serial==1);
+    struct obs_continuity_record proof;
+    /* All-new round: two actual terminal callbacks, no read-side renewal.
+     * Wait in the fixture only, not in the daemon. */
+    uloop_timeout_cancel(&a->req_timer); uloop_timeout_cancel(&bnode->req_timer);
+    usleep(2800000);
+    begin(bnode); call(bnode->obj_id,"data"); call(bnode->obj_id,"finish_ok");
+    begin(a); call(a->obj_id,"data"); call(a->obj_id,"finish_ok");
+    assert(lease.serial==2 && lease_status==OBS_CONT_OK);
+    uloop_timeout_cancel(&a->req_timer); uloop_timeout_cancel(&bnode->req_timer);
+    usleep(2800000);
+    begin(bnode); call(bnode->obj_id,"data"); call(bnode->obj_id,"finish_ok");
+    begin(a); call(a->obj_id,"data"); call(a->obj_id,"finish_ok");
+    assert(lease.serial==3 && lease_status==OBS_CONT_OK && lease_events==8);
+    assert(lease_current(&current));
+    uint64_t now=observer_now();
+    assert(!obs_discovery_read(&observer_discovery,current.session,current.config,now,
+        (struct obs_discovery[1]){{0}}));
+    assert(obs_continuity_read(&lease,&observer_discovery,&observer_completed,&current,42,now,&proof));
+    assert(proof.discovery_ms==observer_discovery.captured_ms && proof.lease_id==3 &&
+        proof.validated_ms>proof.discovery_ms);
+    puts("PASS actual terminal callbacks renew separate fixture lease beyond original discovery TTL");
+    lease_enabled=false;
     usteer_free_node(ubus_ctx,a);
     assert(!completed(bnode,&cb)); /* global continuity fence */
+    assert(!lease_current(&current));
+    assert(!obs_continuity_read(&lease,&observer_discovery,&observer_completed,&current,42,observer_now(),&proof));
     usteer_free_node(ubus_ctx,bnode);
     assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));
 }

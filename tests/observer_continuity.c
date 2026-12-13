@@ -59,7 +59,19 @@ int main(void)
     assert(read_at(400) && read_at(500) && !memcmp(&saved,&state,sizeof(state)));
     assert(obs_continuity_observe(&state,&d,&p,&c,42,p.serial,501)==OBS_CONT_WAIT);
     assert(state.active.lease_id==1 && state.active.validated_ms==200);
-    puts("PASS continuity replay and read cannot mint token or advance source time");
+    /* A failed pool record can advance last_ms without minting a token.
+     * It must not turn the old terminal into a new successful event. */
+    setup(); bind_scope(); assert(record(0,200)==OBS_CONT_WAIT);
+    struct obs_completed_fence f=c.members[1].fence;
+    struct obs_req_stage req={.binding={.session=f.session,.ap=f.ap,.context=f.context,
+        .config=f.config,.gap=f.gap,.peer=f.peer,.seq=1},.ticket=2,.issued_ms=299,
+        .captured_ms=300,.revision=f.revision,.seen=true,.staged=true};
+    assert(obs_completed_record(&p,&req,f,301,NULL)); /* no observe yet */
+    struct obs_completed_fence unrelated=f; unrelated.ap=99; unrelated.peer=99;
+    assert(!obs_completed_record(&p,&req,unrelated,302,NULL));
+    assert(p.last_ms==302 && p.serial==2);
+    assert(obs_continuity_observe(&state,&d,&p,&c,42,2,302)==OBS_CONT_WAIT && !state.ready);
+    puts("PASS continuity replay, failed terminal and read cannot mint token or advance source time");
     setup(); a.verified=false; assert(!obs_continuity_bind(&state,&a,&d,110) && state.blocked);
     setup(); a.event_continuity=false; assert(!obs_continuity_bind(&state,&a,&d,110));
     setup(); a.count=1; assert(!obs_continuity_bind(&state,&a,&d,110));
