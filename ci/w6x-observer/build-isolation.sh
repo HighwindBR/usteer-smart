@@ -69,6 +69,14 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work
 # Private broker for actual AP object allocation/free; no daemon main or RF.
 cc "${flags[@]}" -no-pie "$repo/tests/observer_lifetime_callback.c" "$work/coverage-main.o" "${sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--wrap=calloc -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-lifetime-callback"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-lifetime-callback" --stop-before-start
+cc "${flags[@]}" -no-pie "$repo/tests/observer_session.c" "$repo/observer/session.c" \
+    -Wl,--wrap=getrandom -o "$work/observer-session"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-session"
+# Real main with forced entropy failure; any attempted broker connect aborts.
+cc "${flags[@]}" -no-pie "$repo/main.c" "$repo/local_node.c" "${sources[@]}" "$repo/tests/observer_session_fault.c" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--wrap=getrandom -Wl,--wrap=ubus_connect \
+    -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-session-fault"
 # Reuse the established private-broker pattern: root only in ephemeral CI.
 # A single supervisor owns both child processes and reports startup errors.
 sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/lifetime-broker.py" "$work"

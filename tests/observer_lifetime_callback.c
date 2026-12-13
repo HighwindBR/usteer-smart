@@ -37,6 +37,13 @@ static void adversarial_update(struct usteer_node *node, struct sta_info *si)
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    if (!strcmp(argv[1], "--stop-before-start")) {
+        assert(!obs_daemon_session() && !obs_daemon_ready());
+        obs_daemon_stop();
+        assert(!obs_daemon_start(71) && !obs_daemon_session());
+        puts("PASS stop before start cannot resurrect session");
+        return 0;
+    }
     setvbuf(stdout, NULL, _IONBF, 0);
     usteer_init_defaults();
     config.local_mode = true;
@@ -49,7 +56,7 @@ int main(int argc, char **argv)
     assert(ln && ln->ev.obj.id && !ln->node.observer_id);
     assert(!obs_daemon_start(71)); /* cannot attach to existing objects */
     usteer_free_node(ctx, ln);
-    assert(obs_daemon_start(71));
+    assert(obs_daemon_start(71) && obs_daemon_session() == 71);
     obs_coverage_enable(&observer_coverage, true);
     ln = usteer_get_node(ctx, "hostapd.synthetic-life");
     assert(ln && ln->ev.obj.id && ln->node.observer_id);
@@ -134,7 +141,7 @@ int main(int argc, char **argv)
     usteer_free_node(ctx, ln);
     assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));
     obs_daemon_stop();
-    assert(!obs_daemon_start(72));
+    assert(!obs_daemon_start(72) && !obs_daemon_session());
     ubus_free(ctx);
     ubus_ctx = NULL;
     blob_buf_free(&b);
