@@ -21,11 +21,15 @@ static int send_data(struct ubus_context *ctx, struct ubus_object *obj,
     assert(held);
     assert(!blob_buf_init(&reply, 0));
     blobmsg_add_u32(&reply, "freq", 2462);
-    void *clients = blobmsg_open_table(&reply, "clients");
-    void *row = blobmsg_open_table(&reply, "02:00:00:00:00:01");
-    blobmsg_add_u8(&reply, "assoc", true);
-    blobmsg_close_table(&reply, row);
-    blobmsg_close_table(&reply, clients);
+    if (strcmp(method, "bad_data")) {
+        void *clients = blobmsg_open_table(&reply, "clients");
+        if (strcmp(method, "empty_data")) {
+            void *row = blobmsg_open_table(&reply, "02:00:00:00:00:01");
+            blobmsg_add_u8(&reply, "assoc", true);
+            blobmsg_close_table(&reply, row);
+        }
+        blobmsg_close_table(&reply, clients);
+    }
     assert(!ubus_send_reply(ctx, &deferred, reply.head));
     blob_buf_free(&reply);
     return 0;
@@ -42,6 +46,8 @@ static int finish(struct ubus_context *ctx, struct ubus_object *obj,
 static const struct ubus_method methods[] = {
     UBUS_METHOD_NOARG("get_clients", hold),
     UBUS_METHOD_NOARG("data", send_data),
+    UBUS_METHOD_NOARG("bad_data", send_data),
+    UBUS_METHOD_NOARG("empty_data", send_data),
     UBUS_METHOD_NOARG("finish_ok", finish),
     UBUS_METHOD_NOARG("finish_error", finish),
 };
@@ -113,7 +119,75 @@ int main(int argc, char **argv)
     call(id, "finish_ok");
     assert(epoch(ln) != 0);
     puts("PASS real DATA remains staged until terminal success; error refuses epoch");
+    uint64_t first_epoch = epoch(ln);
+    begin(ln);
+    call(id, "data");
+    call(id, "finish_ok");
+    assert(epoch(ln) == first_epoch); /* unchanged observation, no epoch churn */
+    begin(ln);
+    call(id, "finish_ok");
+    assert(!epoch(ln) && ln->node.n_assoc == 1);
+    begin(ln);
+    call(id, "data");
+    call(id, "data");
+    call(id, "finish_ok");
+    assert(!epoch(ln) && ln->node.n_assoc == 1);
+    begin(ln);
+    call(id, "bad_data");
+    call(id, "finish_ok");
+    assert(!epoch(ln) && ln->node.n_assoc == 1);
+    puts("PASS real missing, duplicate, malformed DATA fail closed; repeat preserves epoch");
+    begin(ln);
+    call(id, "data");
+    usteer_local_node_state_reset(ln);
+    call(id, "data"); /* late DATA after real abort */
+    call(id, "finish_ok");
+    assert(!epoch(ln) && ln->node.n_assoc == 1);
+    assert(!obs_req_cancel(&observer_requests, ln->node.observer_id));
+    begin(ln);
+    call(id, "data");
+    call(id, "finish_ok");
+    assert(epoch(ln) > first_epoch);
+    puts("PASS real abort discards stage and late DATA/STATUS; fresh retry succeeds");
+    begin(ln);
+    call(id, "data");
+    usteer_telemetry_context_changed(&ln->node);
+    call(id, "finish_ok");
+    assert(!epoch(ln));
+    begin(ln);
+    call(id, "data");
+    ++usteer_policy_config_generation; /* synthetic accepted-generation boundary */
+    call(id, "finish_ok");
+    assert(!epoch(ln));
+    begin(ln);
+    call(id, "data");
+    /* An intervening actual disconnect advances the ledger revision. */
+    call(id, "finish_ok");
+    assert(epoch(ln));
+    begin(ln);
+    call(id, "data");
+    usteer_sta_disconnected(entry(ln));
+    call(id, "finish_ok");
+    assert(!epoch(ln));
+    puts("PASS real context and disconnect, synthetic config-generation change fence terminal commit");
+    begin(ln);
+    call(id, "empty_data");
+    call(id, "finish_ok");
+    assert(!epoch(ln) && !ln->node.n_assoc);
+    begin(ln);
+    call(id, "data");
+    call(id, "finish_ok");
+    assert(epoch(ln) > first_epoch);
+    puts("PASS real valid empty census and next confirmed association");
+    begin(ln);
+    call(id, "data");
     usteer_free_node(ubus_ctx, ln);
+    call(id, "data");
+    call(id, "finish_ok");
+    assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));
+    for (unsigned int i = 0; i < OBS_LIFE_AP_MAX; ++i)
+        assert(!observer_requests.slots[i].ticket);
+    puts("PASS actual AP teardown aborts pending stage and ignores late wire response");
     obs_daemon_coverage_set(false);
     obs_daemon_stop();
     ubus_free(ubus_ctx);

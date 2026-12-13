@@ -77,6 +77,9 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work
 cc "${flags[@]}" -no-pie "$repo/main.c" "$repo/local_node.c" "${sources[@]}" "$repo/tests/observer_session_fault.c" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--wrap=getrandom -Wl,--wrap=ubus_connect \
     -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-session-fault"
+# Bounded request staging, original times, capacity and clock regressions.
+cc "${flags[@]}" -no-pie "$repo/tests/observer_request.c" "$repo/observer/request.c" -o "$work/observer-request"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-request"
 # Real asynchronous get_clients fixture (same private broker).
 cc "${flags[@]}" -no-pie "$repo/tests/observer_async_callback.c" "$work/coverage-main.o" "${sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-async-callback"
