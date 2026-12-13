@@ -485,7 +485,8 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 	uint64_t coverage_ticket = obs_coverage_begin(&observer_coverage,
 		node->disabled ? 0 : node->telemetry_context);
 	uint64_t associated_ids[OBS_COVERAGE_MAX];
-	unsigned int associated_count = 0;
+	unsigned int associated_count = 0, settled_count = 0;
+	bool settled_matches = true;
 	if (!coverage_ticket)
 		obs_daemon_gap();
 	uint64_t continuity = obs_daemon_gap_token();
@@ -570,6 +571,24 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 	node->n_assoc = n_assoc;
 
 	list_for_each_entry(si, &node->sta_info, node_list) {
+#ifdef USTEER_OBSERVER_LAB
+		/* This existing final pass sees rows after all update handlers.
+		 * n_assoc alone cannot prove a previously processed row is
+		 * still associated. Do bounded set accounting, never alter it. */
+		if (coverage_ticket && continuity && settled_matches &&
+		    si->connected == STA_CONNECTED) {
+			bool found = false;
+			for (unsigned int i = 0; i < associated_count; ++i)
+				if (associated_ids[i] == si->observer_id) {
+					found = true;
+					break;
+				}
+			if (!found || settled_count == OBS_COVERAGE_MAX)
+				settled_matches = false;
+			else
+				settled_count++;
+		}
+#endif
 		if (si->connected != STA_DISCONNECTED)
 			continue;
 
@@ -578,7 +597,8 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 			MAC_ADDR_DATA(si->sta->addr), usteer_node_name(node));
 	}
 #ifdef USTEER_OBSERVER_LAB
-	if (continuity && continuity != obs_daemon_gap_token())
+	if (continuity && (continuity != obs_daemon_gap_token() ||
+	    !settled_matches || settled_count != associated_count))
 		obs_coverage_reject(&observer_coverage);
 	obs_coverage_end(&observer_coverage, coverage_ticket, node->telemetry_context,
 		!node->disabled && n_assoc >= 0, n_assoc >= 0 ? (unsigned int)n_assoc : 0);

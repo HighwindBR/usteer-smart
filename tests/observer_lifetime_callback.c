@@ -106,6 +106,13 @@ int main(int argc, char **argv)
     run_rows(ln, 2, false, false, true);
     assert(!late_disconnect && first(ln)->connected == STA_NOT_CONNECTED);
     assert(!read_entry(id).epoch); /* row changed after accounting */
+    const uint8_t second_mac[6] = {2,0,0,0,0,2};
+    struct sta *second_sta = usteer_sta_get(second_mac, false);
+    assert(second_sta);
+    struct sta_info *second_si = usteer_sta_info_get(second_sta, &ln->node, NULL);
+    assert(second_si && second_si->connected == STA_CONNECTED);
+    assert(!read_entry(second_si->observer_id).epoch); /* no partial commit */
+    assert(observer_coverage.result == OBS_COV_INCOMPLETE);
     list_del(&adversary.list);
     run_rows(ln, 2, false, false, true);
     assert(read_entry(id).epoch);
