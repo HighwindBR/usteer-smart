@@ -1,8 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Actual pinned libubus DATA and terminal STATUS, private broker only. */
-#include "../local_node.c"
-#include <assert.h>
 #include <stdio.h>
+#include "../observer/discovery.h"
+static void fixture_invalidate(struct obs_discovery *d, int line)
+{
+    fprintf(stderr, "discovery invalidate at local_node.c:%d active=%d count=%u\n", line, d->active, d->count);
+    obs_discovery_invalidate(d);
+}
+#define obs_discovery_invalidate(d) fixture_invalidate((d), __LINE__)
+#include "../local_node.c"
+#undef obs_discovery_invalidate
+#include <assert.h>
 
 static struct ubus_request_data deferred;
 static bool held;
@@ -107,6 +115,12 @@ int main(int argc, char **argv)
     assert(ln && ln->obj_id == id);
     struct obs_discovery captured;
     uint64_t read_at = observer_now();
+    fprintf(stderr, "discovery state active=%d valid=%d bad=%d blocked=%d count=%u session=%d token=%d config_match=%d time_ok=%d\n",
+        observer_discovery.active, observer_discovery.valid, observer_discovery.bad,
+        observer_discovery.blocked, observer_discovery.count, observer_discovery.session == 71,
+        observer_discovery.serial != 0, observer_discovery.config == usteer_policy_config_generation,
+        read_at >= observer_discovery.completed_ms && read_at >= observer_discovery.captured_ms &&
+        read_at - observer_discovery.captured_ms < OBS_DISCOVERY_TTL_MS);
     assert(obs_discovery_read(&observer_discovery,71,usteer_policy_config_generation,read_at,&captured));
     assert(captured.count == 1 && captured.members[0].peer == id &&
         captured.members[0].ap == ln->node.observer_id && captured.serial);
