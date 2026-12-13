@@ -58,7 +58,7 @@ IF(USTEER_OBSERVER_LAB)
         ${SOURCES}
         observer/normalize.c observer/history.c observer/r24_input.c
         observer/candidates.c observer/decision.c observer/snapshot.c
-        observer/registry.c observer/lifetime.c observer/coverage.c observer/daemon_lifetime.c observer/session.c observer/request.c observer/discovery.c observer/completed.c)
+        observer/registry.c observer/lifetime.c observer/coverage.c observer/daemon_lifetime.c observer/session.c observer/request.c observer/discovery.c observer/completed.c observer/scope.c)
     TARGET_COMPILE_DEFINITIONS(usteerd-observer-lab PRIVATE USTEER_OBSERVER_LAB=1)
     TARGET_LINK_LIBRARIES(usteerd-observer-lab ubox ubus blobmsg_json
         ${LIBS_EXTRA} ${libjson} ${NL_LIBS})

@@ -5,6 +5,13 @@ on:
     paths:
       - 'CMakeLists.txt'
       - 'main.c'
+      - 'node.h'
+      - 'observer/scope.*'
+      - 'tests/observer_scope.c'
+      - 'observer/continuity.*'
+      - 'observer/assembly.*'
+      - 'tests/observer_continuity.c'
+      - 'tests/observer_assembly.c'
       - 'observer/session.*'
       - 'observer/request.*'
       - 'observer/discovery.*'

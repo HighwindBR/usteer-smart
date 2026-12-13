@@ -181,7 +181,7 @@ static int usage(const char *prog)
 		"Options:\n"
 		" -c <json>:    Managed startup with validated configuration snapshot\n"
 #ifdef USTEER_OBSERVER_LAB
-		" --lab-socket <path> [--observer] -c <json>: isolated laboratory only\n"
+		" --lab-socket <path> [--observer [--observer-scope <names>]] -c <json>: isolated laboratory only\n"
 #endif
 		" -C <json>:    Validate configuration and exit (no runtime actions)\n"
 		" -v:           Increase debug level (repeat for more messages):\n"
@@ -238,14 +238,25 @@ int main(int argc, char **argv)
 #ifdef USTEER_OBSERVER_LAB
 	const char *lab_socket = NULL;
 	bool lab_observer = false;
+	const char *lab_scope = NULL;
 	uint64_t lab_session = 0;
 	/* Explicit managed invocation only. No implicit socket or env switch. */
 	if (argc > 1 && !strcmp(argv[1], "--lab-socket")) {
-		if ((argc != 5 && argc != 6) || argv[2][0] != '/')
+		if ((argc != 5 && argc != 6 && argc != 8) || argv[2][0] != '/')
 			return usage(argv[0]);
 		lab_socket = argv[2];
-		lab_observer = argc == 6 && !strcmp(argv[3], "--observer");
-		if ((argc == 6 && !lab_observer) || strcmp(argv[argc-2], "-c"))
+		lab_observer = (argc == 6 || argc == 8) && !strcmp(argv[3], "--observer");
+		if ((argc != 5 && !lab_observer) || strcmp(argv[argc-2], "-c"))
+			return usage(argv[0]);
+		if (argc == 8 && strcmp(argv[4], "--observer-scope"))
+			return usage(argv[0]);
+		if (argc == 8)
+			lab_scope = argv[5];
+		if (lab_scope && !obs_daemon_scope_configure(lab_scope)) {
+			fprintf(stderr, "observer-lab: invalid scope configuration\n");
+			return 2;
+		}
+		if (argc == 8 && !lab_scope)
 			return usage(argv[0]);
 		managed = true;
 		check = false;
@@ -361,6 +372,9 @@ int main(int argc, char **argv)
 		usteer_local_nodes_init(ubus_ctx);
 	}
 #ifdef USTEER_OBSERVER_LAB
+	if (lab_scope)
+		fprintf(stderr, "observer-lab: expected scope %s (no continuity authority)\n",
+			obs_daemon_scope_mapped() ? "mapped" : "unavailable");
 	if (lab_observer)
 		fprintf(stderr, "observer-lab: session %s\n",
 			obs_daemon_ready() ? "started" : "blocked during startup");

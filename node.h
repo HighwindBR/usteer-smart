@@ -46,6 +46,9 @@ struct usteer_local_node {
 	int req_state;
 
 	uint32_t obj_id;
+#ifdef USTEER_OBSERVER_LAB
+	bool observer_subscribed;
+#endif
 
 	float load_ewma;
 	int load_thr_count;

@@ -60,7 +60,7 @@ flags=(-std=gnu99 -O1 -g -Wall -Werror -fno-pie -fno-omit-frame-pointer
     -fsanitize=address,undefined -fno-sanitize-recover=all -I"$prefix/include"
     -DUSTEER_OBSERVER_LAB=1)
 cc "${flags[@]}" -Dmain=usteer_unused_daemon_main -c "$repo/main.c" -o "$work/coverage-main.o"
-sources=(node.c sta.c policy.c ubus.c remote.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c diagnostics.c correlation.c quality.c observer/coverage.c observer/lifetime.c observer/daemon_lifetime.c observer/session.c observer/request.c observer/discovery.c observer/completed.c)
+sources=(node.c sta.c policy.c ubus.c remote.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c diagnostics.c correlation.c quality.c observer/coverage.c observer/lifetime.c observer/daemon_lifetime.c observer/session.c observer/request.c observer/discovery.c observer/completed.c observer/scope.c)
 for i in "${!sources[@]}"; do sources[$i]="$repo/${sources[$i]}"; done
 cc "${flags[@]}" -no-pie "$repo/tests/observer_capture_callback.c" "$work/coverage-main.o" "${sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--wrap=calloc -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-capture-callback"
@@ -96,6 +96,10 @@ cc "${flags[@]}" -no-pie "$repo/tests/observer_continuity.c" "$repo/observer/con
     "$repo/observer/discovery.c" "$repo/observer/completed.c" "$repo/observer/normalize.c" \
     "$repo/observer/assembly.c" "$repo/observer/registry.c" -o "$work/observer-continuity"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-continuity"
+# Explicit expected membership, not continuity authority.
+cc "${flags[@]}" -no-pie "$repo/tests/observer_scope.c" "$repo/observer/scope.c" \
+    "$repo/observer/discovery.c" -o "$work/observer-scope"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-scope"
 # Real asynchronous get_clients fixture (same private broker).
 cc "${flags[@]}" -no-pie "$repo/tests/observer_async_callback.c" "$work/coverage-main.o" "${sources[@]}" \
     "$repo/observer/continuity.c" "$repo/observer/normalize.c" \
