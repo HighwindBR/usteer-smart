@@ -50,10 +50,10 @@ static uint64_t remaining(const struct obs_census *c,uint64_t now)
     }
     /* Empty topology still has bounded freshness; do not let zero rows
      * describe a network forever. */
-    if(now<c->now_ms || now-c->now_ms>=OBS_REG_TTL_MS)
+    if(now<c->topology_ms || now-c->topology_ms>=OBS_REG_TTL_MS)
         return 0;
-    if(OBS_REG_TTL_MS-(now-c->now_ms)<ttl)
-        ttl=OBS_REG_TTL_MS-(now-c->now_ms);
+    if(OBS_REG_TTL_MS-(now-c->topology_ms)<ttl)
+        ttl=OBS_REG_TTL_MS-(now-c->topology_ms);
     return ttl;
 }
 static bool advance(struct obs_registry *r)
@@ -104,13 +104,50 @@ enum obs_reg_status obs_registry_invalidate(struct obs_registry *r,uint64_t gene
     enum obs_reg_status rc=writer(r,generation,now);
     return rc==OBS_REG_OK?revoke(r,now,OBS_REG_CHANGED):rc;
 }
+static const struct obs_census_ap *find_ap_id(const struct obs_census *c,uint64_t id)
+{
+    for(unsigned int i=0;i<c->ap_count;++i)
+        if(c->aps[i].ap.id==id)
+            return &c->aps[i];
+    return 0;
+}
+static bool same_topology(const struct obs_census *a,const struct obs_census *b)
+{
+    if(a->ap_count!=b->ap_count)
+        return false;
+    for(unsigned int i=0;i<a->ap_count;++i) {
+        const struct obs_census_ap *x=&a->aps[i],*y=find_ap(b,x->ap);
+        if(!y || x->scope_id!=y->scope_id)
+            return false;
+    }
+    return true;
+}
+static bool same_ap_clients(const struct obs_census *a,const struct obs_census *b,
+                           struct obs_ap ap)
+{
+    for(unsigned int i=0;i<a->client_count;++i) {
+        const struct obs_census_client *x=&a->clients[i],*y;
+        if(!same_ap(x->receiver,ap)) continue;
+        y=find_client(b,x->client);
+        if(!y || !same_client(x,y)) return false;
+    }
+    return true;
+}
 static bool census_valid(const struct obs_registry *r,const struct obs_census *c)
 {
     unsigned int counts[OBS_REG_AP_MAX]={0};
     uint64_t min=c->now_ms,max=0;
+    if(!c->topology_id || c->topology_ms<r->floor_ms ||
+        c->topology_ms>c->now_ms || c->now_ms-c->topology_ms>=OBS_REG_TTL_MS)
+        return false;
+    if(r->ready && (c->topology_id<r->active.topology_id ||
+        c->topology_ms<r->active.topology_ms ||
+        (c->topology_id==r->active.topology_id &&
+         (c->topology_ms!=r->active.topology_ms || !same_topology(&r->active,c)))))
+        return false;
     for(unsigned int i=0;i<c->ap_count;++i) {
         const struct obs_census_ap *a=&c->aps[i];
-        if(!ap_valid(a->ap) || !a->scope_id || !a->complete || !a->settled ||
+        if(!ap_valid(a->ap) || !a->scope_id || !a->capture_id || !a->complete || !a->settled ||
             a->associated>OBS_REG_CLIENT_MAX || a->captured_ms<r->floor_ms ||
             a->captured_ms>c->now_ms || c->now_ms-a->captured_ms>=OBS_REG_TTL_MS)
             return false;
@@ -120,8 +157,14 @@ static bool census_valid(const struct obs_registry *r,const struct obs_census *c
         if(a->captured_ms<min) min=a->captured_ms;
         if(a->captured_ms>max) max=a->captured_ms;
         if(r->ready) {
-            const struct obs_census_ap *old=find_ap(&r->active,a->ap);
-            if(old && a->captured_ms<old->captured_ms)
+            const struct obs_census_ap *old=find_ap_id(&r->active,a->ap.id);
+            if(old && (a->capture_id<old->capture_id ||
+                a->captured_ms<old->captured_ms ||
+                a->ap.generation<old->ap.generation ||
+                (a->capture_id==old->capture_id &&
+                 (!same_ap(a->ap,old->ap) || a->scope_id!=old->scope_id ||
+                  a->captured_ms!=old->captured_ms || a->associated!=old->associated ||
+                  !same_ap_clients(&r->active,c,a->ap)))))
                 return false;
         }
     }
@@ -132,6 +175,15 @@ static bool census_valid(const struct obs_registry *r,const struct obs_census *c
         unsigned int ap;
         if(!cl->client || !cl->entry_lifetime || !cl->epoch)
             return false;
+        if(r->ready) {
+            for(unsigned int j=0;j<r->active.client_count;++j) {
+                const struct obs_census_client *old=&r->active.clients[j];
+                if(old->entry_lifetime==cl->entry_lifetime &&
+                    (old->client!=cl->client || old->receiver.id!=cl->receiver.id ||
+                     old->epoch>cl->epoch))
+                    return false;
+            }
+        }
         for(unsigned int j=0;j<i;++j)
             if(c->clients[j].client==cl->client ||
                 c->clients[j].entry_lifetime==cl->entry_lifetime)
@@ -185,6 +237,7 @@ enum obs_reg_status obs_registry_commit(struct obs_registry *r,const struct obs_
     memset(&r->active,0,sizeof(r->active));
     r->active.session=r->session; r->active.generation=r->generation;
     r->active.now_ms=c->now_ms; r->active.topology_complete=true;
+    r->active.topology_id=c->topology_id; r->active.topology_ms=c->topology_ms;
     r->active.ap_count=c->ap_count; r->active.client_count=c->client_count;
     for(unsigned int i=0;i<c->ap_count;++i) r->active.aps[i]=c->aps[i];
     for(unsigned int i=0;i<c->client_count;++i) r->active.clients[i]=c->clients[i];

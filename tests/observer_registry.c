@@ -12,19 +12,22 @@ static void setup(void)
     memset(&r,0,sizeof(r));
     assert(obs_registry_init(&r,1,0)==OBS_REG_OK);
     c=(struct obs_census){.session=1,.generation=1,.now_ms=1000,
-        .topology_complete=true,.ap_count=2,.client_count=1,
-        .aps={{.ap={5,6,2462},.scope_id=12,.captured_ms=1000,.associated=1,
+        .topology_complete=true,.topology_ms=1000,.topology_id=1,.ap_count=2,.client_count=1,
+        .aps={{.ap={5,6,2462},.scope_id=12,.captured_ms=1000,.capture_id=1,.associated=1,
                 .settled=true,.complete=true},
-              {.ap={7,8,5745},.scope_id=12,.captured_ms=1000,
+              {.ap={7,8,5745},.scope_id=12,.captured_ms=1000,.capture_id=1,
                 .settled=true,.complete=true}},
         .clients={{.client=2,.entry_lifetime=3,.epoch=4,.receiver={5,6,2462}}}};
 }
 static void tick(uint64_t now)
 {
     c.generation=r.generation;
-    c.now_ms=now;
-    for(unsigned int i=0;i<c.ap_count && i<OBS_REG_AP_MAX;++i)
+    c.now_ms=c.topology_ms=now;
+    ++c.topology_id;
+    for(unsigned int i=0;i<c.ap_count && i<OBS_REG_AP_MAX;++i) {
         c.aps[i].captured_ms=now;
+        ++c.aps[i].capture_id;
+    }
 }
 static enum obs_reg_status lookup(uint64_t now)
 {
@@ -53,6 +56,7 @@ static void transitions(void)
     assert(obs_registry_commit(&r,&c)==OBS_REG_CHANGED && r.generation==3);
     assert(lookup(2000)==OBS_REG_OK && out.context.lifecycle==9);
     tick(3000); c.clients[0].receiver=c.aps[1].ap;
+    c.clients[0].entry_lifetime=10;
     c.aps[0].associated=0; c.aps[1].associated=1; c.clients[0].epoch++;
     assert(obs_registry_commit(&r,&c)==OBS_REG_CHANGED && r.generation==4);
     assert(lookup(3000)==OBS_REG_OK && out.context.receiver.id==7);
@@ -107,7 +111,7 @@ static void capacity(void)
     setup(); c.ap_count=OBS_REG_AP_MAX; c.client_count=OBS_REG_CLIENT_MAX;
     for(unsigned int i=0;i<c.ap_count;++i)
         c.aps[i]=(struct obs_census_ap){.ap={100u+i,1,2462},.scope_id=12,
-            .captured_ms=1000,.associated=2,.settled=true,.complete=true};
+            .captured_ms=1000,.capture_id=1,.associated=2,.settled=true,.complete=true};
     for(unsigned int i=0;i<c.client_count;++i)
         c.clients[i]=(struct obs_census_client){.client=1u+i,.entry_lifetime=50u+i,
             .epoch=1,.receiver=c.aps[i/2u].ap};
@@ -127,6 +131,24 @@ static void repeated_census(void)
     assert(obs_registry_commit(&r,&c)==OBS_REG_CHANGED);
     c.generation=r.generation; c.now_ms=5999;
     assert(obs_registry_commit(&r,&c)==OBS_REG_OK);
+    assert(lookup(6000)==OBS_REG_EXPIRED);
+    setup(); assert(obs_registry_commit(&r,&c)==OBS_REG_CHANGED);
+    c.generation=r.generation; c.now_ms=1001;
+    c.aps[0].captured_ms=1001;
+    assert(obs_registry_commit(&r,&c)==OBS_REG_INVALID);
+    setup(); assert(obs_registry_commit(&r,&c)==OBS_REG_CHANGED);
+    c.generation=r.generation; c.now_ms=1001; c.aps[0].scope_id=13;
+    assert(obs_registry_commit(&r,&c)==OBS_REG_INVALID);
+    setup(); assert(obs_registry_commit(&r,&c)==OBS_REG_CHANGED);
+    tick(2000); c.clients[0].epoch--;
+    assert(obs_registry_commit(&r,&c)==OBS_REG_INVALID);
+    setup(); assert(obs_registry_commit(&r,&c)==OBS_REG_CHANGED);
+    tick(2000); c.clients[0].client=20;
+    assert(obs_registry_commit(&r,&c)==OBS_REG_INVALID);
+    setup(); assert(obs_registry_commit(&r,&c)==OBS_REG_CHANGED);
+    c.generation=r.generation; c.now_ms=1001;
+    assert(obs_registry_commit(&r,&c)==OBS_REG_OK);
+    assert(lookup(5999)==OBS_REG_OK && out.validity_ms==1);
     assert(lookup(6000)==OBS_REG_EXPIRED);
 }
 

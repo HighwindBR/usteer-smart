@@ -12,10 +12,13 @@
 /* Settled, complete local census assembled by a trusted producer from
  * existing callbacks. This is not a new measurement or a global atomic
  * hostapd snapshot. Identity is opaque, never pointer/MAC/SSID.
- * entry_lifetime must not repeat within a process incarnation. */
+ * entry_lifetime must not repeat within a process incarnation.
+ * Independent topology and per-AP capture tokens are monotonic within
+ * their producer domain, stable on replay. They are NOT RF identities.
+ * Never generate tokens or capture times at read/assembly. */
 struct obs_census_ap {
     struct obs_ap ap;
-    uint64_t scope_id, captured_ms;
+    uint64_t scope_id, captured_ms, capture_id;
     unsigned int associated;
     bool settled, complete;
 };
@@ -24,7 +27,7 @@ struct obs_census_client {
     struct obs_ap receiver;
 };
 struct obs_census {
-    uint64_t session, generation, now_ms;
+    uint64_t session, generation, now_ms, topology_ms, topology_id;
     unsigned int ap_count, client_count;
     bool topology_complete;
     struct obs_census_ap aps[OBS_REG_AP_MAX];
