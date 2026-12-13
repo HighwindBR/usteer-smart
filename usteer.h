@@ -80,6 +80,9 @@ struct usteer_local_node;
 struct usteer_remote_host;
 
 struct usteer_node {
+#ifdef USTEER_OBSERVER_LAB
+	uint64_t observer_id; /* local object lifetime, not RF identity */
+#endif
 	struct avl_node avl;
 	struct list_head sta_info;
 	struct list_head measurements;
@@ -257,6 +260,9 @@ enum usteer_pending_kick_origin {
 };
 
 struct sta_info {
+#ifdef USTEER_OBSERVER_LAB
+	uint64_t observer_id; /* entry lifetime, separate from association epoch */
+#endif
 	struct list_head list;
 	struct list_head node_list;
 
@@ -325,6 +331,9 @@ static inline bool usteer_assoc_unchanged(const struct sta_info *si,
 }
 
 struct sta {
+#ifdef USTEER_OBSERVER_LAB
+	uint64_t observer_id;
+#endif
 	struct avl_node avl;
 	struct list_head nodes;
 	struct list_head measurements;

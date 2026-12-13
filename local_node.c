@@ -34,6 +34,7 @@
 #include "core_safety.h"
 #ifdef USTEER_OBSERVER_LAB
 #include "observer/coverage.h"
+#include "observer/daemon_lifetime.h"
 /* Dormant in the daemon; explicitly enabled only by native fixture for now. */
 static struct obs_coverage observer_coverage;
 #endif
@@ -78,6 +79,11 @@ static void
 usteer_free_node(struct ubus_context *ctx, struct usteer_local_node *ln)
 {
 	struct usteer_node_handler *h;
+#ifdef USTEER_OBSERVER_LAB
+	/* Revoke before any destructor callback. Remove parent after children. */
+	obs_daemon_gap();
+	obs_coverage_reject(&observer_coverage);
+#endif
 
 	list_for_each_entry(h, &node_handlers, list) {
 		if (!h->free_node)
@@ -89,6 +95,9 @@ usteer_free_node(struct ubus_context *ctx, struct usteer_local_node *ln)
 	usteer_local_node_pending_bss_tm_free(ln);
 	usteer_local_node_state_reset(ln);
 	usteer_sta_node_cleanup(&ln->node);
+#ifdef USTEER_OBSERVER_LAB
+	obs_daemon_remove(OBS_LIFE_AP, &ln->node.observer_id);
+#endif
 	usteer_measurement_report_node_cleanup(&ln->node);
 	uloop_timeout_cancel(&ln->update);
 	uloop_timeout_cancel(&ln->bss_tm_queries_timeout);
@@ -475,6 +484,10 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 #ifdef USTEER_OBSERVER_LAB
 	uint64_t coverage_ticket = obs_coverage_begin(&observer_coverage,
 		node->disabled ? 0 : node->telemetry_context);
+	uint64_t associated_ids[OBS_COVERAGE_MAX];
+	unsigned int associated_count = 0;
+	if (!coverage_ticket)
+		obs_daemon_gap();
 #endif
 	blobmsg_for_each_attr(cur, cl, rem) {
 		if (!blobmsg_check_attr_len(cur, true, rem) ||
@@ -485,6 +498,7 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 		    !assoc || blobmsg_get_u8(assoc) > 1) {
 #ifdef USTEER_OBSERVER_LAB
 			obs_coverage_end(&observer_coverage, coverage_ticket, 0, false, 0);
+			obs_daemon_gap();
 #endif
 			return;
 		}
@@ -498,6 +512,7 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 	if (rem) {
 #ifdef USTEER_OBSERVER_LAB
 		obs_coverage_end(&observer_coverage, coverage_ticket, 0, false, 0);
+			obs_daemon_gap();
 #endif
 		return;
 	}
@@ -542,6 +557,12 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 		if (coverage_ticket)
 			obs_coverage_processed(&observer_coverage, coverage_ticket,
 				si->sta->addr, si->connected == STA_CONNECTED);
+		if (coverage_ticket && obs_daemon_ready() && si->connected == STA_CONNECTED) {
+			if (!si->observer_id || associated_count == OBS_COVERAGE_MAX)
+				obs_coverage_reject(&observer_coverage);
+			else
+				associated_ids[associated_count++] = si->observer_id;
+		}
 #endif
 	}
 
@@ -558,6 +579,11 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 #ifdef USTEER_OBSERVER_LAB
 	obs_coverage_end(&observer_coverage, coverage_ticket, node->telemetry_context,
 		!node->disabled && n_assoc >= 0, n_assoc >= 0 ? (unsigned int)n_assoc : 0);
+	if (coverage_ticket && observer_coverage.result == OBS_COV_ROWS_OK &&
+	    associated_count == (unsigned int)n_assoc)
+		(void)obs_daemon_settled(node->observer_id, associated_ids, associated_count);
+	else
+		obs_daemon_gap();
 #endif
 }
 
@@ -583,12 +609,14 @@ usteer_local_node_list_cb(struct ubus_request *req, int type, struct blob_attr *
 	if (!msg || !usteer_parse_fields(policy, __MSG_MAX, tb, blob_data(msg), blob_len(msg))) {
 #ifdef USTEER_OBSERVER_LAB
 		obs_coverage_reject(&observer_coverage);
+		obs_daemon_gap();
 #endif
 		return;
 	}
 	if (!tb[MSG_FREQ] || !tb[MSG_CLIENTS]) {
 #ifdef USTEER_OBSERVER_LAB
 		obs_coverage_reject(&observer_coverage);
+		obs_daemon_gap();
 #endif
 		return;
 	}
@@ -940,8 +968,12 @@ usteer_get_node(struct ubus_context *ctx, const char *name)
 		return ln;
 
 	ln = calloc_a(sizeof(*ln), &str, strlen(name) + 1);
-	if (!ln)
+	if (!ln) {
+#ifdef USTEER_OBSERVER_LAB
+		obs_daemon_fault(); /* AP topology coverage unknown. */
+#endif
 		return NULL;
+	}
 	node = &ln->node;
 	node->type = NODE_TYPE_LOCAL;
 	node->created = current_time;
@@ -958,6 +990,9 @@ usteer_get_node(struct ubus_context *ctx, const char *name)
 
 	ln->bss_tm_queries_timeout.cb = usteer_local_node_process_bss_tm_queries;
 	INIT_LIST_HEAD(&ln->bss_tm_queries);
+#ifdef USTEER_OBSERVER_LAB
+	obs_daemon_create(OBS_LIFE_AP, &node->observer_id);
+#endif
 	return ln;
 }
 
@@ -977,6 +1012,12 @@ usteer_register_node(struct ubus_context *ctx, const char *name, uint32_t id)
 	ln = usteer_get_node(ctx, name);
 	if (!ln)
 		return;
+#ifdef USTEER_OBSERVER_LAB
+	/* A reused local object for a different hostapd object is not proof
+	 * of the same AP lifetime. Refuse this session until a new producer. */
+	if (ln->obj_id && ln->obj_id != id)
+		obs_daemon_fault();
+#endif
 	if (ln->obj_id != id)
 		usteer_telemetry_context_changed(&ln->node);
 	ln->obj_id = id;

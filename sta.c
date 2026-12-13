@@ -21,6 +21,9 @@
 #include <netinet/ether.h>
 #include "usteer.h"
 #include "config_safety.h"
+#ifdef USTEER_OBSERVER_LAB
+#include "observer/daemon_lifetime.h"
+#endif
 
 static int
 avl_macaddr_cmp(const void *k1, const void *k2, void *ptr)
@@ -37,6 +40,9 @@ usteer_sta_del(struct sta *sta)
 	MSG(DEBUG, "Delete station " MAC_ADDR_FMT "\n",
 	    MAC_ADDR_DATA(sta->addr));
 
+#ifdef USTEER_OBSERVER_LAB
+	obs_daemon_remove(OBS_LIFE_CLIENT, &sta->observer_id);
+#endif
 	usteer_policy_sta_cleanup(sta);
 	avl_delete(&stations, &sta->avl);
 	usteer_measurement_report_sta_cleanup(sta);
@@ -51,6 +57,10 @@ usteer_sta_info_del(struct sta_info *si)
 	MSG(DEBUG, "Delete station " MAC_ADDR_FMT " entry for node %s\n",
 	    MAC_ADDR_DATA(sta->addr), usteer_node_name(si->node));
 
+#ifdef USTEER_OBSERVER_LAB
+	if (si->node->type == NODE_TYPE_LOCAL)
+		obs_daemon_entry_remove(&si->observer_id);
+#endif
 	usteer_policy_cancel_beacon_requests(si);
 	usteer_request_invalidate(si->sta->addr, si->node->bssid);
 	usteer_telemetry_invalidate(si->sta, si->node->bssid);
@@ -154,6 +164,10 @@ usteer_sta_info_get(struct sta *sta, struct usteer_node *node, bool *create)
 	}
 	si->node = node;
 	si->sta = sta;
+#ifdef USTEER_OBSERVER_LAB
+	if (node->type == NODE_TYPE_LOCAL)
+		obs_daemon_entry_create(node->observer_id, sta->observer_id, &si->observer_id);
+#endif
 	list_add(&si->list, &sta->nodes);
 	list_add(&si->node_list, &node->sta_info);
 	si->created = current_time;
@@ -200,12 +214,19 @@ usteer_sta_get(const uint8_t *addr, bool create)
 	INIT_LIST_HEAD(&sta->nodes);
 	INIT_LIST_HEAD(&sta->measurements);
 	INIT_LIST_HEAD(&sta->beacon_requests);
+#ifdef USTEER_OBSERVER_LAB
+	obs_daemon_create(OBS_LIFE_CLIENT, &sta->observer_id);
+#endif
 	usteer_sta_update_aggressiveness(sta);
 	return sta;
 }
 
 void usteer_sta_disconnected(struct sta_info *si)
 {
+#ifdef USTEER_OBSERVER_LAB
+	if (si->node->type == NODE_TYPE_LOCAL)
+		obs_daemon_disconnect(si->observer_id);
+#endif
 	si->association_epoch++;
 	si->connected = STA_NOT_CONNECTED;
 	usteer_policy_cancel_beacon_requests(si);

@@ -4,6 +4,12 @@ on:
     branches: ['w6x/smart-steering-observer-0.3.0']
     paths:
       - 'CMakeLists.txt'
+      - 'local_node.c'
+      - 'sta.c'
+      - 'usteer.h'
+      - 'measurement.c'
+      - 'observer/daemon_lifetime.*'
+      - 'tests/observer_*callback.c'
       - 'ci/w6x-observer/**'
       - '.github/workflows/w6x-observer-lab.yml'
 permissions:

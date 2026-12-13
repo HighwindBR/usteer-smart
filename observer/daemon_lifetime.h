@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef USTEER_OBSERVER_DAEMON_LIFETIME_H
+#define USTEER_OBSERVER_DAEMON_LIFETIME_H
+#include "lifetime.h"
+
+/* Lab-only hooks. No runtime enable or exported RPC yet. A trusted fixture
+ * starts once before objects exist. Never retain legacy pointers: callers
+ * store opaque tokens in lab-only object fields. A revision is a fence,
+ * not a capture timestamp, registry generation or RF observation. */
+bool obs_daemon_start(uint64_t session);
+bool obs_daemon_ready(void);
+void obs_daemon_stop(void);
+void obs_daemon_fault(void);
+void obs_daemon_gap(void);
+uint64_t obs_daemon_revision(void);
+void obs_daemon_create(enum obs_life_kind kind, uint64_t *id);
+void obs_daemon_remove(enum obs_life_kind kind, uint64_t *id);
+void obs_daemon_entry_create(uint64_t ap, uint64_t client, uint64_t *id);
+void obs_daemon_entry_remove(uint64_t *id);
+void obs_daemon_disconnect(uint64_t id);
+bool obs_daemon_settled(uint64_t ap, const uint64_t *ids, unsigned int count);
+bool obs_daemon_read(uint64_t session, uint64_t id, struct obs_life_entry *out);
+#endif

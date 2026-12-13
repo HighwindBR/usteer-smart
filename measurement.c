@@ -1,3 +1,6 @@
+#ifdef USTEER_OBSERVER_LAB
+#include "observer/daemon_lifetime.h"
+#endif
 /*
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -239,6 +242,10 @@ static uint64_t context_next(void)
 void usteer_telemetry_context_changed(struct usteer_node *node)
 {
 	struct sta_info *si;
+#ifdef USTEER_OBSERVER_LAB
+	if (node->type == NODE_TYPE_LOCAL)
+		obs_daemon_gap();
+#endif
 	/* Called before mutation, so requests referring to the OLD identity
 	 * are invalidated. Wildcard requests on the old SSID are conservative. */
 	usteer_request_invalidate_ap(node->bssid, node->ssid);
