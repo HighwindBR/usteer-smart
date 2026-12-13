@@ -86,6 +86,11 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work
 # Completed per-AP captures: original DATA time and consume-once boundary.
 cc "${flags[@]}" -no-pie "$repo/tests/observer_completed.c" "$repo/observer/completed.c" -o "$work/observer-completed"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-completed"
+# Pure bounded assembly, explicit synthetic scope; deliberately not wired into daemon.
+cc "${flags[@]}" -no-pie "$repo/tests/observer_assembly.c" "$repo/observer/assembly.c" \
+    "$repo/observer/discovery.c" "$repo/observer/completed.c" "$repo/observer/registry.c" \
+    "$repo/observer/normalize.c" -o "$work/observer-assembly"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-assembly"
 # Real asynchronous get_clients fixture (same private broker).
 cc "${flags[@]}" -no-pie "$repo/tests/observer_async_callback.c" "$work/coverage-main.o" "${sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-async-callback"
