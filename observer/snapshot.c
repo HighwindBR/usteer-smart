@@ -63,7 +63,7 @@ enum obs_snapshot_status obs_snapshot_invalidate(struct obs_snapshot_store *s,
 
 static bool decision_valid(const struct obs_decision *d)
 {
-    if (d->pairs==0u && d->sustained_ms)
+    if (d->pairs<=1u && d->sustained_ms)
         return false;
     switch (d->status) {
     case OBS_DEC_INSUFFICIENT:
@@ -139,6 +139,27 @@ static struct obs_public_row project(const struct obs_publish_row *r,unsigned in
     };
 }
 
+/* Sort only by projected values. Private keys are used for duplicate
+ * rejection, never for public order. Equal projections are indistinguishable.
+ * This removes key-order leakage, not inference from legitimate measurements. */
+static bool public_before(const struct obs_publish_row *a,const struct obs_publish_row *b)
+{
+    const struct obs_decision *x=&a->decision,*y=&b->decision;
+#define OBS_ORDER(lhs,rhs) if ((lhs)!=(rhs)) return (lhs)<(rhs)
+    OBS_ORDER(x->status,y->status);
+    OBS_ORDER(x->reason,y->reason);
+    OBS_ORDER(a->current_frequency,b->current_frequency);
+    OBS_ORDER(a->candidate_frequency,b->candidate_frequency);
+    OBS_ORDER(x->delta_x4,y->delta_x4);
+    OBS_ORDER(x->comparison_reasons,y->comparison_reasons);
+    OBS_ORDER(x->pairs,y->pairs);
+    OBS_ORDER(x->sustained_ms,y->sustained_ms);
+    OBS_ORDER(a->evaluation_ms,b->evaluation_ms);
+    OBS_ORDER(a->validity_ms,b->validity_ms);
+#undef OBS_ORDER
+    return false;
+}
+
 enum obs_snapshot_status obs_snapshot_publish(struct obs_snapshot_store *s,
     const struct obs_publish *p)
 {
@@ -163,7 +184,7 @@ enum obs_snapshot_status obs_snapshot_publish(struct obs_snapshot_store *s,
         for (j=0;j<i;++j)
             if (p->rows[j].association_key==r->association_key)
                 return OBS_SNAP_INVALID;
-        for (j=i;j && p->rows[order[j-1u]].association_key>r->association_key;--j)
+        for (j=i;j && public_before(r,&p->rows[order[j-1u]]);--j)
             order[j]=order[j-1u];
         order[j]=i;
         age=p->now_ms-r->evaluation_ms;

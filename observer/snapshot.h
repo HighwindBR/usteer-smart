@@ -12,8 +12,8 @@
 #define OBS_RESPONSE_BUDGET (32u*1024u)
 
 /* Trusted writer only. No raw station/AP IDs in public projection.
- * association_key is process-local internal identity used only to order
- * and reject duplicates. No address, name, pointer, or free text accepted.
+ * association_key is process-local internal identity used only to reject
+ * duplicates, not public ordering. No address, name, pointer, or free text accepted.
  * evaluation_ms and validity_ms describe the evaluated result, not reads.
  * Each row must carry its original context generation. A producer must
  * invalidate on lifecycle/config/enable changes; publication after explicit
