@@ -327,6 +327,13 @@ int main(int argc, char **argv)
 		return -1;
 	}
 
+#ifdef USTEER_OBSERVER_LAB
+	if (lab_observer && !obs_daemon_transport_attach(ubus_ctx)) {
+		/* Fail closed for Observer only; retain the legacy transport. */
+		obs_daemon_coverage_set(false);
+		obs_daemon_stop();
+	}
+#endif
 	ubus_add_uloop(ubus_ctx);
 	/* No operational ubus object or hostapd subscription exists until
 	 * the validated startup snapshot is applied. */

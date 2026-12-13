@@ -232,6 +232,45 @@ static void capture_both(void)
     usteer_free_node(ubus_ctx,bnode);
     assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));
 }
+static bool transport_loss_seen;
+static void previous_loss(struct ubus_context *ctx)
+{
+    (void)ctx;
+    assert(!obs_daemon_ready() && !obs_daemon_session() &&
+        !obs_daemon_revision() && !obs_daemon_gap_token());
+    assert(observer_requests.blocked && observer_completed.blocked &&
+        !observer_discovery.valid && observer_discovery.bad &&
+        !observer_coverage.enabled);
+    for (unsigned int i=0;i<OBS_LIFE_AP_MAX;++i) {
+        assert(!observer_requests.slots[i].ticket);
+        assert(!observer_completed.slots[i].valid);
+    }
+    assert(!obs_daemon_start(72));
+    transport_loss_seen=true;
+    uloop_end(); /* fixture's original legacy-equivalent loss callback */
+}
+static void transport_fixture(void)
+{
+    ubus_ctx->connection_lost=previous_loss;
+    assert(obs_daemon_transport_attach(ubus_ctx));
+    assert(!obs_daemon_transport_attach(ubus_ctx)); /* no double chain */
+    usteer_local_nodes_init(ubus_ctx);
+    struct usteer_local_node *ln=avl_find_element(&local_nodes,obj.name,ln,node.avl);
+    assert(ln);
+    uloop_timeout_cancel(&ln->update);
+    ln->node.freq=2462;
+    usteer_telemetry_context_changed(&ln->node);
+    begin(ln); call(ln->obj_id,"data"); call(ln->obj_id,"finish_ok");
+    struct obs_completed_ap cap;
+    assert(completed(ln,&cap) && cap.count==1 && epoch(ln));
+    uloop_timeout_cancel(&ln->req_timer);
+    puts("LOSS_READY");
+    uloop_run_timeout(5000);
+    assert(transport_loss_seen && !completed(ln,&cap));
+    /* The broker is gone. Local objects are still allocated in the fixture,
+     * do not attempt a new RPC for teardown; normal process exit follows. */
+    puts("PASS actual broker EOF revokes completed evidence/session before delegating existing loss callback");
+}
 int main(int argc, char **argv)
 {
     assert(argc == 3);
@@ -253,6 +292,10 @@ int main(int argc, char **argv)
     }
     assert(obs_daemon_start(71));
     obs_daemon_coverage_set(true);
+    if (!strcmp(argv[1], "transport-client")) {
+        transport_fixture();
+        goto cleanup;
+    }
     if (!strcmp(argv[1], "capture-client")) {
         capture_both();
         goto cleanup;

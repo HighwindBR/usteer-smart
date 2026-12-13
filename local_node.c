@@ -96,6 +96,25 @@ void obs_daemon_coverage_set(bool enabled)
 		obs_daemon_gap();
 	}
 }
+/* A single lab process owns one ubus transport. Do not change the existing
+ * library callback's behavior. libubus flushes pending requests before
+ * invoking connection_lost; no publication is wired at that boundary. */
+static void (*observer_previous_loss)(struct ubus_context *);
+static void observer_transport_lost(struct ubus_context *ctx)
+{
+	obs_daemon_coverage_set(false);
+	obs_daemon_stop();
+	observer_previous_loss(ctx);
+}
+bool obs_daemon_transport_attach(struct ubus_context *ctx)
+{
+	if (!obs_daemon_ready() || !ctx || !ctx->connection_lost ||
+	    observer_previous_loss || ctx->connection_lost == observer_transport_lost)
+		return false;
+	observer_previous_loss = ctx->connection_lost;
+	ctx->connection_lost = observer_transport_lost;
+	return true;
+}
 #endif
 
 #define USTEER_BTM_QUERY_LIMIT 32U

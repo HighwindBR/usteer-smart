@@ -151,6 +151,47 @@ with log.open("w") as output:
         off = process_run(False)
         assert off == process_run(True) == process_run(True)
         print("PASS actual main default-off, two fresh enabled processes and graceful shutdown; same legacy config/schema", flush=True)
+        # Final destructive test affects ONLY this disposable private broker.
+        # Keep server and client separate; terminate broker after verified capture.
+        with (work / "loss-server.log").open("w+") as server_log, \
+             (work / "loss-client.log").open("w+") as client_log:
+            server = subprocess.Popen([async_exe, "server", str(sock)],
+                                      stdout=server_log, stderr=subprocess.STDOUT, env=env)
+            client = None
+            try:
+                for _ in range(100):
+                    assert server.poll() is None
+                    server_log.seek(0)
+                    if "READY" in server_log.read():
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise AssertionError("loss fixture server not ready")
+                client = subprocess.Popen([async_exe, "transport-client", str(sock)],
+                                          stdout=client_log, stderr=subprocess.STDOUT, env=env)
+                for _ in range(100):
+                    assert client.poll() is None
+                    client_log.seek(0)
+                    if "LOSS_READY" in client_log.read():
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise AssertionError("loss fixture client not ready")
+                broker.terminate()
+                broker.wait(timeout=3)
+                assert client.wait(timeout=8) == 0
+            finally:
+                for proc in (client, server):
+                    if proc is not None and proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait(timeout=3)
+                for handle in (server_log, client_log):
+                    handle.seek(0)
+                    print(handle.read(), end="", flush=True)
     finally:
         if broker.poll() is None:
             broker.terminate()

@@ -12,6 +12,9 @@ bool obs_daemon_ready(void);
 uint64_t obs_daemon_session(void);
 /* Internal local callback switch; no UCI or RPC activation. */
 void obs_daemon_coverage_set(bool enabled);
+struct ubus_context;
+/* Chain the existing connection-lost callback, never reconnect or add RPCs. */
+bool obs_daemon_transport_attach(struct ubus_context *ctx);
 void obs_daemon_stop(void);
 void obs_daemon_fault(void);
 void obs_daemon_gap(void);
