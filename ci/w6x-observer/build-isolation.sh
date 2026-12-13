@@ -54,3 +54,14 @@ if grep -Fq usteerd-observer-lab "$build/cmake_install.cmake"; then exit 1; fi
 echo 'PASS distinct lab links Observer core and has no install rule'
 sha256sum "$build/usteerd" "$build/usteerd-observer-lab"
 echo 'PASS build isolation only; no daemon execution or operational zero-action claim'
+
+# Real private callback fixture; main is linked under another name, never run.
+flags=(-std=gnu99 -O1 -g -Wall -Werror -fno-pie -fno-omit-frame-pointer
+    -fsanitize=address,undefined -fno-sanitize-recover=all -I"$prefix/include"
+    -DUSTEER_OBSERVER_LAB=1)
+cc "${flags[@]}" -Dmain=usteer_unused_daemon_main -c "$repo/main.c" -o "$work/coverage-main.o"
+sources=(node.c sta.c policy.c ubus.c remote.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c diagnostics.c correlation.c quality.c observer/coverage.c)
+for i in "${!sources[@]}"; do sources[$i]="$repo/${sources[$i]}"; done
+cc "${flags[@]}" -no-pie "$repo/tests/observer_capture_callback.c" "$work/coverage-main.o" "${sources[@]}" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--wrap=calloc -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-capture-callback"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-capture-callback"

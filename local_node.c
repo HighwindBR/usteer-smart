@@ -32,6 +32,11 @@
 #include "node.h"
 #include "steering_safety.h"
 #include "core_safety.h"
+#ifdef USTEER_OBSERVER_LAB
+#include "observer/coverage.h"
+/* Dormant in the daemon; explicitly enabled only by native fixture for now. */
+static struct obs_coverage observer_coverage;
+#endif
 
 #define USTEER_BTM_QUERY_LIMIT 32U
 
@@ -467,17 +472,35 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 	 * an observed disconnect. Validate the entire snapshot before mutation. */
 	static const struct blobmsg_policy assoc_policy = { "assoc", BLOBMSG_TYPE_BOOL };
 	struct blob_attr *assoc;
+#ifdef USTEER_OBSERVER_LAB
+	uint64_t coverage_ticket = obs_coverage_begin(&observer_coverage,
+		node->disabled ? 0 : node->telemetry_context);
+#endif
 	blobmsg_for_each_attr(cur, cl, rem) {
 		if (!blobmsg_check_attr_len(cur, true, rem) ||
 		    blobmsg_type(cur) != BLOBMSG_TYPE_TABLE ||
 		    !ether_aton(blobmsg_name(cur)) ||
 		    !usteer_parse_fields(&assoc_policy, 1, &assoc,
 			blobmsg_data(cur), blobmsg_data_len(cur)) ||
-		    !assoc || blobmsg_get_u8(assoc) > 1)
+		    !assoc || blobmsg_get_u8(assoc) > 1) {
+#ifdef USTEER_OBSERVER_LAB
+			obs_coverage_end(&observer_coverage, coverage_ticket, 0, false, 0);
+#endif
 			return;
+		}
+#ifdef USTEER_OBSERVER_LAB
+		/* The original validated row, not the successfully allocated subset. */
+		if (coverage_ticket && !observer_coverage.tainted)
+			obs_coverage_row(&observer_coverage, coverage_ticket,
+				(const uint8_t *)ether_aton(blobmsg_name(cur)), blobmsg_get_u8(assoc));
+#endif
 	}
-	if (rem)
+	if (rem) {
+#ifdef USTEER_OBSERVER_LAB
+		obs_coverage_end(&observer_coverage, coverage_ticket, 0, false, 0);
+#endif
 		return;
+	}
 	usteer_update_time();
 
 	list_for_each_entry(si, &node->sta_info, node_list) {
@@ -514,6 +537,12 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 
 		/* Read RRM information */
 		usteer_local_node_update_sta_rrm_wnm(si, cur);
+#ifdef USTEER_OBSERVER_LAB
+		/* Missing allocations never reach this accounting point. */
+		if (coverage_ticket)
+			obs_coverage_processed(&observer_coverage, coverage_ticket,
+				si->sta->addr, si->connected == STA_CONNECTED);
+#endif
 	}
 
 	node->n_assoc = n_assoc;
@@ -526,6 +555,10 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 		MSG(VERBOSE, "station "MAC_ADDR_FMT" disconnected from node %s\n",
 			MAC_ADDR_DATA(si->sta->addr), usteer_node_name(node));
 	}
+#ifdef USTEER_OBSERVER_LAB
+	obs_coverage_end(&observer_coverage, coverage_ticket, node->telemetry_context,
+		!node->disabled && n_assoc >= 0, n_assoc >= 0 ? (unsigned int)n_assoc : 0);
+#endif
 }
 
 static void
@@ -547,10 +580,18 @@ usteer_local_node_list_cb(struct ubus_request *req, int type, struct blob_attr *
 	ln = container_of(req, struct usteer_local_node, req);
 	node = &ln->node;
 
-	if (!msg || !usteer_parse_fields(policy, __MSG_MAX, tb, blob_data(msg), blob_len(msg)))
+	if (!msg || !usteer_parse_fields(policy, __MSG_MAX, tb, blob_data(msg), blob_len(msg))) {
+#ifdef USTEER_OBSERVER_LAB
+		obs_coverage_reject(&observer_coverage);
+#endif
 		return;
-	if (!tb[MSG_FREQ] || !tb[MSG_CLIENTS])
+	}
+	if (!tb[MSG_FREQ] || !tb[MSG_CLIENTS]) {
+#ifdef USTEER_OBSERVER_LAB
+		obs_coverage_reject(&observer_coverage);
+#endif
 		return;
+	}
 
 	if (node->freq != (int)blobmsg_get_u32(tb[MSG_FREQ]))
 		usteer_telemetry_context_changed(node);
