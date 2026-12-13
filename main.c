@@ -355,7 +355,8 @@ int main(int argc, char **argv)
 	}
 #ifdef USTEER_OBSERVER_LAB
 	if (lab_observer)
-		fprintf(stderr, "observer-lab: session started\n");
+		fprintf(stderr, "observer-lab: session %s\n",
+			obs_daemon_ready() ? "started" : "blocked during startup");
 #endif
 	uloop_run();
 #ifdef USTEER_OBSERVER_LAB

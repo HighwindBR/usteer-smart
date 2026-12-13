@@ -1,19 +1,35 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Exercise the actual callback with synthetic client tables, no daemon main,
  * ubus connection, radio or operational configuration. */
-#include "../local_node.c"
+#include "../usteer.h"
 #include <assert.h>
 #include <stdio.h>
 
 static size_t fail_size;
-static bool fail_next_calloc;
+static bool fail_next_ap_alloc;
 static unsigned int failures;
+
+/* calloc_a delegates to shared libubox's __calloc_a, so --wrap=calloc
+ * does not intercept its internal allocation. Inject at the exact
+ * local_node.c call boundary only; normal calls use pinned libubox. */
+static void *fixture_ap_alloc(size_t len, char **name, size_t extra)
+{
+    if (fail_next_ap_alloc) {
+        fail_next_ap_alloc = false;
+        ++failures;
+        return NULL;
+    }
+    return __calloc_a(len, name, extra, NULL);
+}
+#undef calloc_a
+#define calloc_a(len, name, extra) fixture_ap_alloc(len, name, extra)
+#include "../local_node.c"
+#undef calloc_a
 void *__real_calloc(size_t n, size_t size);
 void *__wrap_calloc(size_t n, size_t size);
 void *__wrap_calloc(size_t n, size_t size)
 {
-    if (fail_next_calloc || (fail_size && n == 1 && size == fail_size)) {
-        fail_next_calloc = false;
+    if (fail_size && n == 1 && size == fail_size) {
         fail_size = 0;
         failures++;
         return NULL;

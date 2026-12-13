@@ -40,9 +40,9 @@ static void ap_fault_case(struct ubus_context *ctx, const char *mode)
     assert(obs_daemon_start(71));
     obs_daemon_coverage_set(true);
     if (!strcmp(mode, "ap-oom")) {
-        fail_next_calloc = true;
+        fail_next_ap_alloc = true;
         assert(!usteer_get_node(ctx, "hostapd.synthetic-oom"));
-        assert(!fail_next_calloc && failures == 1 && !obs_daemon_ready());
+        assert(!fail_next_ap_alloc && failures == 1 && !obs_daemon_ready());
         assert(!obs_daemon_session() && avl_is_empty(&local_nodes));
         struct usteer_local_node *ln = usteer_get_node(ctx, "hostapd.synthetic-oom");
         assert(ln && !ln->node.observer_id && !obs_daemon_ready());
