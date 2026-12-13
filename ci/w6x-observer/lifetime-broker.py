@@ -36,7 +36,8 @@ with log.open("w") as output:
         # Distinct server/client processes; no hostapd or RF.
         async_exe = str(work / "observer-async-callback")
         for server_mode, client_mode in (("server", "client"),
-                                         ("topology-server", "topology-client")):
+                                         ("topology-server", "topology-client"),
+                                         ("topology-server", "capture-client")):
             with (work / (server_mode + ".log")).open("w+") as server_log:
                 server = subprocess.Popen([async_exe, server_mode, str(sock)],
                                           stdout=server_log, stderr=subprocess.STDOUT, env=env)

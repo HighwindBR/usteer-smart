@@ -42,7 +42,8 @@ static int send_data(struct ubus_context *ctx, struct ubus_object *obj,
     if (strcmp(method, "bad_data")) {
         void *clients = blobmsg_open_table(&reply, "clients");
         if (strcmp(method, "empty_data")) {
-            void *row = blobmsg_open_table(&reply, "02:00:00:00:00:01");
+            void *row = blobmsg_open_table(&reply, !strcmp(obj->name, "hostapd.synthetic-topology-extra") ?
+                "02:00:00:00:00:02" : "02:00:00:00:00:01");
             blobmsg_add_u8(&reply, "assoc", true);
             blobmsg_close_table(&reply, row);
         }
@@ -182,6 +183,45 @@ static void topology_fixture(bool empty)
     assert(n == 3);
     puts("PASS actual two-AP discovery and real object-add event revoke evidence without truncating legacy membership");
 }
+static void capture_both(void)
+{
+    usteer_local_nodes_init(ubus_ctx);
+    struct usteer_local_node *a=avl_find_element(&local_nodes,obj.name,a,node.avl);
+    struct usteer_local_node *bnode=avl_find_element(&local_nodes,extra.name,bnode,node.avl);
+    assert(a && bnode && a!=bnode);
+    uloop_timeout_cancel(&a->update);
+    uloop_timeout_cancel(&bnode->update);
+    a->node.freq=2462; bnode->node.freq=2462;
+    usteer_telemetry_context_changed(&a->node);
+    usteer_telemetry_context_changed(&bnode->node);
+    struct obs_completed_ap ca, cb;
+    begin(a); call(a->obj_id,"data"); call(a->obj_id,"finish_ok");
+    assert(completed(a,&ca) && ca.count==1);
+    uint64_t old_capture=ca.capture_id, old_epoch=ca.rows[0].epoch;
+    begin(bnode); call(bnode->obj_id,"data"); call(bnode->obj_id,"finish_ok");
+    assert(completed(bnode,&cb) && cb.count==1);
+    assert(!completed(a,&ca)); /* another AP created a new association */
+    uint64_t b_capture=cb.capture_id, b_epoch=cb.rows[0].epoch;
+    begin(a); call(a->obj_id,"data"); call(a->obj_id,"finish_ok");
+    assert(completed(a,&ca) && ca.count==1 && ca.capture_id>old_capture &&
+        ca.rows[0].epoch==old_epoch);
+    assert(completed(bnode,&cb) && cb.capture_id==b_capture &&
+        cb.rows[0].epoch==b_epoch && cb.rows[0].client!=ca.rows[0].client);
+    uint64_t skew=ca.captured_ms>=cb.captured_ms ?
+        ca.captured_ms-cb.captured_ms : cb.captured_ms-ca.captured_ms;
+    fprintf(stderr,"two-AP capture skew=%llu ms (native synthetic traffic)\n",(unsigned long long)skew);
+    assert(skew<=1000);
+    puts("PASS real two-AP sequential capture converges after initial revision churn; distinct clients and original tokens");
+    begin(a);
+    assert(!completed(a,&ca) && completed(bnode,&cb));
+    call(a->obj_id,"data"); call(a->obj_id,"finish_ok");
+    assert(completed(a,&ca) && completed(bnode,&cb) && cb.capture_id==b_capture);
+    puts("PASS real pending AP capture does not refresh or erase unrelated stable capture");
+    usteer_free_node(ubus_ctx,a);
+    assert(!completed(bnode,&cb)); /* global continuity fence */
+    usteer_free_node(ubus_ctx,bnode);
+    assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));
+}
 int main(int argc, char **argv)
 {
     assert(argc == 3);
@@ -203,6 +243,10 @@ int main(int argc, char **argv)
     }
     assert(obs_daemon_start(71));
     obs_daemon_coverage_set(true);
+    if (!strcmp(argv[1], "capture-client")) {
+        capture_both();
+        goto cleanup;
+    }
     if (!strcmp(argv[1], "topology-client") || !strcmp(argv[1], "empty-client")) {
         topology_fixture(!strcmp(argv[1], "empty-client"));
         goto cleanup;
