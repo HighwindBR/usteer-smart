@@ -13,6 +13,8 @@ void obs_daemon_stop(void);
 void obs_daemon_fault(void);
 void obs_daemon_gap(void);
 uint64_t obs_daemon_revision(void);
+/* Changes on continuity loss, not expected in-census STA allocations. */
+uint64_t obs_daemon_gap_token(void);
 void obs_daemon_create(enum obs_life_kind kind, uint64_t *id);
 void obs_daemon_remove(enum obs_life_kind kind, uint64_t *id);
 void obs_daemon_entry_create(uint64_t ap, uint64_t client, uint64_t *id);

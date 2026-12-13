@@ -5,7 +5,7 @@
 #include <string.h>
 
 static struct obs_lifetime life;
-static uint64_t revision;
+static uint64_t revision, gap_token;
 static bool enabled;
 
 bool obs_daemon_ready(void)
@@ -32,7 +32,7 @@ bool obs_daemon_start(uint64_t session)
     if (!avl_is_empty(&stations) || !avl_is_empty(&local_nodes) ||
         obs_life_init(&life, session) != OBS_LIFE_OK)
         return false;
-    revision = 1;
+    revision = gap_token = 1;
     enabled = true;
     return true;
 }
@@ -46,6 +46,10 @@ uint64_t obs_daemon_revision(void)
 {
     return obs_daemon_ready() ? revision : 0;
 }
+uint64_t obs_daemon_gap_token(void)
+{
+    return obs_daemon_ready() ? gap_token : 0;
+}
 void obs_daemon_gap(void)
 {
     if (!obs_daemon_ready())
@@ -54,6 +58,11 @@ void obs_daemon_gap(void)
      * Global conservative fence, bounded by fixed ledger capacity. */
     for (unsigned int i = 0; i < OBS_LIFE_ENTRY_MAX; ++i)
         life.entries[i].epoch = 0;
+    if (gap_token == UINT64_MAX) {
+        obs_daemon_fault();
+        return;
+    }
+    ++gap_token;
     advance();
 }
 static void changed(enum obs_life_status st)
@@ -65,8 +74,11 @@ static void changed(enum obs_life_status st)
 }
 void obs_daemon_create(enum obs_life_kind kind, uint64_t *id)
 {
-    if (obs_daemon_ready())
+    if (obs_daemon_ready()) {
         changed(obs_life_create(&life, kind, id));
+        if (kind == OBS_LIFE_AP)
+            obs_daemon_gap(); /* new topology membership fences existing captures */
+    }
 }
 void obs_daemon_remove(enum obs_life_kind kind, uint64_t *id)
 {

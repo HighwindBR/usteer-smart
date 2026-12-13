@@ -488,6 +488,7 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 	unsigned int associated_count = 0;
 	if (!coverage_ticket)
 		obs_daemon_gap();
+	uint64_t continuity = obs_daemon_gap_token();
 #endif
 	blobmsg_for_each_attr(cur, cl, rem) {
 		if (!blobmsg_check_attr_len(cur, true, rem) ||
@@ -577,6 +578,8 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 			MAC_ADDR_DATA(si->sta->addr), usteer_node_name(node));
 	}
 #ifdef USTEER_OBSERVER_LAB
+	if (continuity && continuity != obs_daemon_gap_token())
+		obs_coverage_reject(&observer_coverage);
 	obs_coverage_end(&observer_coverage, coverage_ticket, node->telemetry_context,
 		!node->disabled && n_assoc >= 0, n_assoc >= 0 ? (unsigned int)n_assoc : 0);
 	if (coverage_ticket && observer_coverage.result == OBS_COV_ROWS_OK &&

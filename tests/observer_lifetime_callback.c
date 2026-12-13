@@ -37,6 +37,7 @@ static void adversarial_update(struct usteer_node *node, struct sta_info *si)
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    setvbuf(stdout, NULL, _IONBF, 0);
     usteer_init_defaults();
     config.local_mode = true;
     config.syslog = false;
