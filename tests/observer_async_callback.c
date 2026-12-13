@@ -128,7 +128,7 @@ static void new_node_seen(struct usteer_node *node)
         uloop_end();
     }
 }
-static void topology_fixture(bool empty)
+static void topology_fixture(bool empty, const char *socket)
 {
     usteer_local_nodes_init(ubus_ctx);
     struct obs_discovery captured;
@@ -166,9 +166,19 @@ static void topology_fixture(bool empty)
     assert(n == 2);
     struct usteer_node_handler hook = { .init_node = new_node_seen };
     list_add(&hook.list, &node_handlers);
-    call(id,"add_peer");
-    if (!added_seen)
-        uloop_run_timeout(100);
+    /* Issue the synthetic control from a separate connection. The actual
+     * observer connection must receive the broker event asynchronously,
+     * not incidentally dispatch it in the control RPC's sync stack. */
+    struct ubus_context *control=ubus_connect(socket);
+    assert(control);
+    assert(!ubus_invoke(control,id,"add_peer",NULL,NULL,NULL,2000));
+    ubus_free(control);
+    uint64_t start=observer_now();
+    for (unsigned int i=0; !added_seen && i<100 &&
+         observer_now()-start<2000; ++i)
+        uloop_run_timeout(20);
+    fprintf(stderr,"object-add fixture seen=%d valid=%d bad=%d\n",
+        added_seen,observer_discovery.valid,observer_discovery.bad);
     assert(added_seen);
     assert(!obs_discovery_read(&observer_discovery,71,usteer_policy_config_generation,
         observer_now(),&captured));
@@ -248,7 +258,7 @@ int main(int argc, char **argv)
         goto cleanup;
     }
     if (!strcmp(argv[1], "topology-client") || !strcmp(argv[1], "empty-client")) {
-        topology_fixture(!strcmp(argv[1], "empty-client"));
+        topology_fixture(!strcmp(argv[1], "empty-client"), argv[2]);
         goto cleanup;
     }
     uint32_t id;
