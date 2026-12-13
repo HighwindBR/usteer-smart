@@ -35,11 +35,38 @@
 #ifdef USTEER_OBSERVER_LAB
 #include "observer/coverage.h"
 #include "observer/daemon_lifetime.h"
+#include "observer/request.h"
+#include <time.h>
 /* Default disabled; only the explicit lab main or fixture enables this. */
 static struct obs_coverage observer_coverage;
+static struct obs_req_pool observer_requests;
+
+/* A collection receipt clock, separate from RF acquisition and legacy time. */
+static uint64_t observer_now(void)
+{
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) || ts.tv_sec < 0 ||
+	    ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000L ||
+	    (uint64_t)ts.tv_sec > (UINT64_MAX - 999) / 1000)
+		return 0;
+	return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+static struct obs_req_binding observer_binding(struct usteer_local_node *ln)
+{
+	return (struct obs_req_binding){
+		.session = obs_daemon_session(), .ap = ln->node.observer_id,
+		.context = ln->node.disabled ? 0 : ln->node.telemetry_context,
+		.config = usteer_policy_config_generation, .gap = obs_daemon_gap_token(),
+		.peer = ln->req.peer == ln->obj_id ? ln->obj_id : 0, .seq = ln->req.seq,
+	};
+}
 void obs_daemon_coverage_set(bool enabled)
 {
 	obs_coverage_enable(&observer_coverage, enabled && obs_daemon_ready());
+	if (!enabled) {
+		obs_req_clear(&observer_requests);
+		obs_daemon_gap();
+	}
 }
 #endif
 
@@ -52,6 +79,10 @@ static char *node_up_script;
 static void
 usteer_local_node_state_reset(struct usteer_local_node *ln)
 {
+#ifdef USTEER_OBSERVER_LAB
+	if (obs_req_cancel(&observer_requests, ln->node.observer_id))
+		obs_daemon_gap();
+#endif
 	/* A start timer may be pending while req_state is still IDLE. */
 	uloop_timeout_cancel(&ln->req_timer);
 	if (ln->req_state != REQ_IDLE)
@@ -471,7 +502,11 @@ usteer_local_node_update_sta_rrm_wnm(struct sta_info *si, struct blob_attr *clie
 }
 
 static void
-usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
+usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl
+#ifdef USTEER_OBSERVER_LAB
+	, uint64_t request_ticket, bool fixture_direct
+#endif
+)
 {
 	struct usteer_node *node = &ln->node;
 	struct usteer_node_handler *h;
@@ -607,10 +642,20 @@ usteer_local_node_set_assoc(struct usteer_local_node *ln, struct blob_attr *cl)
 	obs_coverage_end(&observer_coverage, coverage_ticket, node->telemetry_context,
 		!node->disabled && n_assoc >= 0, n_assoc >= 0 ? (unsigned int)n_assoc : 0);
 	if (coverage_ticket && observer_coverage.result == OBS_COV_ROWS_OK &&
-	    associated_count == (unsigned int)n_assoc)
-		(void)obs_daemon_settled(node->observer_id, associated_ids, associated_count);
-	else
-		obs_daemon_gap();
+	    associated_count == (unsigned int)n_assoc) {
+#ifdef USTEER_OBSERVER_FIXTURE_DIRECT
+		if (fixture_direct) {
+			(void)obs_daemon_settled(node->observer_id, associated_ids, associated_count);
+			return;
+		}
+#else
+		(void)fixture_direct;
+#endif
+		if (obs_req_stage_rows(&observer_requests, observer_binding(ln), request_ticket,
+		    obs_daemon_revision(), associated_ids, associated_count))
+			return;
+	}
+	obs_daemon_gap();
 #endif
 }
 
@@ -632,6 +677,15 @@ usteer_local_node_list_cb(struct ubus_request *req, int type, struct blob_attr *
 
 	ln = container_of(req, struct usteer_local_node, req);
 	node = &ln->node;
+#ifdef USTEER_OBSERVER_LAB
+	uint64_t request_ticket = 0;
+	if (obs_daemon_ready()) {
+		if (ln->req_state == REQ_CLIENTS)
+			request_ticket = obs_req_data(&observer_requests, observer_binding(ln), observer_now());
+		if (!request_ticket)
+			obs_daemon_gap();
+	}
+#endif
 
 	if (!msg || !usteer_parse_fields(policy, __MSG_MAX, tb, blob_data(msg), blob_len(msg))) {
 #ifdef USTEER_OBSERVER_LAB
@@ -651,7 +705,11 @@ usteer_local_node_list_cb(struct ubus_request *req, int type, struct blob_attr *
 	if (node->freq != (int)blobmsg_get_u32(tb[MSG_FREQ]))
 		usteer_telemetry_context_changed(node);
 	node->freq = blobmsg_get_u32(tb[MSG_FREQ]);
-	usteer_local_node_set_assoc(ln, tb[MSG_CLIENTS]);
+	usteer_local_node_set_assoc(ln, tb[MSG_CLIENTS]
+#ifdef USTEER_OBSERVER_LAB
+		, request_ticket, false
+#endif
+	);
 }
 
 static void
@@ -793,6 +851,18 @@ usteer_local_node_req_cb(struct ubus_request *req, int ret)
 	struct usteer_local_node *ln;
 
 	ln = container_of(req, struct usteer_local_node, req);
+#ifdef USTEER_OBSERVER_LAB
+	if (ln->req_state == REQ_CLIENTS && obs_daemon_ready()) {
+		struct obs_req_stage stage;
+		if (obs_req_take(&observer_requests, observer_binding(ln), observer_now(),
+		    obs_daemon_revision(), ret == 0, &stage))
+			(void)obs_daemon_settled(stage.binding.ap, stage.ids, stage.count);
+		else
+			obs_daemon_gap();
+	} else if (obs_req_cancel(&observer_requests, ln->node.observer_id)) {
+		obs_daemon_gap();
+	}
+#endif
 	uloop_timeout_set(&ln->req_timer, 1);
 }
 
@@ -865,8 +935,17 @@ usteer_local_node_state_next(struct uloop_timeout *timeout)
 	blob_buf_init(&b, 0);
 	switch (ln->req_state) {
 	case REQ_CLIENTS:
+#ifdef USTEER_OBSERVER_LAB
+		;
+		uint64_t issued_ms = obs_daemon_ready() ? observer_now() : 0;
+#endif
 		ret = ubus_invoke_async(ubus_ctx, ln->obj_id, "get_clients", b.head, &ln->req);
 		ln->req.data_cb = usteer_local_node_list_cb;
+#ifdef USTEER_OBSERVER_LAB
+		if (obs_daemon_ready() && (ret ||
+		    !obs_req_open(&observer_requests, observer_binding(ln), issued_ms)))
+			obs_daemon_gap();
+#endif
 		break;
 	case REQ_STATUS:
 		ret = ubus_invoke_async(ubus_ctx, ln->obj_id, "get_status", b.head, &ln->req);

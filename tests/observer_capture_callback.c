@@ -23,6 +23,7 @@ static void *fixture_ap_alloc(size_t len, char **name, size_t extra)
 }
 #undef calloc_a
 #define calloc_a(len, name, extra) fixture_ap_alloc(len, name, extra)
+#define USTEER_OBSERVER_FIXTURE_DIRECT 1
 #include "../local_node.c"
 #undef calloc_a
 void *__real_calloc(size_t n, size_t size);
@@ -57,7 +58,7 @@ static void run_rows(struct usteer_local_node *ln, unsigned int count,
     }
     blobmsg_close_table(&msg, clients);
     blob_for_each_attr(cl, msg.head, rem) {
-        usteer_local_node_set_assoc(ln, cl);
+        usteer_local_node_set_assoc(ln, cl, 0, true);
         break;
     }
     blob_buf_free(&msg);
