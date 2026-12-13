@@ -129,13 +129,24 @@ static void discontinuity(void)
     pair(6000,4,60,100); pair(7000,5,60,100);
     o=decide(); assert(o.status==OBS_DEC_OBSERVE &&
         o.reason==OBS_DEC_R_DISCONTINUITY && o.pairs==1);
-    setup(); warm(60,100);
-    for(uint64_t id=4;id<=8;id++) pair(5000+(id-3)*1000,id,60,100);
+    setup();
+    for(uint64_t id=1;id<=8;id++) pair(id*1000,id,60,100);
     assert(decide().pairs==1);
-    point(v.current.receiver,10001,9,60); tick(10001);
+    point(v.current.receiver,9000,9,60); tick(9000);
     o=decide(); assert(o.status==OBS_DEC_OBSERVE && o.reason==OBS_DEC_R_UNPAIRED && o.pairs==1);
-    point(v.rows[0].ap,10001,9,100); tick(10001);
+    point(v.rows[0].ap,9000,9,100); tick(9000);
     o=decide(); assert(o.status==OBS_DEC_OBSERVE && o.pairs==2);
+}
+static void obsolete_generation(void)
+{
+    struct obs_decision o;
+    setup(); warm(60,100); decide();
+    pair(7000,4,60,100); decide(); pair(9000,5,60,100);
+    assert(decide().status==OBS_DEC_WOULD_CONSIDER);
+    v.generation=0;
+    o=decide(); assert(o.status==OBS_DEC_INSUFFICIENT && o.reason==OBS_DEC_R_CONTEXT);
+    v.generation=1;
+    o=decide(); assert(o.status==OBS_DEC_OBSERVE && o.pairs==1 && !o.sustained_ms);
 }
 static void legacy(void)
 {
@@ -161,6 +172,7 @@ int main(void)
     hysteresis(); puts("PASS entry/exit thresholds and variability guard");
     resets(); puts("PASS disable, incomplete/empty, domain, generation and clock resets");
     discontinuity(); puts("PASS skipped pairs, one-sided update and paired recovery");
+    obsolete_generation(); puts("PASS obsolete generation cannot preserve qualified recommendation");
     legacy(); puts("PASS frozen legacy signal-subrule reference controls (not action)");
     printf("decision_state_bytes=%zu decision_bytes=%zu comparison_bytes=%zu\n",
         sizeof(s),sizeof(struct obs_decision),sizeof(struct obs_comparison));
