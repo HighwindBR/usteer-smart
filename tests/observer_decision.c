@@ -148,6 +148,41 @@ static void obsolete_generation(void)
     v.generation=1;
     o=decide(); assert(o.status==OBS_DEC_OBSERVE && o.pairs==1 && !o.sustained_ms);
 }
+static void lost_hysteresis(void)
+{
+    struct obs_decision o;
+    setup(); warm(60,76); decide();
+    pair(7000,4,60,76); decide(); pair(9000,5,60,76);
+    assert(decide().status==OBS_DEC_WOULD_CONSIDER);
+    for(uint64_t id=6;id<=10;id++){
+        pair(9000+(id-5)*1000,id,60,70);
+        assert(decide().status==OBS_DEC_WOULD_CONSIDER);
+    }
+    /* Skip evaluation of one pair. The existing qualification is lost,
+     * and the 5 dB exit margin cannot seed a new qualifying run. */
+    pair(15000,11,60,70); pair(16000,12,60,70);
+    o=decide();
+    assert(o.status==OBS_DEC_STAY && !o.pairs && !o.sustained_ms);
+}
+static void candidate_switch(void)
+{
+    struct obs_decision o;
+    setup(); v.count=2;
+    v.rows[1]=v.rows[0]; v.rows[1].ap.id=8;
+    v.rows[1].capacity.ap=v.rows[1].ap;
+    for(uint64_t id=1;id<=5;id++){
+        uint64_t now=id*2000;
+        pair(now,id,60,100);
+        point(v.rows[1].ap,now,id,100);
+        v.rows[1].capacity.observed_ms=now;
+        if(id>=3) o=decide();
+    }
+    assert(o.status==OBS_DEC_WOULD_CONSIDER && o.candidate_id==7);
+    v.rows[0].capable=OBS_FACT_NO;
+    o=decide();
+    assert(o.status==OBS_DEC_OBSERVE && o.candidate_id==8 &&
+        o.pairs==1 && !o.sustained_ms);
+}
 static void legacy(void)
 {
     struct obs_legacy_signal_input x={.signals_known=true,.thresholds_known=true,
@@ -173,6 +208,8 @@ int main(void)
     resets(); puts("PASS disable, incomplete/empty, domain, generation and clock resets");
     discontinuity(); puts("PASS skipped pairs, one-sided update and paired recovery");
     obsolete_generation(); puts("PASS obsolete generation cannot preserve qualified recommendation");
+    lost_hysteresis(); puts("PASS discontinuity requires entry margin again");
+    candidate_switch(); puts("PASS candidate switch cannot inherit prior qualification");
     legacy(); puts("PASS frozen legacy signal-subrule reference controls (not action)");
     printf("decision_state_bytes=%zu decision_bytes=%zu comparison_bytes=%zu\n",
         sizeof(s),sizeof(struct obs_decision),sizeof(struct obs_comparison));

@@ -108,8 +108,10 @@ struct obs_decision obs_decide(struct obs_decision_state *s,
         return result(OBS_DEC_INSUFFICIENT,OBS_DEC_R_CONTEXT);
     }
     binding=bind(s,v);
-    if (binding!=OBS_DEC_R_SUSTAINED)
+    if (binding!=OBS_DEC_R_SUSTAINED) {
+        clear_progress(s);
         return result(OBS_DEC_INSUFFICIENT,binding);
+    }
     if (!enabled) {
         clear_progress(s);
         return result(OBS_DEC_INSUFFICIENT,OBS_DEC_R_DISABLED);
@@ -171,6 +173,11 @@ struct obs_decision obs_decide(struct obs_decision_state *s,
         (target_advance && (c->target.rf_total<=s->target_total ||
          c->target.rf_total-s->target_total!=1u || tt-s->target_last>OBS_PAIR_GAP_MS ||
          tt-s->target_last>c->target.span_ms))) {
+        clear_progress(s);
+        /* A lost progression must qualify under the entry margin again;
+         * the lower exit threshold is only for an uninterrupted qualified run. */
+        if (c->delta_x4<OBS_ENTER_X4)
+            return describe(s,c,OBS_DEC_STAY,OBS_DEC_R_MARGIN);
         start_pair(s,c,rt,tt);
         return describe(s,c,OBS_DEC_OBSERVE,OBS_DEC_R_DISCONTINUITY);
     }
