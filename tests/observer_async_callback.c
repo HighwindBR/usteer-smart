@@ -99,6 +99,10 @@ static uint64_t epoch(struct usteer_local_node *ln)
     assert(obs_daemon_read(71, entry(ln)->observer_id, &e));
     return e.epoch;
 }
+static bool completed(struct usteer_local_node *ln, struct obs_completed_ap *out)
+{
+    return obs_completed_read(&observer_completed,observer_capture_fence(ln),observer_now(),out);
+}
 static void begin(struct usteer_local_node *ln)
 {
     usteer_local_node_state_reset(ln);
@@ -211,19 +215,37 @@ int main(int argc, char **argv)
     call(id, "data");
     assert(ln->node.n_assoc == 1 && entry(ln)->connected == STA_CONNECTED);
     assert(epoch(ln) == 0); /* DATA is not terminal success. */
+    struct obs_completed_ap cap;
+    assert(!completed(ln,&cap));
     call(id, "finish_error");
     assert(epoch(ln) == 0 && ln->node.n_assoc == 1);
+    assert(!completed(ln,&cap));
     begin(ln);
     call(id, "data");
     assert(epoch(ln) == 0);
+    assert(!completed(ln,&cap));
+    uint64_t receipt=0;
+    for (unsigned int i=0;i<OBS_LIFE_AP_MAX;++i)
+        if (observer_requests.slots[i].binding.ap==ln->node.observer_id)
+            receipt=observer_requests.slots[i].captured_ms;
+    assert(receipt);
     call(id, "finish_ok");
     assert(epoch(ln) != 0);
+    assert(completed(ln,&cap) && cap.count==1 && cap.capture_id &&
+        cap.captured_ms==receipt && cap.rows[0].epoch==epoch(ln) &&
+        cap.rows[0].entry==entry(ln)->observer_id);
+    uint64_t first_capture=cap.capture_id;
+    assert(!obs_completed_read(&observer_completed,observer_capture_fence(ln),
+        receipt+OBS_REQ_TTL_MS,&cap));
     puts("PASS real DATA remains staged until terminal success; error refuses epoch");
     uint64_t first_epoch = epoch(ln);
     begin(ln);
+    assert(!completed(ln,&cap));
     call(id, "data");
     call(id, "finish_ok");
     assert(epoch(ln) == first_epoch); /* unchanged observation, no epoch churn */
+    assert(completed(ln,&cap) && cap.capture_id>first_capture && cap.rows[0].epoch==first_epoch);
+    puts("PASS actual completed AP token minted only at terminal, original receipt and pending/expiry fences");
     begin(ln);
     call(id, "finish_ok");
     assert(!epoch(ln) && ln->node.n_assoc == 1);
@@ -236,6 +258,7 @@ int main(int argc, char **argv)
     call(id, "bad_data");
     call(id, "finish_ok");
     assert(!epoch(ln) && ln->node.n_assoc == 1);
+    assert(!completed(ln,&cap));
     puts("PASS real missing, duplicate, malformed DATA fail closed; repeat preserves epoch");
     begin(ln);
     call(id, "data");
@@ -274,6 +297,7 @@ int main(int argc, char **argv)
     call(id, "empty_data");
     call(id, "finish_ok");
     assert(!epoch(ln) && !ln->node.n_assoc);
+    assert(completed(ln,&cap) && !cap.count && cap.capture_id>first_capture);
     begin(ln);
     call(id, "data");
     call(id, "finish_ok");
@@ -283,6 +307,8 @@ int main(int argc, char **argv)
     call(id, "data");
     usteer_free_node(ubus_ctx, ln);
     assert(!observer_discovery.valid && observer_discovery.bad);
+    for (unsigned int i=0;i<OBS_LIFE_AP_MAX;++i)
+        assert(!observer_completed.slots[i].valid);
     call(id, "data");
     call(id, "finish_ok");
     assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));

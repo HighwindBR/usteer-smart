@@ -60,7 +60,7 @@ flags=(-std=gnu99 -O1 -g -Wall -Werror -fno-pie -fno-omit-frame-pointer
     -fsanitize=address,undefined -fno-sanitize-recover=all -I"$prefix/include"
     -DUSTEER_OBSERVER_LAB=1)
 cc "${flags[@]}" -Dmain=usteer_unused_daemon_main -c "$repo/main.c" -o "$work/coverage-main.o"
-sources=(node.c sta.c policy.c ubus.c remote.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c diagnostics.c correlation.c quality.c observer/coverage.c observer/lifetime.c observer/daemon_lifetime.c observer/session.c observer/request.c observer/discovery.c)
+sources=(node.c sta.c policy.c ubus.c remote.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c diagnostics.c correlation.c quality.c observer/coverage.c observer/lifetime.c observer/daemon_lifetime.c observer/session.c observer/request.c observer/discovery.c observer/completed.c)
 for i in "${!sources[@]}"; do sources[$i]="$repo/${sources[$i]}"; done
 cc "${flags[@]}" -no-pie "$repo/tests/observer_capture_callback.c" "$work/coverage-main.o" "${sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--wrap=calloc -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-capture-callback"
@@ -83,6 +83,9 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work
 # Bounded discovery evidence, not configured scope or complete live topology.
 cc "${flags[@]}" -no-pie "$repo/tests/observer_discovery.c" "$repo/observer/discovery.c" -o "$work/observer-discovery"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-discovery"
+# Completed per-AP captures: original DATA time and consume-once boundary.
+cc "${flags[@]}" -no-pie "$repo/tests/observer_completed.c" "$repo/observer/completed.c" -o "$work/observer-completed"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-completed"
 # Real asynchronous get_clients fixture (same private broker).
 cc "${flags[@]}" -no-pie "$repo/tests/observer_async_callback.c" "$work/coverage-main.o" "${sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-async-callback"

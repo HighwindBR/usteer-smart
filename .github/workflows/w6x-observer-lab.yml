@@ -8,6 +8,8 @@ on:
       - 'observer/session.*'
       - 'observer/request.*'
       - 'observer/discovery.*'
+      - 'observer/completed.*'
+      - 'tests/observer_completed.c'
       - 'tests/observer_discovery.c'
       - 'tests/observer_session.c'
       - 'local_node.c'
