@@ -170,6 +170,9 @@ static void topology_fixture(bool empty, const char *socket)
         ++n;
     }
     assert(n == 2);
+    assert(obs_daemon_scope_mapped() && observer_mapping.count==2);
+    assert(observer_mapping.members[0].peer==id);
+    puts("PASS actual expected scope maps two subscribed APs independent of enumeration order");
     struct usteer_node_handler hook = { .init_node = new_node_seen };
     list_add(&hook.list, &node_handlers);
     /* Issue the synthetic control from a separate connection. The actual
@@ -189,6 +192,8 @@ static void topology_fixture(bool empty, const char *socket)
     assert(!obs_discovery_read(&observer_discovery,71,usteer_policy_config_generation,
         observer_now(),&captured));
     assert(!observer_discovery.valid && observer_discovery.bad);
+    assert(!obs_daemon_scope_mapped() && observer_mapping.blocked);
+    puts("PASS actual unexpected AP event terminally revokes configured mapping");
     list_del(&hook.list);
     n = 0;
     while (!avl_is_empty(&local_nodes)) {
@@ -349,6 +354,42 @@ static void transport_fixture(void)
      * do not attempt a new RPC for teardown; normal process exit follows. */
     puts("PASS actual broker EOF revokes completed evidence/session before delegating existing loss callback");
 }
+static void scope_disable_node(struct usteer_node *node)
+{
+    if(!strcmp(usteer_node_name(node),extra.name))
+        strcpy(node->ssid,"synthetic-not-allowed");
+}
+static void scope_negative(const char *mode)
+{
+    struct usteer_node_handler hook={.init_node=scope_disable_node};
+    struct blob_buf filter={0};
+    if(!strcmp(mode,"scope-disabled")) {
+        assert(!blob_buf_init(&filter,0));
+        void *arr=blobmsg_open_array(&filter,"ssid_list");
+        assert(!blobmsg_add_string(&filter,NULL,"synthetic-allowed"));
+        blobmsg_close_array(&filter,arr);
+        config_set_ssid_list(blob_data(filter.head));
+        list_add(&hook.list,&node_handlers);
+    }
+    usteer_local_nodes_init(ubus_ctx);
+    assert(!obs_daemon_scope_mapped() && observer_mapping.blocked);
+    unsigned int n=0, disabled=0;
+    while(!avl_is_empty(&local_nodes)) {
+        struct usteer_local_node *ln=avl_first_element(&local_nodes,ln,node.avl);
+        if(ln->node.disabled) {++disabled; assert(!ln->observer_subscribed);}
+        usteer_free_node(ubus_ctx,ln); ++n;
+    }
+    if(!strcmp(mode,"scope-disabled")) {
+        assert(n==2 && disabled==1);
+        list_del(&hook.list);
+        config_set_ssid_list(NULL);
+        blob_buf_free(&filter);
+        puts("PASS actual disabled AP retained in discovered membership but cannot map expected enabled scope");
+    } else {
+        assert(n==2 && !disabled);
+        puts("PASS actual missing or unexpected expected-set member refuses mapping without truncating legacy APs");
+    }
+}
 int main(int argc, char **argv)
 {
     assert(argc == 3);
@@ -368,8 +409,18 @@ int main(int argc, char **argv)
         uloop_run();
         return 0;
     }
+    if(!strcmp(argv[1],"topology-client") || !strcmp(argv[1],"scope-disabled"))
+        assert(obs_daemon_scope_configure("hostapd.synthetic-async,hostapd.synthetic-topology-extra"));
+    if(!strcmp(argv[1],"scope-extra"))
+        assert(obs_daemon_scope_configure("hostapd.synthetic-async"));
+    if(!strcmp(argv[1],"scope-missing"))
+        assert(obs_daemon_scope_configure("hostapd.synthetic-async,hostapd.synthetic-missing"));
     assert(obs_daemon_start(71));
     obs_daemon_coverage_set(true);
+    if (!strncmp(argv[1],"scope-",6)) {
+        scope_negative(argv[1]);
+        goto cleanup;
+    }
     if (!strcmp(argv[1], "transport-client")) {
         transport_fixture();
         goto cleanup;

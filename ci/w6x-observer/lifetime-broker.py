@@ -37,7 +37,10 @@ with log.open("w") as output:
         async_exe = str(work / "observer-async-callback")
         for server_mode, client_mode in (("server", "client"),
                                          ("topology-server", "topology-client"),
-                                         ("topology-server", "capture-client")):
+                                         ("topology-server", "capture-client"),
+                                         ("topology-server", "scope-extra"),
+                                         ("topology-server", "scope-missing"),
+                                         ("topology-server", "scope-disabled")):
             with (work / (server_mode + ".log")).open("w+") as server_log:
                 server = subprocess.Popen([async_exe, server_mode, str(sock)],
                                           stdout=server_log, stderr=subprocess.STDOUT, env=env)
@@ -99,6 +102,14 @@ with log.open("w") as output:
         reject(lab, ["--lab-socket", "relative.sock", "--observer", "-c", config],
                expected="Usage:")
         reject(fault, activation + [config], expected="session unavailable", exact=2)
+        for invalid_scope in ("", "hostapd.*", "hostapd.a,hostapd.a"):
+            reject(fault, activation[:-1] + ["--observer-scope", invalid_scope, "-c", config],
+                   dict(env, TEST_NO_ENTROPY_CALL="1"), expected="invalid scope configuration", exact=2)
+        reject(legacy, activation[:-1] + ["--observer-scope", "hostapd.synthetic", "-c", config],
+               expected="Usage:")
+        reject(fault, activation[:-1] + ["--observer-scope", "hostapd.synthetic", "-c", config],
+               expected="session unavailable", exact=2)
+        print("PASS actual main scoped CLI rejects malformed inputs pre-entropy/connect; legacy rejects scoped form", flush=True)
         reject(fault, activation + ["not-json"], dict(env, TEST_NO_ENTROPY_CALL="1"),
                expected="invalid startup JSON", exact=2)
         invalid = json.dumps(dict(json.loads(config), aggressiveness=99))
@@ -110,8 +121,10 @@ with log.open("w") as output:
         absent()
         print("PASS actual main refuses legacy/implicit activation, entropy failure and invalid config pre-connect", flush=True)
 
-        def process_run(enabled):
+        def process_run(enabled, scoped=False):
             args = ["--lab-socket", str(sock)] + (["--observer"] if enabled else [])
+            if scoped:
+                args += ["--observer-scope", "hostapd.synthetic"]
             p = subprocess.Popen([lab] + args + ["-c", config],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True, env=env)
@@ -147,9 +160,12 @@ with log.open("w") as output:
                 assert ("observer-lab: session started" in stderr) == enabled, stderr
                 assert ("observer-lab: session stopped" in stderr) == enabled, stderr
                 assert "runtime error:" not in stderr, stderr
+                if scoped:
+                    assert "expected scope unavailable (no continuity authority)" in stderr, stderr
                 absent()
         off = process_run(False)
-        assert off == process_run(True) == process_run(True)
+        assert off == process_run(True) == process_run(True) == process_run(True, scoped=True)
+        print("PASS actual main scoped startup on empty broker remains unavailable without changing legacy config/schema", flush=True)
         print("PASS actual main default-off, two fresh enabled processes and graceful shutdown; same legacy config/schema", flush=True)
         # Final destructive test affects ONLY this disposable private broker.
         # Keep server and client separate; terminate broker after verified capture.

@@ -256,8 +256,6 @@ int main(int argc, char **argv)
 			fprintf(stderr, "observer-lab: invalid scope configuration\n");
 			return 2;
 		}
-		if (argc == 8 && !lab_scope)
-			return usage(argv[0]);
 		managed = true;
 		check = false;
 	}
