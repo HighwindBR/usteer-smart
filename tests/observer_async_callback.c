@@ -7,8 +7,18 @@ static void fixture_invalidate(struct obs_discovery *d, int line)
     fprintf(stderr, "discovery invalidate at local_node.c:%d active=%d count=%u\n", line, d->active, d->count);
     obs_discovery_invalidate(d);
 }
+#include <libubus.h>
+static int fixture_lookup_ret;
+static int fixture_lookup(struct ubus_context *ctx, const char *path,
+    ubus_lookup_handler_t cb, void *priv)
+{
+    fixture_lookup_ret = ubus_lookup(ctx,path,cb,priv);
+    return fixture_lookup_ret;
+}
 #define obs_discovery_invalidate(d) fixture_invalidate((d), __LINE__)
+#define ubus_lookup(ctx,path,cb,priv) fixture_lookup((ctx),(path),(cb),(priv))
 #include "../local_node.c"
+#undef ubus_lookup
 #undef obs_discovery_invalidate
 #include <assert.h>
 
@@ -121,14 +131,22 @@ static void topology_fixture(bool empty)
 {
     usteer_local_nodes_init(ubus_ctx);
     struct obs_discovery captured;
-    assert(obs_discovery_read(&observer_discovery,71,usteer_policy_config_generation,
-        observer_now(),&captured));
-    assert(captured.count == (empty ? 0u : 2u));
+    bool available = obs_discovery_read(&observer_discovery,71,usteer_policy_config_generation,
+        observer_now(),&captured);
     if (empty) {
         assert(avl_is_empty(&local_nodes));
-        puts("PASS actual successful empty broker enumeration has bounded discovery evidence");
+        fprintf(stderr,"empty lookup terminal status=%d; discovery available=%d\n",fixture_lookup_ret,available);
+        /* A NOT_FOUND terminal is not a successful empty census. */
+        if (fixture_lookup_ret == UBUS_STATUS_NOT_FOUND) {
+            assert(!available && !observer_discovery.valid && !observer_discovery.count);
+            puts("PASS actual empty wildcard NOT_FOUND cannot become authoritative empty discovery");
+        } else {
+            assert(!fixture_lookup_ret && available && !captured.count);
+            puts("PASS actual successful empty broker enumeration has bounded discovery evidence");
+        }
         return;
     }
+    assert(!fixture_lookup_ret && available && captured.count==2);
     uint32_t id;
     assert(!ubus_lookup_id(ubus_ctx,obj.name,&id));
     struct usteer_node *node;
