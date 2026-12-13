@@ -58,4 +58,15 @@ bool obs_continuity_read(const struct obs_continuity *s,
     const struct obs_discovery *discovery, const struct obs_completed_pool *pool,
     const struct obs_closed_scope *current, uint64_t scope_token,
     uint64_t now, struct obs_continuity_record *out);
+/* Separate envelope. Do NOT feed census alone into legacy Registry to
+ * bypass original topology TTL. Future continuity-aware consumer must
+ * verify both domains and synchronously invalidate dependent state. */
+struct obs_leased_census {
+    struct obs_census census;
+    struct obs_continuity_record proof;
+};
+enum obs_assembly_status obs_assemble_leased(const struct obs_continuity *state,
+    const struct obs_discovery *discovery,const struct obs_completed_pool *pool,
+    const struct obs_closed_scope *scope,uint64_t scope_token,
+    uint64_t registry_generation,uint64_t now,struct obs_leased_census *out);
 #endif

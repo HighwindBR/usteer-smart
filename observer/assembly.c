@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "assembly.h"
+#include "continuity.h"
 #include <string.h>
 typedef char assembly_budget_check[
     sizeof(struct obs_closed_scope)+sizeof(struct obs_discovery)+
@@ -10,24 +11,22 @@ static enum obs_assembly_status fail(struct obs_census *out, enum obs_assembly_s
     memset(out,0,sizeof(*out));
     return st;
 }
-enum obs_assembly_status obs_assemble(const struct obs_discovery *discovery,
+static enum obs_assembly_status assemble_rows(const struct obs_discovery *original,
     const struct obs_completed_pool *pool, const struct obs_closed_scope *scope,
     uint64_t registry_generation, uint64_t now, struct obs_census *out)
 {
-    struct obs_discovery d;
+    const struct obs_discovery d=*original;
     struct obs_completed_ap c;
     uint64_t earliest=now, latest=0;
     if(!out) return OBS_ASSEMBLY_INVALID;
     memset(out,0,sizeof(*out));
-    if(!discovery || !pool || !scope || !registry_generation || !now)
+    if(!pool || !scope || !registry_generation || !now)
         return OBS_ASSEMBLY_INVALID;
     if(!scope->authoritative || !scope->continuous || !scope->session ||
         !scope->gap || !scope->revision || !scope->topology_id || !scope->topology_ms)
         return OBS_ASSEMBLY_SCOPE;
-    if(scope->count>OBS_REG_AP_MAX || discovery->count>OBS_REG_AP_MAX)
+    if(scope->count>OBS_REG_AP_MAX || d.count>OBS_REG_AP_MAX)
         return OBS_ASSEMBLY_OVERFLOW;
-    if(!obs_discovery_read(discovery,scope->session,scope->config,now,&d))
-        return OBS_ASSEMBLY_STALE;
     if(d.serial!=scope->topology_id || d.captured_ms!=scope->topology_ms ||
         d.count!=scope->count || d.completed_ms<d.captured_ms)
         return OBS_ASSEMBLY_SCOPE;
@@ -84,4 +83,39 @@ enum obs_assembly_status obs_assemble(const struct obs_discovery *discovery,
     out->topology_id=d.serial; out->topology_ms=d.captured_ms;
     out->ap_count=scope->count; out->topology_complete=true;
     return OBS_ASSEMBLY_OK;
+}
+
+enum obs_assembly_status obs_assemble(const struct obs_discovery *discovery,
+    const struct obs_completed_pool *pool, const struct obs_closed_scope *scope,
+    uint64_t registry_generation,uint64_t now,struct obs_census *out)
+{
+    struct obs_discovery original;
+    if(!out) return OBS_ASSEMBLY_INVALID;
+    memset(out,0,sizeof(*out));
+    if(!discovery || !pool || !scope || !registry_generation || !now)
+        return OBS_ASSEMBLY_INVALID;
+    if(!scope->authoritative || !scope->continuous || !scope->session ||
+        !scope->gap || !scope->revision || !scope->topology_id || !scope->topology_ms)
+        return OBS_ASSEMBLY_SCOPE;
+    if(scope->count>OBS_REG_AP_MAX || discovery->count>OBS_REG_AP_MAX)
+        return OBS_ASSEMBLY_OVERFLOW;
+    if(!obs_discovery_read(discovery,scope->session,scope->config,now,&original))
+        return OBS_ASSEMBLY_STALE;
+    return assemble_rows(&original,pool,scope,registry_generation,now,out);
+}
+enum obs_assembly_status obs_assemble_leased(const struct obs_continuity *state,
+    const struct obs_discovery *discovery,const struct obs_completed_pool *pool,
+    const struct obs_closed_scope *scope,uint64_t scope_token,
+    uint64_t registry_generation,uint64_t now,struct obs_leased_census *out)
+{
+    if(!out) return OBS_ASSEMBLY_INVALID;
+    memset(out,0,sizeof(*out));
+    if(!state || !discovery || !pool || !scope || !registry_generation || !now)
+        return OBS_ASSEMBLY_INVALID;
+    if(!obs_continuity_read(state,discovery,pool,scope,scope_token,now,&out->proof))
+        return OBS_ASSEMBLY_STALE;
+    enum obs_assembly_status rc=assemble_rows(discovery,pool,scope,registry_generation,now,&out->census);
+    if(rc!=OBS_ASSEMBLY_OK)
+        memset(out,0,sizeof(*out));
+    return rc;
 }

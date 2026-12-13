@@ -46,10 +46,24 @@ int main(void)
     assert(record(1,4100)==OBS_CONT_OK);
     assert(read_at(5200) && out.lease_id==2 && out.validated_ms==4000 && out.discovery_ms==100);
     assert(!obs_discovery_read(&d,71,3,5200,&(struct obs_discovery){0}));
+    struct obs_leased_census batch;
+    struct obs_census strict;
+    assert(obs_assemble(&d,&p,&c,1,5200,&strict)==OBS_ASSEMBLY_STALE);
+    assert(obs_assemble_leased(&state,&d,&p,&c,42,1,5200,&batch)==OBS_ASSEMBLY_OK);
+    assert(batch.census.topology_ms==100 && batch.census.topology_id==1 &&
+        batch.proof.discovery_ms==100 && batch.proof.lease_id==2 &&
+        batch.proof.validated_ms==4000 && batch.census.aps[0].captured_ms==4000);
+    struct obs_registry reg={0};
+    assert(obs_registry_init(&reg,71,100)==OBS_REG_OK);
+    assert(obs_registry_commit(&reg,&batch.census)==OBS_REG_INVALID);
+    assert(!reg.ready); /* old Registry contract still enforced */
+    puts("PASS leased envelope preserves discovery provenance; strict Registry refuses expired original topology");
     assert(record(0,8000)==OBS_CONT_WAIT);
     assert(record(1,8100)==OBS_CONT_OK);
     assert(read_at(12999) && out.lease_id==3 && out.validated_ms==8000);
     assert(!read_at(13000));
+    assert(obs_assemble_leased(&state,&d,&p,&c,42,1,13000,&batch)==OBS_ASSEMBLY_STALE);
+    assert(!batch.census.topology_id && !batch.proof.lease_id);
     assert(record(0,13000)==OBS_CONT_EXPIRED && state.blocked);
     puts("PASS continuity three real-style rounds beyond original discovery TTL, oldest receipt expiry and terminal gap");
     setup(); first();

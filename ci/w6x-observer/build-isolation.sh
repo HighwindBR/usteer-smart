@@ -89,11 +89,12 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work
 # Pure bounded assembly, explicit synthetic scope; deliberately not wired into daemon.
 cc "${flags[@]}" -no-pie "$repo/tests/observer_assembly.c" "$repo/observer/assembly.c" \
     "$repo/observer/discovery.c" "$repo/observer/completed.c" "$repo/observer/registry.c" \
-    "$repo/observer/normalize.c" -o "$work/observer-assembly"
+    "$repo/observer/continuity.c" "$repo/observer/normalize.c" -o "$work/observer-assembly"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-assembly"
 # Explicit authority + continuity lease, offline only, not Registry topology.
 cc "${flags[@]}" -no-pie "$repo/tests/observer_continuity.c" "$repo/observer/continuity.c" \
-    "$repo/observer/discovery.c" "$repo/observer/completed.c" "$repo/observer/normalize.c" -o "$work/observer-continuity"
+    "$repo/observer/discovery.c" "$repo/observer/completed.c" "$repo/observer/normalize.c" \
+    "$repo/observer/assembly.c" "$repo/observer/registry.c" -o "$work/observer-continuity"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-continuity"
 # Real asynchronous get_clients fixture (same private broker).
 cc "${flags[@]}" -no-pie "$repo/tests/observer_async_callback.c" "$work/coverage-main.o" "${sources[@]}" \
