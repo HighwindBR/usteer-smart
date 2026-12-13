@@ -34,9 +34,61 @@ static void adversarial_update(struct usteer_node *node, struct sta_info *si)
         usteer_sta_disconnected(first(ln));
     }
 }
+/* Independent one-shot domains. Private broker, no real hostapd objects. */
+static void ap_fault_case(struct ubus_context *ctx, const char *mode)
+{
+    assert(obs_daemon_start(71));
+    obs_daemon_coverage_set(true);
+    if (!strcmp(mode, "ap-oom")) {
+        fail_next_calloc = true;
+        assert(!usteer_get_node(ctx, "hostapd.synthetic-oom"));
+        assert(!fail_next_calloc && failures == 1 && !obs_daemon_ready());
+        assert(!obs_daemon_session() && avl_is_empty(&local_nodes));
+        struct usteer_local_node *ln = usteer_get_node(ctx, "hostapd.synthetic-oom");
+        assert(ln && !ln->node.observer_id && !obs_daemon_ready());
+        usteer_free_node(ctx, ln);
+        puts("PASS actual AP allocation failure blocks Observer, legacy retry remains available");
+    } else if (!strcmp(mode, "ap-capacity")) {
+        struct usteer_local_node *nodes[OBS_LIFE_AP_MAX + 1];
+        char name[48];
+        for (unsigned int i = 0; i <= OBS_LIFE_AP_MAX; ++i) {
+            snprintf(name, sizeof(name), "hostapd.synthetic-ap-%u", i);
+            nodes[i] = usteer_get_node(ctx, name);
+            assert(nodes[i]);
+            if (i < OBS_LIFE_AP_MAX)
+                assert(obs_daemon_ready() && nodes[i]->node.observer_id);
+        }
+        assert(!obs_daemon_ready() && !nodes[OBS_LIFE_AP_MAX]->node.observer_id);
+        for (unsigned int i = 0; i <= OBS_LIFE_AP_MAX; ++i)
+            usteer_free_node(ctx, nodes[i]);
+        puts("PASS actual 17th local AP blocks Observer without truncating legacy objects");
+    } else {
+        assert(!strcmp(mode, "ap-replacement"));
+        const char *name = "hostapd.synthetic-replacement";
+        /* Deliberately absent object IDs, exercising actual registration
+         * branch and legacy state changes against the empty private broker.
+         * This is not successful asynchronous hostapd object replacement. */
+        usteer_register_node(ctx, name, UINT32_MAX);
+        struct usteer_local_node *ln = usteer_get_node(ctx, name);
+        assert(ln && obs_daemon_ready() && ln->obj_id == UINT32_MAX);
+        uint64_t ap = ln->node.observer_id;
+        assert(ap);
+        usteer_register_node(ctx, name, UINT32_MAX);
+        assert(obs_daemon_ready() && ln->node.observer_id == ap);
+        usteer_register_node(ctx, name, UINT32_MAX-1);
+        assert(!obs_daemon_ready() && !obs_daemon_session());
+        assert(usteer_get_node(ctx, name) == ln && ln->obj_id == UINT32_MAX-1);
+        usteer_free_node(ctx, ln);
+        puts("PASS actual registration replacement branch blocks Observer, legacy object retained");
+    }
+    assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));
+    obs_daemon_coverage_set(false);
+    obs_daemon_stop();
+    assert(!obs_daemon_start(72));
+}
 int main(int argc, char **argv)
 {
-    assert(argc == 2);
+    assert(argc == 2 || argc == 3);
     if (!strcmp(argv[1], "--stop-before-start")) {
         assert(!obs_daemon_session() && !obs_daemon_ready());
         obs_daemon_stop();
@@ -52,6 +104,14 @@ int main(int argc, char **argv)
     struct ubus_context *ctx = ubus_connect(argv[1]);
     assert(ctx);
     ubus_ctx = ctx;
+    if (argc == 3) {
+        ap_fault_case(ctx, argv[2]);
+        ubus_free(ctx);
+        ubus_ctx = NULL;
+        blob_buf_free(&b);
+        uloop_done();
+        return 0;
+    }
     struct usteer_local_node *ln = usteer_get_node(ctx, "hostapd.synthetic-life");
     assert(ln && ln->ev.obj.id && !ln->node.observer_id);
     assert(!obs_daemon_start(71)); /* cannot attach to existing objects */

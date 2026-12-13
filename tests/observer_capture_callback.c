@@ -6,12 +6,14 @@
 #include <stdio.h>
 
 static size_t fail_size;
+static bool fail_next_calloc;
 static unsigned int failures;
 void *__real_calloc(size_t n, size_t size);
 void *__wrap_calloc(size_t n, size_t size);
 void *__wrap_calloc(size_t n, size_t size)
 {
-    if (fail_size && n == 1 && size == fail_size) {
+    if (fail_next_calloc || (fail_size && n == 1 && size == fail_size)) {
+        fail_next_calloc = false;
         fail_size = 0;
         failures++;
         return NULL;
