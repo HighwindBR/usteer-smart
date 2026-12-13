@@ -1,0 +1,26 @@
+name: W6x Observer laboratory build
+on:
+  push:
+    branches: ['w6x/smart-steering-observer-0.3.0']
+    paths:
+      - 'CMakeLists.txt'
+      - 'ci/w6x-observer/**'
+      - '.github/workflows/w6x-observer-lab.yml'
+permissions:
+  contents: read
+jobs:
+  build-isolation:
+    if: github.repository == 'HighwindBR/usteer-smart'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libjson-c-dev libpcap-dev git
+      - name: Verify native build isolation
+        run: bash ci/w6x-observer/build-isolation.sh

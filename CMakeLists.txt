@@ -49,3 +49,17 @@ SET(CMAKE_INSTALL_PREFIX /usr)
 INSTALL(TARGETS usteerd
 	RUNTIME DESTINATION sbin
 )
+
+# Observer integration laboratory only: never part of ALL or INSTALL.
+# No runtime activation or capture hooks in this first build-isolation slice.
+OPTION(USTEER_OBSERVER_LAB "Expose a non-installable Observer lab target" OFF)
+IF(USTEER_OBSERVER_LAB)
+    ADD_EXECUTABLE(usteerd-observer-lab EXCLUDE_FROM_ALL
+        ${SOURCES}
+        observer/normalize.c observer/history.c observer/r24_input.c
+        observer/candidates.c observer/decision.c observer/snapshot.c
+        observer/registry.c)
+    TARGET_COMPILE_DEFINITIONS(usteerd-observer-lab PRIVATE USTEER_OBSERVER_LAB=1)
+    TARGET_LINK_LIBRARIES(usteerd-observer-lab ubox ubus blobmsg_json
+        ${LIBS_EXTRA} ${libjson} ${NL_LIBS})
+ENDIF()
