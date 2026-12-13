@@ -33,6 +33,32 @@ with log.open("w") as output:
         for mode in ("ap-oom", "ap-capacity", "ap-replacement"):
             subprocess.run([str(work / "observer-lifetime-callback"), str(sock), mode],
                            env=env, check=True, timeout=30)
+        # Distinct server/client processes; no hostapd or RF.
+        async_exe = str(work / "observer-async-callback")
+        with (work / "async-server.log").open("w+") as server_log:
+            server = subprocess.Popen([async_exe, "server", str(sock)],
+                                      stdout=server_log, stderr=subprocess.STDOUT, env=env)
+            try:
+                for _ in range(100):
+                    assert server.poll() is None
+                    server_log.seek(0)
+                    if "READY" in server_log.read():
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise AssertionError("async fixture server not ready")
+                subprocess.run([async_exe, "client", str(sock)], env=env,
+                               check=True, timeout=30)
+            finally:
+                if server.poll() is None:
+                    server.terminate()
+                    try:
+                        server.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        server.kill()
+                        server.wait(timeout=3)
+                server_log.seek(0)
+                print(server_log.read(), end="", flush=True)
         # Actual daemon main, empty private topology; no hostapd/RF or live device.
         # All legacy measurement/steering options remain disabled in test config.
         config = json.dumps(dict(local_mode=True, syslog=False, aggressiveness=0,

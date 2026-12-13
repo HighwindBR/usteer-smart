@@ -1,0 +1,124 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Actual pinned libubus DATA and terminal STATUS, private broker only. */
+#include "../local_node.c"
+#include <assert.h>
+#include <stdio.h>
+
+static struct ubus_request_data deferred;
+static bool held;
+static int hold(struct ubus_context *ctx, struct ubus_object *obj,
+    struct ubus_request_data *req, const char *method, struct blob_attr *msg)
+{
+    assert(!held);
+    ubus_defer_request(ctx, req, &deferred);
+    held = true;
+    return 0;
+}
+static int send_data(struct ubus_context *ctx, struct ubus_object *obj,
+    struct ubus_request_data *req, const char *method, struct blob_attr *msg)
+{
+    struct blob_buf reply = {};
+    assert(held);
+    assert(!blob_buf_init(&reply, 0));
+    blobmsg_add_u32(&reply, "freq", 2462);
+    void *clients = blobmsg_open_table(&reply, "clients");
+    void *row = blobmsg_open_table(&reply, "02:00:00:00:00:01");
+    blobmsg_add_u8(&reply, "assoc", true);
+    blobmsg_close_table(&reply, row);
+    blobmsg_close_table(&reply, clients);
+    assert(!ubus_send_reply(ctx, &deferred, reply.head));
+    blob_buf_free(&reply);
+    return 0;
+}
+static int finish(struct ubus_context *ctx, struct ubus_object *obj,
+    struct ubus_request_data *req, const char *method, struct blob_attr *msg)
+{
+    assert(held);
+    ubus_complete_deferred_request(ctx, &deferred,
+        !strcmp(method, "finish_ok") ? 0 : UBUS_STATUS_UNKNOWN_ERROR);
+    held = false;
+    return 0;
+}
+static const struct ubus_method methods[] = {
+    UBUS_METHOD_NOARG("get_clients", hold),
+    UBUS_METHOD_NOARG("data", send_data),
+    UBUS_METHOD_NOARG("finish_ok", finish),
+    UBUS_METHOD_NOARG("finish_error", finish),
+};
+static struct ubus_object_type type = UBUS_OBJECT_TYPE("hostapd.synthetic-async", methods);
+static struct ubus_object obj = {
+    .name = "hostapd.synthetic-async", .type = &type,
+    .methods = methods, .n_methods = ARRAY_SIZE(methods),
+};
+static void call(uint32_t id, const char *method)
+{
+    assert(!ubus_invoke(ubus_ctx, id, method, NULL, NULL, NULL, 2000));
+}
+static struct sta_info *entry(struct usteer_local_node *ln)
+{
+    const uint8_t mac[6] = {2,0,0,0,0,1};
+    struct sta *sta = usteer_sta_get(mac, false);
+    assert(sta);
+    struct sta_info *si = usteer_sta_info_get(sta, &ln->node, NULL);
+    assert(si);
+    return si;
+}
+static uint64_t epoch(struct usteer_local_node *ln)
+{
+    struct obs_life_entry e;
+    assert(obs_daemon_read(71, entry(ln)->observer_id, &e));
+    return e.epoch;
+}
+static void begin(struct usteer_local_node *ln)
+{
+    usteer_local_node_state_reset(ln);
+    usteer_local_node_state_next(&ln->req_timer);
+    assert(ln->req_state == REQ_CLIENTS);
+}
+int main(int argc, char **argv)
+{
+    assert(argc == 3);
+    setvbuf(stdout, NULL, _IONBF, 0);
+    usteer_init_defaults();
+    config.local_mode = true;
+    config.syslog = false;
+    uloop_init();
+    ubus_ctx = ubus_connect(argv[2]);
+    assert(ubus_ctx);
+    ubus_add_uloop(ubus_ctx);
+    if (!strcmp(argv[1], "server")) {
+        assert(!ubus_add_object(ubus_ctx, &obj));
+        puts("READY");
+        uloop_run();
+        return 0;
+    }
+    assert(obs_daemon_start(71));
+    obs_daemon_coverage_set(true);
+    uint32_t id;
+    assert(!ubus_lookup_id(ubus_ctx, obj.name, &id));
+    struct usteer_local_node *ln = usteer_get_node(ubus_ctx, obj.name);
+    assert(ln);
+    ln->obj_id = id;
+    ln->node.freq = 2462;
+    usteer_telemetry_context_changed(&ln->node);
+    begin(ln);
+    call(id, "data");
+    assert(ln->node.n_assoc == 1 && entry(ln)->connected == STA_CONNECTED);
+    assert(epoch(ln) == 0); /* DATA is not terminal success. */
+    call(id, "finish_error");
+    assert(epoch(ln) == 0 && ln->node.n_assoc == 1);
+    begin(ln);
+    call(id, "data");
+    assert(epoch(ln) == 0);
+    call(id, "finish_ok");
+    assert(epoch(ln) != 0);
+    puts("PASS real DATA remains staged until terminal success; error refuses epoch");
+    usteer_free_node(ubus_ctx, ln);
+    obs_daemon_coverage_set(false);
+    obs_daemon_stop();
+    ubus_free(ubus_ctx);
+    ubus_ctx = NULL;
+    blob_buf_free(&b);
+    uloop_done();
+    return 0;
+}
