@@ -68,5 +68,15 @@ int main(void)
     p.serial=UINT64_MAX;
     assert(!obs_req_open(&p,b,4) && p.blocked);
     printf("PASS request bounded 16 slots, duplicate row, clear and no wrap; bytes=%zu\n",sizeof(p));
+    memset(&p,0,sizeof(p));
+    assert(obs_req_open(&p,b,10));
+    assert(obs_req_data(&p,b,11));
+    obs_req_stop(&p);
+    assert(p.blocked && !obs_req_cancel(&p,b.ap));
+    assert(!obs_req_open(&p,b,12) && !obs_req_data(&p,b,12));
+    assert(!obs_req_take(&p,b,12,9,true,&out) && !out.ticket);
+    obs_req_clear(&p);
+    assert(p.blocked && !obs_req_open(&p,b,13));
+    puts("PASS terminal request stop clears pending and cannot be reopened");
     return 0;
 }

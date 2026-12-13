@@ -33,4 +33,6 @@ bool obs_req_take(struct obs_req_pool *p, struct obs_req_binding b,
     uint64_t now, uint64_t revision, bool success, struct obs_req_stage *out);
 bool obs_req_cancel(struct obs_req_pool *p, uint64_t ap);
 void obs_req_clear(struct obs_req_pool *p);
+/* Terminal session teardown: clear slots and permanently reject new writes. */
+void obs_req_stop(struct obs_req_pool *p);
 #endif

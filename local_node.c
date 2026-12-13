@@ -90,7 +90,7 @@ void obs_daemon_coverage_set(bool enabled)
 {
 	obs_coverage_enable(&observer_coverage, enabled && obs_daemon_ready());
 	if (!enabled) {
-		obs_req_clear(&observer_requests);
+		obs_req_stop(&observer_requests);
 		obs_completed_clear(&observer_completed);
 		obs_discovery_invalidate(&observer_discovery);
 		obs_daemon_gap();

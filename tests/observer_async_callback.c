@@ -238,6 +238,9 @@ static void previous_loss(struct ubus_context *ctx)
     (void)ctx;
     assert(!obs_daemon_ready() && !obs_daemon_session() &&
         !obs_daemon_revision() && !obs_daemon_gap_token());
+    fprintf(stderr,"transport loss state request_blocked=%d completed_blocked=%d discovery_valid=%d discovery_bad=%d coverage_enabled=%d\n",
+        observer_requests.blocked,observer_completed.blocked,observer_discovery.valid,
+        observer_discovery.bad,observer_coverage.enabled);
     assert(observer_requests.blocked && observer_completed.blocked &&
         !observer_discovery.valid && observer_discovery.bad &&
         !observer_coverage.enabled);

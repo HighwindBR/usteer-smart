@@ -44,6 +44,11 @@ void obs_req_clear(struct obs_req_pool *p)
 {
     memset(p->slots, 0, sizeof(p->slots));
 }
+void obs_req_stop(struct obs_req_pool *p)
+{
+    obs_req_clear(p);
+    p->blocked = true;
+}
 bool obs_req_open(struct obs_req_pool *p, struct obs_req_binding b, uint64_t now)
 {
     if (obs_req_cancel(p, b.ap))
