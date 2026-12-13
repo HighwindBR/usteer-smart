@@ -158,6 +158,8 @@ static struct obs_candidate_result compare_one(const struct obs_history *h,
     o.target_median_x4=target.median_x4;
     o.delta_x4=target.median_x4-ref->median_x4;
     o.rf_count=target.rf_count;
+    o.reference=*ref;
+    o.target=target;
     return o;
 }
 

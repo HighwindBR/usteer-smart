@@ -54,6 +54,7 @@ struct obs_candidate_result {
     uint32_t reasons;
     int32_t reference_median_x4, target_median_x4, delta_x4;
     unsigned int rf_count;
+    struct obs_history_summary reference, target;
 };
 struct obs_comparison {
     enum obs_compare_status status;

@@ -301,6 +301,7 @@ enum obs_history_status obs_history_read(const struct obs_history *h,
     if (!count)
         return OBS_H_OK;
     out->median_known = true;
+    out->newest_rf_id = s->rf_high;
     out->newest_rf_age_ms = now - s->points[s->count - 1u].rf_ms;
     out->span_ms = s->points[s->count - 1u].rf_ms - s->points[first].rf_ms;
     for (i = 0; i < count; ++i) {

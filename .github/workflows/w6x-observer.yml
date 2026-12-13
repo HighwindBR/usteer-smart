@@ -58,3 +58,11 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror -Os -ffreestanding -fno-builtin -c observer/candidates.c -o "$RUNNER_TEMP/observer-candidates.o"
           nm -u "$RUNNER_TEMP/observer-candidates.o"
           test -z "$(nm -u "$RUNNER_TEMP/observer-candidates.o" | awk '{print $NF}' | grep -Ev '^(memset|memcpy|obs_history_read|obs_frequency_supported)$' || true)"
+      - name: Test offline counterfactual decision with sanitizers
+        run: |
+          set -eu
+          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/history.c observer/candidates.c observer/decision.c tests/observer_decision.c -o "$RUNNER_TEMP/observer-decision"
+          ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-decision"
+          cc -std=c99 -Wall -Wextra -Werror -Os -ffreestanding -fno-builtin -c observer/decision.c -o "$RUNNER_TEMP/observer-decision.o"
+          nm -u "$RUNNER_TEMP/observer-decision.o"
+          test -z "$(nm -u "$RUNNER_TEMP/observer-decision.o" | awk '{print $NF}' | grep -Ev '^(memset|memcpy|obs_compare_candidates|obs_frequency_supported)$' || true)"
