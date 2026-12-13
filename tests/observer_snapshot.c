@@ -137,6 +137,44 @@ static void projection(void)
     assert(page.rows[1].comparison_known && page.rows[1].delta_x4==32);
     assert(obs_snapshot_read(&s,&q,11000,true,&page)==OBS_SNAP_EXPIRED); empty_output();
 }
+static void contradictions(void)
+{
+    setup(1); assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_OK);
+    p.rows[0].decision.reason=OBS_DEC_R_DISABLED;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_INVALID);
+    assert(obs_snapshot_read(&s,&q,10000,true,&page)==OBS_SNAP_UNAVAILABLE);
+    empty_output();
+    setup(1);
+    p.rows[0].decision.status=OBS_DEC_STAY;
+    p.rows[0].decision.reason=OBS_DEC_R_MARGIN;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_INVALID);
+    setup(1);
+    p.rows[0].decision=(struct obs_decision){.status=OBS_DEC_INSUFFICIENT,
+        .reason=OBS_DEC_R_COMPARISON};
+    p.rows[0].candidate_frequency=0;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_INVALID);
+    setup(1);
+    p.rows[0].decision=(struct obs_decision){.status=OBS_DEC_NO_CANDIDATE,
+        .reason=OBS_DEC_R_NO_CANDIDATE,.comparison_reasons=OBS_CMP_COVERAGE};
+    p.rows[0].candidate_frequency=0;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_INVALID);
+}
+static void invalidate_fence(void)
+{
+    setup(1); assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_OK);
+    assert(obs_snapshot_invalidate(&s,1,10001)==OBS_SNAP_OK);
+    p.now_ms=10002;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_RETRY);
+    assert(obs_snapshot_read(&s,&q,10002,true,&page)==OBS_SNAP_UNAVAILABLE);
+    empty_output();
+    p.context_generation=2;
+    /* Old evaluation may not be relabeled into a new generation. */
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_INVALID);
+    p.rows[0].evaluation_ms=10002;
+    assert(obs_snapshot_publish(&s,&p)==OBS_SNAP_OK);
+    assert(obs_snapshot_read(&s,&q,10002,true,&page)==OBS_SNAP_OK);
+}
+
 int main(void)
 {
     pagination(); puts("PASS immutable pagination, default/max page, 1000 read no-ops");
@@ -144,6 +182,8 @@ int main(void)
     fail_closed(); puts("PASS authorization gate, incomplete/overflow/duplicate/invalid publication, empty complete");
     requests(); puts("PASS strict typed requests, bounds, clock and generation exhaustion");
     projection(); puts("PASS projected ordinal-only identity, unknown evidence and minimum row validity");
+    contradictions(); puts("PASS contradictory decision reason/state rejected");
+    invalidate_fence(); puts("PASS invalidation fence prevents old publication resurrection");
     printf("snapshot_store_bytes=%zu page_bytes=%zu producer_bytes=%zu\n",sizeof(s),sizeof(page),sizeof(p));
     return 0;
 }
