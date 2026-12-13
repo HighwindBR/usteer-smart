@@ -45,7 +45,7 @@ int main(void)
     assert(!read_at(4001) && !out.lease_id);
     assert(record(1,4100)==OBS_CONT_OK);
     assert(read_at(5200) && out.lease_id==2 && out.validated_ms==4000 && out.discovery_ms==100);
-    assert(!obs_discovery_read(&d,71,3,5200,(struct obs_discovery[1]){{0}}));
+    assert(!obs_discovery_read(&d,71,3,5200,&(struct obs_discovery){0}));
     assert(record(0,8000)==OBS_CONT_WAIT);
     assert(record(1,8100)==OBS_CONT_OK);
     assert(read_at(12999) && out.lease_id==3 && out.validated_ms==8000);

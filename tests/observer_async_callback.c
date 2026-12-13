@@ -294,7 +294,7 @@ static void capture_both(void)
     assert(lease_current(&current));
     uint64_t now=observer_now();
     assert(!obs_discovery_read(&observer_discovery,current.session,current.config,now,
-        (struct obs_discovery[1]){{0}}));
+        &(struct obs_discovery){0}));
     assert(obs_continuity_read(&lease,&observer_discovery,&observer_completed,&current,42,now,&proof));
     assert(proof.discovery_ms==observer_discovery.captured_ms && proof.lease_id==3 &&
         proof.validated_ms>proof.discovery_ms);
