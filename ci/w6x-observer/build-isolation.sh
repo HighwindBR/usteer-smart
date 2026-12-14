@@ -50,7 +50,7 @@ for sym in obs_normalize obs_history_begin obs_decide obs_snapshot_init obs_regi
     grep -Eq "[[:space:]]$sym$" "$work/lab-symbols"
 done
 cmp "$work/default-usteerd" "$build/usteerd"
-if grep -Eq '[[:space:]](obs_(fixture|test|startup)_[[:alnum:]_]+|obs_(lease_gate|lease_coord)_commit_synthetic_uninterrupted)$' "$work/lab-symbols"; then exit 1; fi
+if grep -Eq '[[:space:]](obs_(fixture|test|startup|wire)_[[:alnum:]_]+|obs_(lease_gate|lease_coord)_commit_synthetic_uninterrupted)$' "$work/lab-symbols"; then exit 1; fi
 if grep -Fq usteerd-observer-lab "$build/cmake_install.cmake"; then exit 1; fi
 echo 'PASS distinct lab links Observer core and has no install rule'
 sha256sum "$build/usteerd" "$build/usteerd-observer-lab"
@@ -112,6 +112,11 @@ cc "${flags[@]}" -DUSTEER_OBSERVER_RUNTIME_ONLY=1 -no-pie "$repo/tests/observer_
     "$repo/observer/history.c" "$repo/observer/candidates.c" "$repo/observer/decision.c" \
     "$repo/observer/snapshot.c" "$repo/observer/normalize.c" -o "$work/observer-runtime-owner"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-runtime-owner"
+# Raw blobmsg wire adapter with pinned libubox, never in daemon binaries.
+cc "${flags[@]}" -no-pie "$repo/tests/observer_wire.c" "$repo/observer/wire.c" \
+    "$repo/observer/snapshot.c" "$repo/observer/normalize.c" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lblobmsg_json -lubox -ljson-c -o "$work/observer-wire"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-wire"
 # Reuse the established private-broker pattern: root only in ephemeral CI.
 # A single supervisor owns both child processes and reports startup errors.
 sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/lifetime-broker.py" "$work"

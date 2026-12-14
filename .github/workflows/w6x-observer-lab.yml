@@ -12,6 +12,8 @@ on:
       - 'observer/candidates.*'
       - 'observer/decision.*'
       - 'observer/snapshot.*'
+      - 'observer/wire.*'
+      - 'tests/observer_wire.c'
       - 'observer/registry.*'
       - 'observer/coordinator.*'
       - 'tests/observer_coordinator.c'
