@@ -14,6 +14,11 @@ struct obs_r24_binding {
     struct obs_context captured, current;
     uint64_t captured_ms, capture_id;
     bool capture_bound;
+    /* The legacy epoch may legitimately be zero and is NOT the opaque
+     * Observer epoch. Both must be independently bound at the appropriate
+     * boundaries; matching numeric values is not a translation. */
+    uint64_t captured_legacy_epoch, current_legacy_epoch;
+    bool legacy_epochs_bound;
     uint8_t receiver_bssid[6], target_bssid[6];
 };
 /* Internal value-only bridge; r24 never supplies verified RF identity. */

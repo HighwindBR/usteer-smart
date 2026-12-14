@@ -72,7 +72,7 @@ struct obs_r24_observation obs_r24_downlink_observation(const struct usteer_tele
     if (!b || !s->receiver_connected_at_receive || s->association_invalidated ||
         s->receiver_context != in.observed.receiver.generation ||
         s->target_context != in.observed.target.generation ||
-        s->association_epoch != in.observed.epoch ||
+        !b->legacy_epochs_bound || s->association_epoch != b->captured_legacy_epoch ||
         s->receiver_freq <= 0 || s->freq <= 0 ||
         (uint32_t)s->receiver_freq != in.observed.receiver.frequency_mhz ||
         (uint32_t)s->freq != in.observed.target.frequency_mhz ||
@@ -84,7 +84,8 @@ struct obs_r24_observation obs_r24_downlink_observation(const struct usteer_tele
     in.report_quality_flags |= usteer_quality_flags(s, source, now, ttl,
         in.current.associated && in.current.settled &&
         in.current.receiver.generation == s->receiver_context &&
-        in.current.epoch == s->association_epoch &&
+        b && b->legacy_epochs_bound &&
+        b->current_legacy_epoch == s->association_epoch &&
         s->receiver_freq > 0 &&
         in.current.receiver.frequency_mhz == (uint32_t)s->receiver_freq,
         in.current.target.generation == s->target_context &&

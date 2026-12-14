@@ -14,6 +14,7 @@ static struct obs_r24_binding binding(void)
     };
     return (struct obs_r24_binding){
         .captured=ctx, .current=ctx, .captured_ms=900, .capture_id=1, .capture_bound=true,
+        .captured_legacy_epoch=0, .current_legacy_epoch=0, .legacy_epochs_bound=true,
         .receiver_bssid={2,0,0,0,0,1}, .target_bssid={2,0,0,0,0,1}
     };
 }
@@ -58,7 +59,7 @@ static void downlink(void)
     assert(obs_r24_downlink(&s, MEAS_SOURCE_LINK, &b, 1000, 3000, true, 0).reasons == OBS_MISSING);
     s.present=true; s.received_ms=900; s.last_received_ms=900;
     s.rcpi=100; s.rsni=40; s.receiver_connected_at_receive=true;
-    s.receiver_context=6; s.target_context=6; s.association_epoch=4;
+    s.receiver_context=6; s.target_context=6; s.association_epoch=0;
     s.receiver_freq=2462; s.freq=2462;
     memcpy(s.receiver_bssid,b.receiver_bssid,6);
     memcpy(s.target_bssid,b.target_bssid,6);
@@ -68,6 +69,19 @@ static void downlink(void)
     n=obs_r24_downlink(&s, MEAS_SOURCE_LINK, &b, 1000, 3000, true, 0);
     assert(n.descriptive && n.signal_dbm_x2 == -120 && n.rf_age == OBS_AGE_UNKNOWN);
     assert(!n.independent_rf && !n.rf_id);
+    assert(b.captured.epoch!=s.association_epoch);
+    b.legacy_epochs_bound=false;
+    assert(!obs_r24_downlink(&s, MEAS_SOURCE_LINK, &b, 1000, 3000, true, 0).descriptive);
+    b=binding(); b.captured_legacy_epoch=1;
+    assert(!obs_r24_downlink(&s, MEAS_SOURCE_LINK, &b, 1000, 3000, true, 0).descriptive);
+    b=binding(); b.current_legacy_epoch=1;
+    assert(!obs_r24_downlink(&s, MEAS_SOURCE_LINK, &b, 1000, 3000, true, 0).descriptive);
+    b=binding(); b.current.epoch++;
+    assert(!obs_r24_downlink(&s, MEAS_SOURCE_LINK, &b, 1000, 3000, true, 0).descriptive);
+    b=binding(); b.captured_legacy_epoch=b.current_legacy_epoch=19; s.association_epoch=19;
+    assert(obs_r24_downlink(&s, MEAS_SOURCE_LINK, &b, 1000, 3000, true, 0).descriptive);
+    b=binding(); s.association_epoch=0;
+    puts("PASS r24 adapter legacy zero/nonzero epochs distinct from Observer epoch; both boundaries required");
     assert(!obs_r24_downlink(&s, MEAS_SOURCE_LINK, &b, 1000, 3000, false, 0).descriptive);
     assert(!obs_r24_downlink(&s, MEAS_SOURCE_LINK, &b, 1000, 3000, true, QUALITY_RECEIVER_CONTEXT).descriptive);
     s.correlation.status=CORRELATION_AMBIGUOUS;
@@ -136,7 +150,7 @@ static void history_bridge(void)
     b=binding(); b.captured_ms=4900;
     down.present=true; down.received_ms=4900; down.last_received_ms=4900;
     down.rcpi=100; down.rsni=40; down.receiver_connected_at_receive=true;
-    down.receiver_context=6; down.target_context=6; down.association_epoch=4;
+    down.receiver_context=6; down.target_context=6; down.association_epoch=0;
     down.receiver_freq=2462; down.freq=2462;
     memcpy(down.receiver_bssid,b.receiver_bssid,6);
     memcpy(down.target_bssid,b.target_bssid,6);
