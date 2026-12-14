@@ -1,0 +1,41 @@
+# Observer handoff — 030.6b1.6 provisional startup scope, 2026-12-14 BRT
+
+## Unified baseline
+
+r24 physical passive/local W6x baseline accepted, exact SHA 35c9543293e2bd028c979664d9f889d96fbff8b8 / tree 58de7a95cef47fbdf462126e2bf5476fa66c1ee8. G1/G2 PASS; G3/G4/G5 PASS WITH ACCEPTED RESIDUALS; G6 HOLD. #8 administrative/archive/recovery (operator durable custody of six previously verified L10 ZIPs still unconfirmed); #9 active development. PR4 draft/unmerged exact frozen head/base 0a590d3915e52898300cd859a06f0a6140237be6. No physical operations, new demonstrated shared defect, r25, promotion or merge. Unified roadmap bbf34a4f278d723aeba681989e651aec6366c78c and prior runtime owner handoff ad9ba11f56fe2c9c9f03f8a23905dbf71566db5c remain valid.
+
+## Exact identities
+
+Starting HEAD ad9ba11f56fe2c9c9f03f8a23905dbf71566db5c / tree b94b27a950b819909bc8cf06b547887ddde78039.
+- 6a6bbb3058397b53f2ce1cdd2d62ad66cfbb8f9d / 039736545f6279fcb7e4bf776d6d7f13f29e783d: provisional startup diagnostic and offline tests.
+- d259581d2181347eccbbc496b6addfd401fc2698 / 48906ae4f15e59f13fdba0bc26632c2586463d73: correct synthetic clock chronology; enforce unique/monotonically increasing global AP context token on explicitly observed change.
+- 36f7e9e84ae38b1ae5c796171579bf187da494ed / bdd2695e76718b2d005d49d88e167d857a2e1505: actual native first get_clients trace, post-startup capture negative control, startup symbols excluded from actual lab binary. Code compare 120 ahead/0 behind exact frozen r24 merge base, 119 changed files.
+
+## Provisional diagnostic contract
+
+observer/startup_scope.[ch], 616 bytes native (1024-byte compile guard), independent of runtime owner, strict mapping, Registry, lease, proof and RF. No daemon integration or admission route. No new RPC/timer/measurement. One-shot begin from valid, fresh original configured membership mapping, exact current live view in canonical order. Pin original discovery ID/start/completion and initial gap; never refresh/rebind the original mapping. Distinct provisional state can observe explicitly classified one-step context or lifetime revision boundaries before any authority exists; require same session/config/exact enabled subscribed AP/peer set, unique supported contexts and monotonic context generation (actual measurement.c context_next). A context change must be one exact gap+revision increment, one AP changed, context newer than every retained AP; revision-only event must be one revision increment, no gap/context change. Reject ambiguous/coalesced transitions, replacement, config change, unknown loss, invalid clock, invalid discovery or exhausted producer. Wrong session nonmutating; terminal revoke sticky. Original discovery TTL remains strict <5000ms, no refresh on reads or captures.
+
+Each accepted boundary raises both original request serial and completed capture serial floors plus monotonic time floor; a later DATA from a request issued before that boundary is not acceptable. Const status revalidates all exact current fences, original discovery, no pending requests, post-floor capture/ticket, original times, strict TTL, <=1000ms skew, <=32 total associations and no duplicate client/entry. CANDIDATE is a diagnostic scalar only; no scope/census/authority or proof returned, no durable publication, no action. The caller must synchronously revoke on unknown loss; this model is offline, not a substitute for actual source binding. Const check assumes authoritative monotonic clock as existing snapshot contract; does not mutate on read. Source views must be live rather than constructed from old cache. No weaker continuity semantics.
+
+## Concrete native trace and limitation
+
+Actual private pinned libubus broker fixture with one initially mapped synthetic AP, frequency 0. Existing first get_clients DATA learns 2462; context change advances gap and revision before mutation, row allocations advance revision, old request binding cannot stage against changed context, gap again. Terminal STATUS cannot take old stage, gap again. Observed in final native logs:
+- DATA: gap_delta=2, revision_delta=4.
+- STATUS: gap_delta=1, revision_delta=1.
+- First capture/epoch refused; legacy n_assoc=1 preserved.
+- Attempt to compress observed multi-boundary DATA into one provisional context transition is rejected and provisional owner terminally blocked.
+- Later actual get_clients settles and records a valid capture (one row), but original mapping remains blocked, original discovery byte-identical, provisional owner cannot restart, actual Runtime Owner remains WAIT_AUTHORITY.
+
+This is evidence against a naive post-DATA snapshot adapter, NOT a solution to real startup availability. Tests link startup diagnostic only to native test fixture; actual lab/default executables exclude it. No relabeling initial discarded request, no retroactive continuity or suppression of existing gap. B-SCOPE-START-01 becomes PARTIAL (offline contract PASS, actual path refusal characterized); operational startup remains unresolved. The known first context learning, allocation and rejected stage/terminal are distinct events. To attempt a future actual pre-authority adapter, explicitly classify each source boundary at origin (including exact old request identity and complete valid DATA versus malformed/partial/allocation failures), verify all interleaving/reentrancy, never classify generic gap count as benign. A known pre-authority rejection may be recorded as such only with evidence; never erase the actual gap/epoch invalidation. Unclassified loss remains terminal. No automatic new lookup or request.
+
+## CI evidence
+
+- 6a6bbb3 offline run 49409346718 job 152080061266 RED: all prior 85 markers pass, new fixture attempted open at time 200 after prior terminal 201 (clock rollback rejected by obs_req_open). Corrected fixture, no clock relaxation.
+- d259581 offline run 49409533652 job 152080709143 GREEN 94 PASS =89 functional +5 size.
+- FINAL CODE 36f7e9e offline run 49409725078 job 152081392612 GREEN 94 PASS =89 functional +5 size. Native run 49409725050 job 152081393677 GREEN 124 PASS =119 functional executions (113 distinct group labels under prior seven-shadow counting convention), +4 build +1 size. Actual logs read. Two new native groups: multi-boundary startup refuses coalescing; subsequent settled capture cannot revive blocked provisional owner or grant authority. No ARM/RSS/physical RF claim.
+
+## Next priorities and authority boundary
+
+B-TOPO-01 remains BLOCKED: pinned ubus lacks independent loss-detectable continuity; B-LEASE-LIVE-01 PARTIAL synthetic; B-CTX/B-CAP/B-CENSUS PARTIAL; B-RF OPEN. Original strict authority contract is binding, not solved by startup diagnostic. A future independent authority admission would require exact current configured membership and live fences, original fresh discovery, genuine independently verified continuity start with its own provenance/time/session and no pre-start claim, synchronous known/unknown loss handling and new requests/captures initiated after the authority boundary (separate from provisional floors). Do not mint verified/event_continuity in daemon, pass candidate as closed scope, reuse original blocked mapping, skip pending, relax TTL/dwell, use synthetic direct renewal or infer RF. The current event source cannot satisfy the authority contract; changing transport/hostapd/wpad or adding calls requires separate explicit design and authorization. Do not spend indefinite time making startup appear operational while that hard dependency remains.
+
+Next independently useful work: 030.6c offline strict blobmsg wire parser/serializer using pinned libubox, separate schema, lossless canonical decimal string encoding for uint64 tokens/times, duplicate/unknown/wrong-type raw fields rejection, bounded encoded size and all-or-error output, no raw IDs; then private lab actual ACL negative/positive controls and unavailable read path, no production endpoint registration. Preserve existing get_telemetry v1. .6d paired zero-additional-action trace with positive legacy and independent computation controls, .6e replay, .6f ARM/ABI, .6g resources, .7 independent review. Actual operational publication/installation remains HOLD. No physical operations or promotion. Recheck HEAD/#8/#9/#4 before new stage.
