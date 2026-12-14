@@ -55,6 +55,9 @@ enum obs_reg_status obs_registry_init(struct obs_registry *r,uint64_t session,ui
 enum obs_reg_status obs_registry_invalidate(struct obs_registry *r,
     uint64_t generation,uint64_t now);
 enum obs_reg_status obs_registry_commit(struct obs_registry *r,const struct obs_census *c);
+/* Read-only freshness, including a complete empty census. */
+enum obs_reg_status obs_registry_check(const struct obs_registry *r,uint64_t session,
+    uint64_t generation,uint64_t now,uint64_t *validity_ms);
 enum obs_reg_status obs_registry_lookup(const struct obs_registry *r,uint64_t session,
     uint64_t generation,uint64_t client,uint64_t now,struct obs_registered_context *out);
 #endif

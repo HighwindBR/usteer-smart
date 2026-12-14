@@ -244,6 +244,18 @@ enum obs_reg_status obs_registry_commit(struct obs_registry *r,const struct obs_
     r->ready=true;
     return changed?OBS_REG_CHANGED:OBS_REG_OK;
 }
+enum obs_reg_status obs_registry_check(const struct obs_registry *r,uint64_t session,
+    uint64_t generation,uint64_t now,uint64_t *validity_ms)
+{
+    if(!validity_ms) return OBS_REG_INVALID;
+    *validity_ms=0;
+    if(!r || !session || !generation) return OBS_REG_INVALID;
+    if(session!=r->session || generation!=r->generation) return OBS_REG_RETRY;
+    if(r->blocked || now<r->last_now) return OBS_REG_CLOCK;
+    if(!r->ready) return OBS_REG_UNAVAILABLE;
+    *validity_ms=remaining(&r->active,now);
+    return *validity_ms?OBS_REG_OK:OBS_REG_EXPIRED;
+}
 enum obs_reg_status obs_registry_lookup(const struct obs_registry *r,uint64_t session,
     uint64_t generation,uint64_t client,uint64_t now,struct obs_registered_context *out)
 {
@@ -252,12 +264,9 @@ enum obs_reg_status obs_registry_lookup(const struct obs_registry *r,uint64_t se
     uint64_t ttl;
     if(!out) return OBS_REG_INVALID;
     memset(out,0,sizeof(*out));
-    if(!r || !session || !generation || !client) return OBS_REG_INVALID;
-    if(session!=r->session || generation!=r->generation) return OBS_REG_RETRY;
-    if(r->blocked || now<r->last_now) return OBS_REG_CLOCK;
-    if(!r->ready) return OBS_REG_UNAVAILABLE;
-    ttl=remaining(&r->active,now);
-    if(!ttl) return OBS_REG_EXPIRED;
+    if(!client) return OBS_REG_INVALID;
+    enum obs_reg_status rc=obs_registry_check(r,session,generation,now,&ttl);
+    if(rc!=OBS_REG_OK) return rc;
     cl=find_client(&r->active,client);
     if(!cl) return OBS_REG_NOT_FOUND;
     ap=find_ap(&r->active,cl->receiver);
