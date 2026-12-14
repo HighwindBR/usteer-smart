@@ -178,7 +178,12 @@ enum obs_reg_status obs_coord_evaluate(struct obs_coordinator *c,
     if(s->bound && (!c->evaluated_horizon[slot].validity_ms ||
        v->now_ms<c->evaluated_horizon[slot].at_ms ||
        v->now_ms-c->evaluated_horizon[slot].at_ms>=c->evaluated_horizon[slot].validity_ms))
-        memset(s,0,sizeof(*s));
+        /* Reset only accumulated progression, never a sticky context or
+         * clock fence. In particular expiry cannot authorize a changed
+         * comparison domain within the same Registry generation. */
+        *s=(struct obs_decision_state){.context=s->context,.generation=s->generation,
+            .scope_id=s->scope_id,.domain=s->domain,.last_now=s->last_now,
+            .bound=s->bound,.blocked=s->blocked,.clock_blocked=s->clock_blocked};
     *out=obs_decide(s,&c->history,v,true);
     uint32_t candidate_freq=0;
     if(out->candidate_id) {
