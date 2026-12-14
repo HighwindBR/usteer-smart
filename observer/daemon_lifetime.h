@@ -33,4 +33,19 @@ void obs_daemon_entry_remove(uint64_t *id);
 void obs_daemon_disconnect(uint64_t id);
 bool obs_daemon_settled(uint64_t ap, const uint64_t *ids, unsigned int count);
 bool obs_daemon_read(uint64_t session, uint64_t id, struct obs_life_entry *out);
+/* Private accepted uplink collection provenance, not RF or scope authority.
+ * Keep the legacy collection timestamp and actual acceptance receipt distinct.
+ * Observer epoch and legacy association_epoch are separate identity domains.
+ * No station address, pointer, RF timestamp or RF identity is retained. */
+#define OBS_UPLINK_CAPTURE_TTL_MS UINT64_C(5000)
+struct obs_uplink_capture {
+    uint64_t session, gap, revision, config, capture_id;
+    uint64_t entry, client, ap, epoch, legacy_epoch, context;
+    uint64_t collected_ms, receipt_ms;
+    int frequency, signal, source;
+};
+struct sta_info;
+void obs_daemon_uplink_capture(const struct sta_info *si);
+bool obs_daemon_uplink_read(const struct sta_info *si, uint64_t now,
+    struct obs_uplink_capture *out);
 #endif

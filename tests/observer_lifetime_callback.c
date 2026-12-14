@@ -34,6 +34,15 @@ static void adversarial_update(struct usteer_node *node, struct sta_info *si)
         usteer_sta_disconnected(first(ln));
     }
 }
+static bool collection_hook_seen;
+static void collect_during_reconcile(struct usteer_node *node, struct sta_info *si)
+{
+    (void)node;
+    collection_hook_seen=true;
+    usteer_sta_info_update(si,-61,true); /* synthetic accepted average */
+    struct obs_uplink_capture cap;
+    assert(!obs_daemon_uplink_read(si,observer_now(),&cap));
+}
 /* Independent one-shot domains. Private broker, no real hostapd objects. */
 static void ap_fault_case(struct ubus_context *ctx, const char *mode)
 {
@@ -138,6 +147,37 @@ int main(int argc, char **argv)
     run_rows(ln, 1, false, false, true);
     assert(read_entry(id).epoch > epoch && first(ln)->observer_id == id);
     puts("PASS real AP STA entry allocation and confirmed association/disconnect/repeat");
+    struct obs_uplink_capture first_cap, cap;
+    usteer_update_time();
+    usteer_sta_info_update(si,-60,true);
+    assert(obs_daemon_uplink_read(si,observer_now(),&first_cap));
+    assert(first_cap.entry==id && first_cap.epoch==read_entry(id).epoch &&
+        first_cap.legacy_epoch==si->association_epoch && first_cap.client==client &&
+        first_cap.ap==ap && first_cap.signal==-60 && first_cap.collected_ms==si->uplink.collected_ms &&
+        first_cap.receipt_ms>=first_cap.collected_ms &&
+        first_cap.source==UPLINK_SOURCE_NL80211_AVG);
+    usteer_sta_info_update(si,NO_SIGNAL,true);
+    usteer_sta_info_update(si,-80,false); /* legacy ignores connected probe signal */
+    assert(obs_daemon_uplink_read(si,observer_now(),&cap) && cap.capture_id==first_cap.capture_id &&
+        cap.collected_ms==first_cap.collected_ms && cap.signal==-60);
+    assert(!obs_daemon_uplink_read(si,first_cap.collected_ms+OBS_UPLINK_CAPTURE_TTL_MS,&cap));
+    assert(!cap.capture_id);
+    puts("PASS actual accepted uplink retains original binding; absent and ignored signals do not mint collection");
+    struct usteer_node_handler collect_hook={.update_sta=collect_during_reconcile};
+    list_add(&collect_hook.list,&node_handlers);
+    run_rows(ln,1,false,false,true);
+    list_del(&collect_hook.list);
+    assert(collection_hook_seen && read_entry(id).epoch && si->uplink.signal_dbm==-61 &&
+        !obs_daemon_uplink_read(si,observer_now(),&cap));
+    puts("PASS accepted average during temporary reconciliation is not retroactively bound to settled epoch");
+    usteer_update_time();
+    usteer_sta_info_update(si,-62,true);
+    assert(obs_daemon_uplink_read(si,observer_now(),&cap) && cap.capture_id>first_cap.capture_id);
+    usteer_telemetry_context_changed(&ln->node);
+    assert(!obs_daemon_uplink_read(si,observer_now(),&cap));
+    run_rows(ln,1,false,false,true);
+    assert(!obs_daemon_uplink_read(si,observer_now(),&cap)); /* no read-side binding */
+    puts("PASS original accepted uplink capture cannot survive context gap or be restored by settlement");
     epoch = read_entry(id).epoch;
     run_rows(ln, 1, false, true, true);
     assert(!read_entry(id).epoch && si->connected == STA_CONNECTED);

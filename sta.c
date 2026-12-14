@@ -258,6 +258,9 @@ usteer_sta_info_update(struct sta_info *si, int signal, bool avg)
 	if (signal != NO_SIGNAL) {
 		si->signal = signal;
 		usteer_uplink_record(&si->uplink, signal, avg, current_time);
+#ifdef USTEER_OBSERVER_LAB
+		obs_daemon_uplink_capture(si);
+#endif
 		usteer_band_steering_sta_update(si);
 	}
 
