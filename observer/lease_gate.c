@@ -61,13 +61,18 @@ static enum obs_reg_status stop(struct obs_lease_gate *g,enum obs_reg_status rea
     memset(&g->active,0,sizeof(g->active));
     return reason;
 }
-static bool advance(struct obs_lease_gate *g)
+static bool advance(struct obs_lease_gate *g,uint64_t now,bool reset_evaluation)
 {
-    if(g->generation==UINT64_MAX) {
+    if(g->generation==UINT64_MAX ||
+       (reset_evaluation && g->evaluation_generation==UINT64_MAX)) {
         (void)stop(g,OBS_REG_OVERFLOW);
         return false;
     }
     ++g->generation;
+    if(reset_evaluation) {
+        ++g->evaluation_generation;
+        g->evaluation_floor_ms=now;
+    }
     return true;
 }
 static enum obs_reg_status revoke(struct obs_lease_gate *g,uint64_t now,enum obs_reg_status reason)
@@ -75,7 +80,7 @@ static enum obs_reg_status revoke(struct obs_lease_gate *g,uint64_t now,enum obs
     if(!g->ready) return reason;
     g->ready=false; g->floor_ms=now;
     memset(&g->active,0,sizeof(g->active));
-    return advance(g)?reason:OBS_REG_OVERFLOW;
+    return advance(g,now,true)?reason:OBS_REG_OVERFLOW;
 }
 static enum obs_reg_status identity(const struct obs_lease_gate *g,uint64_t session,
     uint64_t generation,uint64_t now)
@@ -109,7 +114,8 @@ enum obs_reg_status obs_lease_gate_init(struct obs_lease_gate *g,
     g->authority=s->authority;
     g->discovery_id=d->serial; g->discovery_ms=d->captured_ms;
     g->discovery_completed_ms=d->completed_ms;
-    g->generation=1; g->last_now=g->floor_ms=now;
+    g->generation=g->evaluation_generation=1;
+    g->last_now=g->floor_ms=g->evaluation_floor_ms=now;
     return OBS_REG_OK;
 }
 /* Independently cross-check the redundant proof fields against pinned
@@ -213,8 +219,31 @@ static bool forward_context(const struct obs_census *old,const struct obs_census
         }
     return true;
 }
-enum obs_reg_status obs_lease_gate_commit(struct obs_lease_gate *g,uint64_t session,
-    uint64_t generation,uint64_t now,const struct obs_lease_sources *src)
+/* Identity comparison excludes freshness tokens and row order, not
+ * association identity, AP context, expected scope or membership. */
+static bool stable_context(const struct obs_census *a,const struct obs_census *b)
+{
+    if(a->ap_count!=b->ap_count || a->client_count!=b->client_count) return false;
+    for(unsigned int i=0;i<a->ap_count;++i) {
+        const struct obs_census_ap *x=&a->aps[i],*y=&b->aps[i];
+        if(!same_ap(x->ap,y->ap) || x->scope_id!=y->scope_id ||
+           x->associated!=y->associated) return false;
+    }
+    for(unsigned int i=0;i<a->client_count;++i) {
+        const struct obs_census_client *x=&a->clients[i];
+        bool found=false;
+        for(unsigned int j=0;j<b->client_count;++j) {
+            const struct obs_census_client *y=&b->clients[j];
+            if(x->client==y->client && x->entry_lifetime==y->entry_lifetime &&
+               x->epoch==y->epoch && same_ap(x->receiver,y->receiver)) found=true;
+        }
+        if(!found) return false;
+    }
+    return true;
+}
+static enum obs_reg_status commit(struct obs_lease_gate *g,uint64_t session,
+    uint64_t generation,uint64_t now,const struct obs_lease_sources *src,
+    bool synthetic_uninterrupted)
 {
     enum obs_reg_status rc=writer(g,session,generation,now);
     if(rc!=OBS_REG_OK) return rc;
@@ -239,10 +268,29 @@ enum obs_reg_status obs_lease_gate_commit(struct obs_lease_gate *g,uint64_t sess
     if(g->ready && !forward_context(&g->active.census,&next.census))
         return stop(g,OBS_REG_INVALID);
     if(p->validated_ms<g->floor_ms) return revoke(g,now,OBS_REG_RETRY);
-    if(!advance(g)) return OBS_REG_OVERFLOW;
+    /* No assumption that current sources prove the old lease. The
+     * special caller attests the direct transition in a synthetic model;
+     * an observed loss tick already clears ready and forces reset.
+     * A skipped proof or delayed acceptance across expiry also resets. */
+    bool retain=synthetic_uninterrupted && g->ready &&
+        high->lease_id!=UINT64_MAX && p->lease_id==high->lease_id+1 &&
+        now>=high->validated_ms && now-high->validated_ms<OBS_REG_TTL_MS &&
+        p->revision==high->revision && p->validated_ms>=g->active.census.now_ms &&
+        stable_context(&g->active.census,&next.census);
+    if(!advance(g,now,!retain)) return OBS_REG_OVERFLOW;
     next.census.generation=g->generation;
     g->active=next; g->high=*p; g->ready=true;
     return OBS_REG_CHANGED;
+}
+enum obs_reg_status obs_lease_gate_commit(struct obs_lease_gate *g,uint64_t session,
+    uint64_t generation,uint64_t now,const struct obs_lease_sources *src)
+{
+    return commit(g,session,generation,now,src,false);
+}
+enum obs_reg_status obs_lease_gate_commit_synthetic_uninterrupted(struct obs_lease_gate *g,
+    uint64_t session,uint64_t generation,uint64_t now,const struct obs_lease_sources *src)
+{
+    return commit(g,session,generation,now,src,true);
 }
 enum obs_reg_status obs_lease_gate_read(const struct obs_lease_gate *g,uint64_t session,
     uint64_t generation,uint64_t now,const struct obs_lease_sources *src,
@@ -328,4 +376,18 @@ enum obs_reg_status obs_lease_gate_lookup(const struct obs_lease_gate *g,
         return OBS_REG_INVALID;
     }
     return OBS_REG_NOT_FOUND;
+}
+
+enum obs_reg_status obs_lease_gate_evaluation_lookup(const struct obs_lease_gate *g,
+    uint64_t session,uint64_t proof_generation,uint64_t evaluation_generation,
+    uint64_t client,uint64_t now,const struct obs_lease_sources *src,
+    struct obs_registered_context *out)
+{
+    if(!out) return OBS_REG_INVALID;
+    memset(out,0,sizeof(*out));
+    if(!g || !evaluation_generation) return OBS_REG_INVALID;
+    if(evaluation_generation!=g->evaluation_generation) return OBS_REG_RETRY;
+    enum obs_reg_status rc=obs_lease_gate_lookup(g,session,proof_generation,client,now,src,out);
+    if(rc==OBS_REG_OK) out->generation=evaluation_generation;
+    return rc;
 }

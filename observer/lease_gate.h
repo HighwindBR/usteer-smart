@@ -7,9 +7,11 @@
  * census/proof commit API, no change to strict Registry. Caller owns
  * immutable current sources during each call; pointers are never retained.
  * A single writer MUST tick at every observed pending/loss boundary and
- * reset dependents synchronously on every generation change or stop.
- * Conservative first gate: every newly accepted lease is a new evaluation
- * generation, even with identical association membership. */
+ * discard publications synchronously on every proof generation change,
+ * and reset history/decisions on evaluation generation change or stop.
+ * Default commit remains conservative: every new proof resets evaluation.
+ * The explicitly synthetic uninterrupted commit is an experimental positive
+ * control, not permission to suppress pending/loss notifications. */
 struct obs_lease_sources {
     const struct obs_continuity *state;
     const struct obs_discovery *discovery;
@@ -23,6 +25,7 @@ struct obs_lease_gate {
     struct obs_continuity_record high;
     uint64_t discovery_id,discovery_ms,discovery_completed_ms;
     uint64_t generation,last_now,floor_ms;
+    uint64_t evaluation_generation,evaluation_floor_ms;
     enum obs_reg_status terminal;
     bool ready,stopped;
 };
@@ -30,6 +33,13 @@ struct obs_lease_gate {
 enum obs_reg_status obs_lease_gate_init(struct obs_lease_gate *g,
     const struct obs_continuity *state,const struct obs_discovery *d,uint64_t now);
 enum obs_reg_status obs_lease_gate_commit(struct obs_lease_gate *g,
+    uint64_t session,uint64_t generation,uint64_t now,const struct obs_lease_sources *src);
+/* Synthetic model only: caller independently attests an uninterrupted
+ * transition, with NO observed pending/unavailable interval. Ordinary
+ * daemon captures cannot establish this. Even then retain evaluation
+ * only for an adjacent lease, before old expiry, exact stable context and
+ * revision. New proof ALWAYS fences old publications and writers. */
+enum obs_reg_status obs_lease_gate_commit_synthetic_uninterrupted(struct obs_lease_gate *g,
     uint64_t session,uint64_t generation,uint64_t now,const struct obs_lease_sources *src);
 enum obs_reg_status obs_lease_gate_tick(struct obs_lease_gate *g,
     uint64_t session,uint64_t generation,uint64_t now,const struct obs_lease_sources *src);
@@ -48,4 +58,10 @@ enum obs_reg_status obs_lease_gate_read(const struct obs_lease_gate *g,
 enum obs_reg_status obs_lease_gate_lookup(const struct obs_lease_gate *g,
     uint64_t session,uint64_t generation,uint64_t client,uint64_t now,
     const struct obs_lease_sources *src,struct obs_registered_context *out);
+/* Both generations must be supplied by the trusted evaluation writer.
+ * Does not rewrite capture time or RF identity. */
+enum obs_reg_status obs_lease_gate_evaluation_lookup(const struct obs_lease_gate *g,
+    uint64_t session,uint64_t proof_generation,uint64_t evaluation_generation,
+    uint64_t client,uint64_t now,const struct obs_lease_sources *src,
+    struct obs_registered_context *out);
 #endif
