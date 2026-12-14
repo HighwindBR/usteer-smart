@@ -6,6 +6,7 @@
 #include "../observer/r24_input.h"
 #include "../observer/history.h"
 #include "../observer/coordinator.h"
+#include "../observer/startup_scope.h"
 #include "observer_lease_boundary_fixture.h"
 #include <unistd.h>
 static bool lease_record(struct obs_completed_pool *, const struct obs_req_stage *,
@@ -848,12 +849,59 @@ static void scope_boundary_fixture(const char *mode)
     }
     if(!strcmp(mode,"scope-startup-context")) {
         assert(!ln->node.freq);
-        begin(ln); call(ln->obj_id,"data"); call(ln->obj_id,"finish_ok");
-        assert(ln->node.freq==2462 && ln->node.n_assoc==1 && obs_daemon_gap_token()>old_gap);
+        struct obs_startup_scope provisional={0};
+        struct obs_startup_view view={
+            .session=obs_daemon_session(),.config=old_config,.gap=old_gap,
+            .revision=obs_daemon_revision(),.count=1,
+            .members={{.ap=ln->node.observer_id,.context=ln->node.telemetry_context,
+                .peer=ln->obj_id,.frequency=ln->node.freq,.enabled=!ln->node.disabled,
+                .subscribed=ln->observer_subscribed}}};
+        uint64_t old_revision=view.revision;
+        struct obs_discovery original=observer_discovery;
+        assert(obs_startup_begin(&provisional,&observer_mapping,&observer_discovery,
+            &view,&observer_requests,&observer_completed,observer_now()));
+        assert(obs_startup_check(&provisional,&observer_discovery,&view,
+            &observer_requests,&observer_completed,observer_now())==OBS_STARTUP_WAIT_CONTEXT);
+        begin(ln);
+        call(ln->obj_id,"data");
+        uint64_t data_gap=obs_daemon_gap_token(),data_revision=obs_daemon_revision();
+        /* The existing request was issued before context learning. The
+         * DATA path invalidates the context and rejects the old binding.
+         * Never collapse these separate observed losses into one benign
+         * startup transition to make the candidate appear ready. */
+        assert(data_gap>old_gap && data_gap-old_gap>1);
+        view.gap=data_gap; view.revision=data_revision;
+        view.members[0].context=ln->node.telemetry_context;
+        view.members[0].frequency=ln->node.freq;
+        assert(!obs_startup_transition(&provisional,OBS_STARTUP_CONTEXT,ln->node.observer_id,
+            &observer_discovery,&view,&observer_requests,&observer_completed,observer_now()));
+        assert(provisional.blocked);
+        call(ln->obj_id,"finish_ok");
+        uint64_t terminal_gap=obs_daemon_gap_token(),terminal_revision=obs_daemon_revision();
+        assert(terminal_gap>data_gap);
+        fprintf(stderr,"startup context trace: DATA gap_delta=%llu revision_delta=%llu; STATUS gap_delta=%llu revision_delta=%llu\n",
+            (unsigned long long)(data_gap-old_gap),(unsigned long long)(data_revision-old_revision),
+            (unsigned long long)(terminal_gap-data_gap),(unsigned long long)(terminal_revision-data_revision));
+        assert(ln->node.freq==2462 && ln->node.n_assoc==1);
         assert(!epoch(ln));
         struct obs_completed_ap cap;
         assert(!completed(ln,&cap));
         puts("PASS actual first get_clients frequency learning invalidates initial mapping and refuses unsettled capture");
+        puts("PASS actual startup multi-boundary DATA and terminal loss cannot be coalesced into provisional context transition");
+        /* A later actual collection may settle the known context, but
+         * cannot revive discovery mapping or the blocked provisional owner. */
+        begin(ln); call(ln->obj_id,"data"); call(ln->obj_id,"finish_ok");
+        assert(epoch(ln) && completed(ln,&cap) && cap.count==1);
+        view.gap=obs_daemon_gap_token(); view.revision=obs_daemon_revision();
+        assert(obs_startup_check(&provisional,&observer_discovery,&view,
+            &observer_requests,&observer_completed,observer_now())==OBS_STARTUP_BLOCKED);
+        assert(!obs_startup_begin(&provisional,&observer_mapping,&observer_discovery,
+            &view,&observer_requests,&observer_completed,observer_now()));
+        assert(!memcmp(&original,&observer_discovery,sizeof(original)));
+        struct obs_runtime_state owner_state;
+        assert(obs_daemon_owner_state(71,&owner_state) &&
+            owner_state.phase==OBS_RUNTIME_WAIT_AUTHORITY);
+        puts("PASS actual post-startup settled capture cannot revive blocked provisional owner or grant authority");
     } else {
         assert(!strcmp(mode,"scope-config-boundary"));
         /* A real accepted no-op config in this isolated fixture; no UCI. */

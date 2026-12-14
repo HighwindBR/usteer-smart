@@ -50,7 +50,7 @@ for sym in obs_normalize obs_history_begin obs_decide obs_snapshot_init obs_regi
     grep -Eq "[[:space:]]$sym$" "$work/lab-symbols"
 done
 cmp "$work/default-usteerd" "$build/usteerd"
-if grep -Eq '[[:space:]](obs_(fixture|test)_[[:alnum:]_]+|obs_(lease_gate|lease_coord)_commit_synthetic_uninterrupted)$' "$work/lab-symbols"; then exit 1; fi
+if grep -Eq '[[:space:]](obs_(fixture|test|startup)_[[:alnum:]_]+|obs_(lease_gate|lease_coord)_commit_synthetic_uninterrupted)$' "$work/lab-symbols"; then exit 1; fi
 if grep -Fq usteerd-observer-lab "$build/cmake_install.cmake"; then exit 1; fi
 echo 'PASS distinct lab links Observer core and has no install rule'
 sha256sum "$build/usteerd" "$build/usteerd-observer-lab"
@@ -102,7 +102,7 @@ cc "${flags[@]}" -no-pie "$repo/tests/observer_scope.c" "$repo/observer/scope.c"
     "$repo/observer/discovery.c" -o "$work/observer-scope"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-scope"
 # Real asynchronous get_clients fixture (same private broker).
-cc "${flags[@]}" -DUSTEER_OBSERVER_BOUNDARY_FIXTURE=1 -no-pie "$repo/tests/observer_async_callback.c" "$repo/tests/observer_lease_boundary.c" "$work/coverage-main.o" "${sources[@]}" \
+cc "${flags[@]}" -DUSTEER_OBSERVER_BOUNDARY_FIXTURE=1 -no-pie "$repo/tests/observer_async_callback.c" "$repo/tests/observer_lease_boundary.c" "$repo/observer/startup_scope.c" "$work/coverage-main.o" "${sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-async-callback"
 # Pure runtime owner lifecycle, including denied/stale/terminal paths.
 cc "${flags[@]}" -DUSTEER_OBSERVER_RUNTIME_ONLY=1 -no-pie "$repo/tests/observer_runtime_owner.c" \
