@@ -72,13 +72,16 @@ def ready(proc,log,marker):
 with socket.socket() as s:
     s.bind(("127.0.0.1",0)); port=s.getsockname()[1]
 base="http://127.0.0.1:"+str(port)
+last_body_size=0
 def post(path,raw,bearer=None):
+    global last_body_size
     headers={"Content-Type":"application/json"}
     if bearer is not None: headers["Authorization"]="Bearer "+bearer
     r=urllib.request.Request(base+path,data=raw.encode(),headers=headers)
     with urllib.request.urlopen(r,timeout=5) as h:
         body=h.read(32769)
         assert len(body)<=32768
+        last_body_size=len(body)
         return json.loads(body)
 def legacy(sid,obj,method,args="{}"):
     raw='{"jsonrpc":"2.0","id":1,"method":"call","params":['+','.join(
@@ -147,9 +150,9 @@ with process("broker",[prefix/"sbin/ubusd","-A",acl,"-s",sock]) as (broker,_):
                 print("PASS http denied/anonymous/unknown sessions and ungranted method blocked before handler; direct UID denied",flush=True)
                 valid=status(legacy(reader,objname,"get_observer"),0)
                 assert valid["count"]==2 and valid["instance"]=="18446744073709551615"
-                # Modern endpoint returns different envelope; check actual source below if needed.
+                # Modern path uses a JSON-RPC result object, not legacy array.
                 v=modern(reader,"get_observer")
-                assert v.get("result",{}).get("count")==2 if isinstance(v.get("result"),dict) else status(v,0)["count"]==2
+                assert v["result"]["count"]==2 and v["result"]==valid
                 assert count(log)==(2,0)
                 status(legacy(reader,objname,"get_observer",'{"authorized":true}'),2)
                 status(legacy(reader,objname,"get_observer",'{"limit":"1"}'),2)
@@ -165,6 +168,14 @@ with process("broker",[prefix/"sbin/ubusd","-A",acl,"-s",sock]) as (broker,_):
                 c=status(legacy(reader,objname,"get_observer",'{"limit":2,"l\\u0069mit":1}'),0)
                 assert c["count"]==1
                 print("PASS http negative control: duplicate JSON and escaped-equivalent key collapse before strict blob parser (BLOCKER)",flush=True)
+                # JSON-C retains the decoded NUL in the string, but pinned
+                # blobmsg_add_json_element passes a C string to strlen().
+                normal='{"instance":"18446744073709551615","generation":"1","offset":1}'
+                nulled='{"instance":"18446744073709551615\\u0000suffix","generation":"1","offset":1}'
+                plain=status(legacy(reader,objname,"get_observer",normal),0)
+                truncated=status(legacy(reader,objname,"get_observer",nulled),0)
+                assert plain==truncated and plain["count"]==1 and plain["rows"][0]["row_id"]==2
+                print("PASS http negative control: decoded NUL in token truncated before strict blob parser (BLOCKER)",flush=True)
                 # Root admin destroys the disposable session through private broker.
                 subprocess.run([str(prefix/"bin/ubus"),"-s",str(sock),"call","session","destroy",
                                 json.dumps({"ubus_rpc_session":reader})],env=env,check=True,
@@ -180,3 +191,21 @@ with process("broker",[prefix/"sbin/ubusd","-A",acl,"-s",sock]) as (broker,_):
                 access_denied(legacy(other,objname,"get_observer"))
                 assert count(log)==(1,0)
                 print("PASS http authorized unavailable has status only; denied session never reaches handler",flush=True)
+            with process("full",[work/"observer-http_fixture",sock,"full"],clean=True) as (server,log):
+                ready(server,log,"HTTP_READY ")
+                page=status(legacy(reader,objname,"get_observer",'{"limit":32}'),0)
+                legacy_size=last_body_size
+                modern_page=modern(reader,"get_observer",'{"limit":32}')["result"]
+                modern_size=last_body_size
+                assert modern_page==page and page["count"]==page["total"]==32
+                assert page["instance"]=="18446744073709551615"
+                assert page["generation"]=="18446744073709551614"
+                assert page["published_ms"]=="18446744073709545615"
+                for i,row in enumerate(page["rows"]):
+                    assert row["row_id"]==i+1 and row["evaluation_ms"]=="18446744073709545615"
+                    assert row["validity_ms"]=="18446744073709551615"
+                    assert row["sustained_ms"]=="18446744073709544615"
+                    assert row["status"]=="would_consider" and row["pairs"]==3
+                assert not page["more"] and page["next_offset"]==0 and count(log)==(2,0)
+                print("PASS http 32-row synthetic extreme uint64 full JSON envelopes: legacy bytes="+
+                      str(legacy_size)+" modern bytes="+str(modern_size),flush=True)

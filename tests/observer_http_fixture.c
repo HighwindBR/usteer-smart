@@ -13,6 +13,7 @@ static struct obs_snapshot_store store;
 static struct obs_wire_response reply;
 static struct ubus_context *authority;
 static bool compatible;
+static uint64_t fixture_now=10000;
 static bool allowed;
 static unsigned int access_data;
 static const char object_name[]="observer.http.fixture";
@@ -82,7 +83,7 @@ static int get(struct ubus_context *ctx,struct ubus_object *obj,
         len=cut;
         root[0]=0; root[1]=0; root[2]=(unsigned char)(len>>8); root[3]=(unsigned char)len;
     }
-    enum obs_snapshot_status rc=obs_wire_read(&store,root,len,10000,true,OBS_RESPONSE_BUDGET,&reply);
+    enum obs_snapshot_status rc=obs_wire_read(&store,root,len,fixture_now,true,OBS_RESPONSE_BUDGET,&reply);
     if(rc!=OBS_SNAP_OK) {
         assert(!reply.used);
         return rc==OBS_SNAP_INVALID?UBUS_STATUS_INVALID_ARGUMENT:UBUS_STATUS_NO_DATA;
@@ -104,9 +105,24 @@ int main(int argc,char **argv)
     assert(argc==3);
     setvbuf(stdout,NULL,_IONBF,0);
     compatible=strcmp(argv[2],"strict")!=0;
-    assert(compatible?(!strcmp(argv[2],"synthetic")||!strcmp(argv[2],"unavailable")):true);
+    assert(compatible?(!strcmp(argv[2],"synthetic")||!strcmp(argv[2],"unavailable")||
+        !strcmp(argv[2],"full")):true);
     assert(obs_snapshot_init(&store,UINT64_MAX)==OBS_SNAP_OK);
-    if(strcmp(argv[2],"unavailable")) {
+    if(!strcmp(argv[2],"full")) {
+        /* Synthetic extreme values for wire-size stress only, not RF
+         * evidence or realistic duration. Typed core validates projection. */
+        fixture_now=UINT64_MAX-6000u;
+        store.generation=UINT64_MAX-2u;
+        struct obs_publish p={.context_generation=1,.now_ms=fixture_now,
+            .complete=true,.count=OBS_SNAPSHOT_ROWS};
+        for(unsigned int i=0;i<p.count;++i)
+            p.rows[i]=(struct obs_publish_row){.association_key=i+1u,.context_generation=1,
+                .evaluation_ms=fixture_now,.validity_ms=UINT64_MAX,.current_frequency=2462,
+                .candidate_frequency=5745,.decision={.status=OBS_DEC_WOULD_CONSIDER,
+                    .reason=OBS_DEC_R_SUSTAINED,.candidate_id=i+100u,.delta_x4=508,
+                    .pairs=OBS_PAIR_MIN,.sustained_ms=fixture_now-1000u}};
+        assert(obs_snapshot_publish(&store,&p)==OBS_SNAP_OK);
+    } else if(strcmp(argv[2],"unavailable")) {
         struct obs_publish p={.context_generation=1,.now_ms=10000,.complete=true,.count=2,
             .rows={
                 {.association_key=1,.context_generation=1,.evaluation_ms=10000,.validity_ms=5000,
