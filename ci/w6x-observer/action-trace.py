@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""First bounded actual-main differential; no real hostapd or RF."""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+work=pathlib.Path(sys.argv[1]).resolve()
+prefix=work/"prefix"
+env=dict(os.environ, UBSAN_OPTIONS="halt_on_error=1")
+common=dict(local_mode=True, syslog=False, aggressiveness=0,
+    probe_steering=False, assoc_steering=False, band_steering_interval=0,
+    roam_scan_snr=0, roam_trigger_snr=0, link_measurement_interval=0,
+    target_measurement_enabled=False, min_snr=0, load_kick_enabled=False,
+    suppress_btm_query_replies=True, interfaces=[], local_sta_update=1000)
+
+def stop(p):
+    if p is None: return
+    if p.poll() is None:
+        p.terminate()
+        try: p.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait(timeout=3)
+            raise
+def wait_text(path, predicate, procs):
+    for _ in range(300):
+        for p in procs:
+            assert p.poll() is None, (p.args,p.returncode,path.read_text())
+        text=path.read_text()
+        if predicate(text): return text
+        time.sleep(.02)
+    raise AssertionError((str(path),path.read_text()))
+
+def run(label, exe, mode, positive=False):
+    root=work/("trace-"+label)
+    root.mkdir()
+    sock=root/"ubus.sock"
+    acl=root/"acl"
+    acl.mkdir()
+    broker=ap=daemon=None
+    try:
+        with (root/"broker.log").open("w") as log:
+            broker=subprocess.Popen([str(prefix/"sbin/ubusd"),"-A",str(acl),"-s",str(sock)],
+                stdout=log,stderr=subprocess.STDOUT,env=env)
+            for _ in range(100):
+                assert broker.poll() is None
+                if sock.is_socket(): break
+                time.sleep(.02)
+            else: raise AssertionError("private broker not ready")
+            ap_log=root/"ap.log"
+            with ap_log.open("w") as out:
+                ap=subprocess.Popen([str(work/"observer-trace-ap"),str(sock)],stdout=out,stderr=subprocess.STDOUT,env=env)
+                ready=wait_text(ap_log,lambda s:s.startswith("READY "),[broker,ap])
+                peer=ready.splitlines()[0].split()[1]
+                args=[str(exe)]
+                if mode!="legacy":
+                    args+=["--lab-socket",str(sock)]
+                    if mode!="off": args+=["--observer"]
+                    if mode=="scoped": args+=["--observer-scope","hostapd.synthetic"]
+                config=dict(common,link_measurement_interval=1000 if positive else 0)
+                args+=["-c",json.dumps(config)]
+                daemon_log=root/"daemon.log"
+                with daemon_log.open("w") as outd:
+                    daemon=subprocess.Popen(args,stdout=outd,stderr=subprocess.STDOUT,
+                        env=dict(env,LD_PRELOAD=str(work/"observer-trace-shim.so"),OBSERVER_TRACE_SOCKET=str(sock)))
+                    wait_text(ap_log,lambda s:"BARRIER\n" in s,[broker,ap,daemon])
+                    stop(daemon)
+                    assert daemon.returncode==0,daemon_log.read_text()
+                lines=ap_log.read_text().splitlines()
+                calls=[]
+                for line in lines:
+                    if line.startswith("CALL "):
+                        _,method,payload=line.split(" ",2)
+                        calls.append((method,json.loads(payload)))
+                assert lines[-1]=="BARRIER",lines
+                expected=["notify_response","bss_mgmt_enable","get_clients","get_status",
+                          "rrm_nr_set","rrm_nr_get_own"]
+                expected+= (["link_measurement_req"] if positive else [])
+                expected+=["get_clients","get_status","rrm_nr_set","rrm_nr_get_own","get_clients"]
+                assert [m for m,_ in calls]==expected,(label,calls,expected)
+                trace=[]
+                dlog=daemon_log.read_text()
+                assert "runtime error:" not in dlog,dlog
+                for line in dlog.splitlines():
+                    if not line.startswith("TRACE "): continue
+                    words=line.split()
+                    if len(words)>=3 and words[1] in ("subscribe","unsubscribe","invoke","async") and words[2]==peer:
+                        words[2]="AP"
+                    trace.append(" ".join(words))
+                assert trace.count("TRACE connect private")==1,trace
+                assert trace.count("TRACE lookup hostapd.*")==1,trace
+                assert trace.count("TRACE event-handler ubus.object.add")==1,trace
+                assert trace.count("TRACE subscribe AP")==1,trace
+                assert ("observer-lab: coordinator unavailable (no independent authority)" in dlog)==(mode in ("on","scoped")),dlog
+                print("TRACE EVIDENCE",label,json.dumps({"calls":calls,"api":trace},sort_keys=True),flush=True)
+                return calls,trace
+    finally:
+        for p in (daemon,ap,broker): stop(p)
+
+frozen=work/"r24-build/usteerd"
+legacy=work/"build/usteerd"
+lab=work/"build/usteerd-observer-lab"
+for positive in (False,True):
+    suffix="positive" if positive else "passive"
+    baseline=run("r24-"+suffix,frozen,"legacy",positive)
+    for label,exe,mode in (("default",legacy,"legacy"),("off",lab,"off"),("on",lab,"on"),("scoped",lab,"scoped")):
+        actual=run(label+"-"+suffix,exe,mode,positive)
+        assert actual==baseline,(label,actual,baseline)
+    if positive:
+        assert baseline!=passive
+        print("PASS differential actual legacy link measurement positive control; all five traces match",flush=True)
+    else:
+        passive=baseline
+        print("PASS differential actual frozen r24 and four current variants: two AP cycles and held third request",flush=True)

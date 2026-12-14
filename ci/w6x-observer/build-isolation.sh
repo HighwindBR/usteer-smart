@@ -56,6 +56,21 @@ echo 'PASS distinct lab links Observer core and has no install rule'
 sha256sum "$build/usteerd" "$build/usteerd-observer-lab"
 echo 'PASS build isolation only; no daemon execution or operational zero-action claim'
 
+
+# Separate actual frozen-source build and first bounded differential trace.
+# Extract only into disposable work; no checkout/ref or production changes.
+mkdir "$work/r24-source"
+git -C "$repo" archive 35c9543293e2bd028c979664d9f889d96fbff8b8 | tar -x -C "$work/r24-source"
+cmake -S "$work/r24-source" -B "$work/r24-build" -DPKG_CONFIG=/bin/false -DCMAKE_PREFIX_PATH="$prefix" \
+    -DCMAKE_C_FLAGS="-I$prefix/include -fsanitize=undefined -fno-sanitize-recover=all" \
+    -DCMAKE_EXE_LINKER_FLAGS="-L$prefix/lib -Wl,-rpath,$prefix/lib -fsanitize=undefined"
+cmake --build "$work/r24-build" --target usteerd -j2
+cc -std=gnu99 -Wall -Werror -I"$prefix/include" "$repo/tests/observer_trace_ap.c" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -o "$work/observer-trace-ap"
+cc -std=gnu99 -Wall -Werror -fPIC -shared -I"$prefix/include" "$repo/tests/observer_trace_shim.c" \
+    -ldl -o "$work/observer-trace-shim.so"
+sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/action-trace.py" "$work"
+
 # Real private callback fixture; main is linked under another name, never run.
 flags=(-std=gnu99 -O1 -g -Wall -Werror -fno-pie -fno-omit-frame-pointer
     -fsanitize=address,undefined -fno-sanitize-recover=all -I"$prefix/include"
