@@ -4,6 +4,10 @@
 #include "observer_lease_replay_fixture.h"
 
 static bool armed;
+/* Independent shadow exercises the exact runtime boundary adapter with
+ * the already-qualified synthetic owner, never the real daemon slot. */
+static struct obs_runtime_owner shadow;
+static const struct obs_lease_coordinator zero_coord;
 static unsigned int calls;
 static enum obs_daemon_boundary_kind first_kind;
 static uint64_t first_ap,proof_before,evaluation_before;
@@ -22,12 +26,16 @@ void obs_test_lease_seed(void)
         owner.core.history.used==2 && owner.core.snapshot.snapshot.ready);
     fixture_cursor(7000);
     saved=owner;
+    memset(&shadow,0,sizeof(shadow));
+    assert(obs_runtime_owner_start(&shadow,OBS_TEST_LEASE_SESSION,g.last_now));
+    shadow.coordinator=owner;
     proof_before=g.generation; evaluation_before=g.evaluation_generation;
     calls=0; first_ap=0; armed=true;
 }
 void obs_test_lease_assert_live(void)
 {
     assert(armed && !calls && !memcmp(&owner,&saved,sizeof(owner)));
+    assert(shadow.state.serial==1 && !memcmp(&shadow.coordinator,&saved,sizeof(saved)));
 }
 void obs_fixture_lease_boundary(enum obs_daemon_boundary_kind kind,uint64_t ap)
 {
@@ -42,6 +50,7 @@ void obs_fixture_lease_boundary(enum obs_daemon_boundary_kind kind,uint64_t ap)
     /* Deterministic independent fixture clock, never relabel a real RF
      * sample. Real pending is a loss notification, not a new proof. */
     uint64_t now=g.last_now+1;
+    assert(obs_runtime_owner_boundary(&shadow,OBS_TEST_LEASE_SESSION,kind,ap,now));
     bool was_ready=g.ready;
     if(kind==OBS_DAEMON_BOUNDARY_PENDING) {
         assert(ap);
@@ -58,6 +67,13 @@ void obs_fixture_lease_boundary(enum obs_daemon_boundary_kind kind,uint64_t ap)
     }
     cleared();
     assert(!g.ready && !g.active.proof.lease_id);
+    if(kind==OBS_DAEMON_BOUNDARY_TERMINAL) {
+        assert(shadow.state.phase==OBS_RUNTIME_TERMINAL &&
+            !memcmp(&shadow.coordinator,&zero_coord,sizeof(zero_coord)));
+    } else {
+        assert(shadow.state.phase==OBS_RUNTIME_WAIT_AUTHORITY &&
+            !memcmp(&shadow.coordinator,&owner,sizeof(owner)));
+    }
 }
 void obs_test_lease_check(enum obs_daemon_boundary_kind kind,uint64_t ap,
     bool terminal,bool finish)
@@ -72,5 +88,8 @@ void obs_test_lease_check(enum obs_daemon_boundary_kind kind,uint64_t ap,
     assert(obs_lease_coord_read(&owner,writer(),&cursor,g.last_now,&src,true,&page)==OBS_SNAP_UNAVAILABLE);
     assert(!memcmp(&page,&empty,sizeof(page)));
     if(!terminal) assert(tick(g.last_now)==OBS_REG_UNAVAILABLE);
-    if(finish) armed=false;
+    if(finish) {
+        puts("PASS runtime boundary adapter matches qualified synthetic coordinator revocation");
+        armed=false;
+    }
 }
