@@ -43,6 +43,91 @@ static void collect_during_reconcile(struct usteer_node *node, struct sta_info *
     struct obs_uplink_capture cap;
     assert(!obs_daemon_uplink_read(si,observer_now(),&cap));
 }
+static struct usteer_report_metadata beacon_meta(uint64_t start)
+{
+    struct usteer_report_metadata m={.present=(1u<<REPORT_OP_CLASS)|(1u<<REPORT_CHANNEL)|
+        (1u<<REPORT_START_TIME)|(1u<<REPORT_DURATION)|(1u<<REPORT_MODE)};
+    m.value[REPORT_OP_CLASS]=81; m.value[REPORT_CHANNEL]=11;
+    m.value[REPORT_START_TIME]=start; m.value[REPORT_DURATION]=10;
+    return m;
+}
+static void downlink_fixture(struct ubus_context *ctx)
+{
+    assert(obs_daemon_start(71));
+    obs_daemon_coverage_set(true);
+    struct usteer_local_node *ln=usteer_get_node(ctx,"hostapd.synthetic-down");
+    struct usteer_local_node *target=usteer_get_node(ctx,"hostapd.synthetic-target");
+    assert(ln && target);
+    const uint8_t receiver_bssid[6]={2,0,0,0,1,1},target_bssid[6]={2,0,0,0,1,2};
+    memcpy(ln->node.bssid,receiver_bssid,6); memcpy(target->node.bssid,target_bssid,6);
+    ln->node.freq=target->node.freq=2462;
+    usteer_telemetry_context_changed(&ln->node);
+    usteer_telemetry_context_changed(&target->node);
+    run_rows(ln,1,false,false,true);
+    struct sta_info *si=first(ln);
+    struct obs_downlink_capture a,b,link;
+    struct usteer_report_metadata m=beacon_meta(11), m2=beacon_meta(22);
+    usteer_update_time();
+    struct usteer_measurement_report *mr=usteer_telemetry_add(si->sta,&target->node,&ln->node,
+        MEAS_SOURCE_BEACON,100,40,current_time,&m);
+    assert(mr && obs_daemon_downlink_read(mr,MEAS_SOURCE_BEACON,observer_now(),&a));
+    assert(a.receiver==ln->node.observer_id && a.target==target->node.observer_id &&
+        a.entry==si->observer_id && a.epoch==read_entry(si->observer_id).epoch &&
+        a.legacy_epoch==si->association_epoch && a.received_ms==mr->samples[MEAS_SOURCE_BEACON].received_ms &&
+        a.receipt_ms>=a.received_ms && a.rcpi==100 && a.rsni==40 &&
+        (a.quality_flags&QUALITY_CORRELATION)); /* provenance, no request authority */
+    assert(!obs_daemon_downlink_read(mr,MEAS_SOURCE_BEACON,a.received_ms+OBS_DOWNLINK_CAPTURE_TTL_MS,&b));
+    assert(!b.capture_id);
+    puts("PASS actual accepted beacon binds original receiver/target and two epoch domains without claiming quality");
+    usteer_update_time();
+    assert(usteer_telemetry_add(si->sta,&target->node,&ln->node,MEAS_SOURCE_BEACON,100,40,current_time,&m)==mr);
+    assert(obs_daemon_downlink_read(mr,MEAS_SOURCE_BEACON,observer_now(),&b) &&
+        b.capture_id==a.capture_id && b.received_ms==a.received_ms && b.receipt_ms==a.receipt_ms &&
+        (b.quality_flags&QUALITY_REPEAT));
+    usteer_update_time();
+    assert(usteer_telemetry_add(si->sta,&target->node,&ln->node,MEAS_SOURCE_BEACON,101,40,current_time,&m2)==mr);
+    assert(obs_daemon_downlink_read(mr,MEAS_SOURCE_BEACON,observer_now(),&b) && b.capture_id>a.capture_id);
+    a=b;
+    usteer_update_time();
+    assert(usteer_telemetry_add(si->sta,&target->node,&ln->node,MEAS_SOURCE_BEACON,100,40,current_time,&m)==mr);
+    assert(mr->displaced_repeat_count==1 && obs_daemon_downlink_read(mr,MEAS_SOURCE_BEACON,observer_now(),&b) &&
+        b.capture_id==a.capture_id && b.received_ms==a.received_ms && b.rcpi==101);
+    puts("PASS actual possible and displaced beacon repeat preserve accepted token and original reception time");
+    struct usteer_report_metadata lm={.present=1u<<REPORT_DIALOG_TOKEN};
+    lm.value[REPORT_DIALOG_TOKEN]=7;
+    usteer_update_time();
+    struct usteer_measurement_report *lr=usteer_telemetry_add(si->sta,&ln->node,&ln->node,
+        MEAS_SOURCE_LINK,99,39,current_time,&lm);
+    assert(lr && obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&link));
+    assert(link.receiver==link.target && link.capture_id>a.capture_id &&
+        obs_daemon_downlink_read(mr,MEAS_SOURCE_BEACON,observer_now(),&b) && b.capture_id==a.capture_id);
+    usteer_measurement_report_del(lr);
+    lr=usteer_measurement_report_get(si->sta,&ln->node,true);
+    assert(lr && !obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&b));
+    usteer_update_time();
+    assert(usteer_telemetry_add(si->sta,&ln->node,&ln->node,MEAS_SOURCE_LINK,99,39,current_time,&lm)==lr);
+    assert(obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&b) && b.capture_id>link.capture_id);
+    puts("PASS actual link/beacon distinct streams and report deletion/recreation cannot reuse provenance");
+    usteer_sta_disconnected(si);
+    usteer_update_time(); lm.value[REPORT_DIALOG_TOKEN]++;
+    assert(usteer_telemetry_add(si->sta,&ln->node,&ln->node,MEAS_SOURCE_LINK,98,39,current_time,&lm)==lr);
+    assert(!obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&b));
+    run_rows(ln,1,false,false,true);
+    assert(!obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&b));
+    usteer_update_time();
+    assert(usteer_telemetry_add(si->sta,&ln->node,&ln->node,MEAS_SOURCE_LINK,98,39,current_time,&lm)==lr);
+    assert(obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&b));
+    usteer_telemetry_context_changed(&target->node);
+    assert(!obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&b));
+    run_rows(ln,1,false,false,true);
+    assert(!obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&b));
+    puts("PASS actual pre-association reception and context gap never gain a retrospective binding");
+    usteer_free_node(ctx,target); usteer_free_node(ctx,ln);
+    assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));
+    obs_daemon_coverage_set(false); obs_daemon_stop();
+    printf("PASS downlink fixed ledger budget: record bytes=%zu table bytes=%zu\n",
+        sizeof(a),sizeof(a)*OBS_DOWNLINK_CAPTURE_MAX);
+}
 /* Independent one-shot domains. Private broker, no real hostapd objects. */
 static void ap_fault_case(struct ubus_context *ctx, const char *mode)
 {
@@ -114,7 +199,8 @@ int main(int argc, char **argv)
     assert(ctx);
     ubus_ctx = ctx;
     if (argc == 3) {
-        ap_fault_case(ctx, argv[2]);
+        if(!strcmp(argv[2],"downlink")) downlink_fixture(ctx);
+        else ap_fault_case(ctx, argv[2]);
         ubus_free(ctx);
         ubus_ctx = NULL;
         blob_buf_free(&b);

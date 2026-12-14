@@ -30,7 +30,7 @@ with log.open("w") as output:
                    UBSAN_OPTIONS="halt_on_error=1")
         subprocess.run([str(work / "observer-lifetime-callback"), str(sock)],
                        env=env, check=True, timeout=30)
-        for mode in ("ap-oom", "ap-capacity", "ap-replacement"):
+        for mode in ("ap-oom", "ap-capacity", "ap-replacement", "downlink"):
             subprocess.run([str(work / "observer-lifetime-callback"), str(sock), mode],
                            env=env, check=True, timeout=30)
         # Distinct server/client processes; no hostapd or RF.

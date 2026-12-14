@@ -377,6 +377,10 @@ usteer_telemetry_add(struct sta *sta, struct usteer_node *target,
 	s->association_invalidated = false;
 	memcpy(s->receiver_bssid, receiver->bssid, 6);
 	memcpy(s->target_bssid, target->bssid, 6);
+#ifdef USTEER_OBSERVER_LAB
+	/* Only the new-report acceptance path, not either repeat return. */
+	obs_daemon_downlink_capture(mr,si,(unsigned int)source);
+#endif
 	return mr;
 }
 
@@ -394,6 +398,22 @@ static uint32_t telemetry_quality(struct usteer_measurement_report *mr,
 		flags |= QUALITY_RECEIVER_CONTEXT;
 	return flags;
 }
+
+#ifdef USTEER_OBSERVER_LAB
+bool obs_daemon_downlink_read(struct usteer_measurement_report *mr,
+    unsigned int source,uint64_t now,struct obs_downlink_capture *out)
+{
+    if(!out) return false;
+    memset(out,0,sizeof(*out));
+    if(!mr || source>=MEAS_SOURCE_COUNT || !mr->sta) return false;
+    struct sta_info *si=telemetry_receiver(mr->sta,mr->samples[source].receiver_bssid);
+    if(!obs_daemon_downlink_bound(mr,si,source,now,out)) return false;
+    /* Preserve original capture identity even if repeat/quality is limited.
+     * A caller must NOT treat provenance success as quality or scope. */
+    out->quality_flags=telemetry_quality(mr,(enum usteer_measurement_source)source,now);
+    return true;
+}
+#endif
 
 /* A failed nested-open must never be followed by a close. Check every
  * serializer operation and discard the whole reply on error. */
@@ -912,6 +932,9 @@ bool usteer_telemetry_dump(struct blob_buf *b, uint64_t now)
 void
 usteer_measurement_report_del(struct usteer_measurement_report *mr)
 {
+#ifdef USTEER_OBSERVER_LAB
+	obs_daemon_downlink_forget(mr);
+#endif
 	usteer_timeout_cancel(&tq, &mr->timeout);
 	list_del(&mr->node_list);
 	list_del(&mr->sta_list);

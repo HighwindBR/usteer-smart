@@ -50,4 +50,29 @@ struct sta_info;
 void obs_daemon_uplink_capture(const struct sta_info *si, int source_freq);
 bool obs_daemon_uplink_read(const struct sta_info *si, uint64_t now,
     struct obs_uplink_capture *out);
+
+/* Downlink provenance is private and bounded by a separate fixed ledger.
+ * A successful read is provenance only; quality_flags can be nonzero.
+ * No local-scope/continuity grant, RF timestamp or RF identity. */
+#define OBS_DOWNLINK_CAPTURE_MAX 64u
+#define OBS_DOWNLINK_CAPTURE_TTL_MS UINT64_C(5000)
+struct obs_downlink_capture {
+    uint64_t session, gap, revision, config, capture_id;
+    uint64_t entry, client, receiver, target, epoch, legacy_epoch;
+    uint64_t receiver_context, target_context, received_ms, receipt_ms;
+    int receiver_freq, target_freq;
+    unsigned int source;
+    uint32_t quality_flags;
+    uint8_t rcpi, rsni;
+};
+struct usteer_measurement_report;
+void obs_daemon_downlink_capture(const struct usteer_measurement_report *mr,
+    const struct sta_info *si, unsigned int source);
+void obs_daemon_downlink_forget(const struct usteer_measurement_report *mr);
+/* Internal to measurement's unique receiver/quality resolver. */
+bool obs_daemon_downlink_bound(const struct usteer_measurement_report *mr,
+    const struct sta_info *si, unsigned int source, uint64_t now,
+    struct obs_downlink_capture *out);
+bool obs_daemon_downlink_read(struct usteer_measurement_report *mr,
+    unsigned int source, uint64_t now, struct obs_downlink_capture *out);
 #endif

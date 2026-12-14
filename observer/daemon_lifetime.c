@@ -12,6 +12,9 @@ static bool enabled, terminated;
  * Slots are wiped at entry removal, association transition and global gap. */
 static struct obs_uplink_capture uplink[OBS_LIFE_ENTRY_MAX];
 static uint64_t uplink_serial, uplink_last_ms;
+static struct obs_downlink_capture downlink[OBS_DOWNLINK_CAPTURE_MAX];
+static uint64_t downlink_serial, downlink_last_ms;
+typedef char downlink_budget_check[sizeof(downlink)<=12u*1024u?1:-1];
 typedef char uplink_budget_check[sizeof(uplink)<=8u*1024u?1:-1];
 
 static int entry_slot(uint64_t id)
@@ -44,6 +47,7 @@ void obs_daemon_fault(void)
     if (enabled) {
         life.blocked = true;
         memset(uplink,0,sizeof(uplink));
+        memset(downlink,0,sizeof(downlink));
         obs_daemon_scope_boundary();
     }
 }
@@ -53,8 +57,12 @@ static void advance(void)
         return;
     if (revision == UINT64_MAX)
         obs_daemon_fault();
-    else
+    else {
         ++revision;
+        /* Every previous downlink record is revision-fenced anyway.
+         * Erase synchronously; do not retain stale report identifiers. */
+        memset(downlink,0,sizeof(downlink));
+    }
 }
 bool obs_daemon_start(uint64_t session)
 {
@@ -76,6 +84,7 @@ void obs_daemon_stop(void)
     memset(life.clients, 0, sizeof(life.clients));
     memset(life.entries, 0, sizeof(life.entries));
     memset(uplink,0,sizeof(uplink));
+    memset(downlink,0,sizeof(downlink));
     /* Keep session and high watermark; this process cannot re-enable. */
 }
 uint64_t obs_daemon_session(void)
@@ -96,6 +105,7 @@ void obs_daemon_gap(void)
         return;
     obs_daemon_scope_boundary();
     memset(uplink,0,sizeof(uplink));
+    memset(downlink,0,sizeof(downlink));
     /* Unknown continuity: never carry an epoch across a coverage gap.
      * Global conservative fence, bounded by fixed ledger capacity. */
     for (unsigned int i = 0; i < OBS_LIFE_ENTRY_MAX; ++i)
@@ -264,5 +274,119 @@ bool obs_daemon_uplink_read(const struct sta_info *si,uint64_t now,
         x->signal!=si->uplink.signal_dbm || x->collected_ms!=si->uplink.collected_ms ||
         now<uplink_last_ms || now<x->receipt_ms || now<x->collected_ms ||
         now-x->collected_ms>=OBS_UPLINK_CAPTURE_TTL_MS) return false;
+    *out=*x; return true;
+}
+
+static struct obs_downlink_capture *downlink_find(uint64_t client,uint64_t target,unsigned int source)
+{
+    if(!client || !target) return NULL;
+    for(unsigned int i=0;i<OBS_DOWNLINK_CAPTURE_MAX;++i)
+        if(downlink[i].capture_id && downlink[i].client==client &&
+           downlink[i].target==target && downlink[i].source==source) return &downlink[i];
+    return NULL;
+}
+void obs_daemon_downlink_forget(const struct usteer_measurement_report *mr)
+{
+    if(!mr || !mr->sta || !mr->node) return;
+    for(unsigned int i=0;i<MEAS_SOURCE_COUNT;++i) {
+        struct obs_downlink_capture *x=downlink_find(mr->sta->observer_id,mr->node->observer_id,i);
+        if(x) memset(x,0,sizeof(*x));
+    }
+}
+/* Unique nonzero BSSID among the bounded tracked local AP objects.
+ * The name/path and BSSID are not copied into Observer state. */
+static bool downlink_node(const struct usteer_node *want)
+{
+    static const uint8_t zero[6]={0};
+    if(!want || want->type!=NODE_TYPE_LOCAL || want->disabled ||
+        !want->observer_id || !want->telemetry_context ||
+        want->telemetry_context==UINT64_MAX || want->freq<=0 ||
+        !memcmp(want->bssid,zero,sizeof(zero))) return false;
+    unsigned int matches=0,n=0; bool found=false,tracked=false;
+    for(unsigned int i=0;i<OBS_LIFE_AP_MAX;++i)
+        if(life.aps[i]==want->observer_id) tracked=true;
+    if(!tracked) return false;
+    struct usteer_node *node;
+    avl_for_each_element(&local_nodes,node,avl) {
+        if(++n>OBS_LIFE_AP_MAX) return false;
+        if(!memcmp(node->bssid,want->bssid,sizeof(zero))) {
+            ++matches;
+            if(node==want) found=true;
+        }
+    }
+    return found && matches==1;
+}
+static bool downlink_context(const struct usteer_measurement_report *mr,
+    const struct sta_info *si,unsigned int source,int slot)
+{
+    if(!mr || !si || slot<0 || source>=MEAS_SOURCE_COUNT ||
+        si->sta!=mr->sta || !uplink_context(si,&life.entries[slot]) ||
+        !downlink_node(si->node) || !downlink_node(mr->node)) return false;
+    const struct usteer_telemetry_sample *s=&mr->samples[source];
+    return s->present && s->receiver_connected_at_receive && !s->association_invalidated &&
+        s->association_epoch==si->association_epoch &&
+        s->receiver_context==si->node->telemetry_context &&
+        s->target_context==mr->node->telemetry_context &&
+        s->receiver_freq==si->node->freq && s->freq==mr->node->freq &&
+        !memcmp(s->receiver_bssid,si->node->bssid,6) &&
+        !memcmp(s->target_bssid,mr->node->bssid,6) &&
+        (source!=MEAS_SOURCE_LINK || si->node==mr->node);
+}
+void obs_daemon_downlink_capture(const struct usteer_measurement_report *mr,
+    const struct sta_info *si,unsigned int source)
+{
+    if(!obs_daemon_ready() || !mr || !mr->sta || !mr->node || source>=MEAS_SOURCE_COUNT) return;
+    struct obs_downlink_capture *x=downlink_find(mr->sta->observer_id,mr->node->observer_id,source);
+    /* A newly accepted but unbound report supersedes the old provenance. */
+    if(x) memset(x,0,sizeof(*x));
+    int i=si?entry_slot(si->observer_id):-1;
+    if(!downlink_context(mr,si,source,i)) return;
+    const struct usteer_telemetry_sample *s=&mr->samples[source];
+    if(!s->received_ms || s->possible_repeat) return;
+    uint64_t now=receipt_clock();
+    if(!now || now<downlink_last_ms || downlink_serial==UINT64_MAX) {
+        obs_daemon_fault(); return;
+    }
+    downlink_last_ms=now;
+    if(now<s->received_ms || now-s->received_ms>=OBS_DOWNLINK_CAPTURE_TTL_MS) return;
+    if(!x) {
+        for(unsigned int j=0;j<OBS_DOWNLINK_CAPTURE_MAX;++j)
+            if(!downlink[j].capture_id ||
+                (now>=downlink[j].received_ms &&
+                 now-downlink[j].received_ms>=OBS_DOWNLINK_CAPTURE_TTL_MS)) {
+                x=&downlink[j]; break;
+            }
+    }
+    if(!x) return; /* no eviction of valid existing provenance, no legacy impact */
+    const struct obs_life_entry *e=&life.entries[i];
+    *x=(struct obs_downlink_capture){
+        .session=life.session,.gap=gap_token,.revision=revision,
+        .config=usteer_policy_config_generation,.capture_id=++downlink_serial,
+        .entry=e->id,.client=e->client,.receiver=e->ap,.target=mr->node->observer_id,
+        .epoch=e->epoch,.legacy_epoch=si->association_epoch,
+        .receiver_context=si->node->telemetry_context,.target_context=mr->node->telemetry_context,
+        .received_ms=s->received_ms,.receipt_ms=now,.receiver_freq=s->receiver_freq,
+        .target_freq=s->freq,.source=source,.rcpi=s->rcpi,.rsni=s->rsni};
+}
+bool obs_daemon_downlink_bound(const struct usteer_measurement_report *mr,
+    const struct sta_info *si,unsigned int source,uint64_t now,struct obs_downlink_capture *out)
+{
+    if(!out) return false;
+    memset(out,0,sizeof(*out));
+    if(!obs_daemon_ready() || !mr || !si) return false;
+    int i=entry_slot(si->observer_id);
+    if(!downlink_context(mr,si,source,i)) return false;
+    const struct obs_life_entry *e=&life.entries[i];
+    const struct usteer_telemetry_sample *s=&mr->samples[source];
+    const struct obs_downlink_capture *x=downlink_find(e->client,mr->node->observer_id,source);
+    if(!x || x->session!=life.session || x->gap!=gap_token || x->revision!=revision ||
+        x->config!=usteer_policy_config_generation || x->entry!=e->id ||
+        x->client!=e->client || x->receiver!=e->ap || x->epoch!=e->epoch ||
+        x->legacy_epoch!=si->association_epoch || x->receiver_context!=s->receiver_context ||
+        x->target_context!=s->target_context || x->receiver_freq!=s->receiver_freq ||
+        x->target_freq!=s->freq || x->received_ms!=s->received_ms ||
+        x->rcpi!=s->rcpi || x->rsni!=s->rsni || now<downlink_last_ms ||
+        now<x->receipt_ms || now<x->received_ms ||
+        now-x->received_ms>=OBS_DOWNLINK_CAPTURE_TTL_MS) return false;
     *out=*x; return true;
 }
