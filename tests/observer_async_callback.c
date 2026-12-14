@@ -75,6 +75,34 @@ static int add_peer(struct ubus_context *ctx, struct ubus_object *obj,
     assert(!ubus_add_object(ctx, &added));
     return 0;
 }
+/* Test-only synthetic notification producer on the private broker. */
+static int report_notify(struct ubus_context *ctx, struct ubus_object *obj,
+    struct ubus_request_data *req, const char *method, struct blob_attr *msg)
+{
+    struct blob_buf reply={};
+    bool beacon=!strncmp(method,"beacon_",7);
+    bool second=!strcmp(method,"beacon_second");
+    assert(!blob_buf_init(&reply,0));
+    assert(!blobmsg_add_string(&reply,"address","02:00:00:00:00:01"));
+    assert(!blobmsg_add_u16(&reply,"rcpi",second?101:100));
+    if(strcmp(method,"link_missing"))
+        assert(!blobmsg_add_u16(&reply,"rsni",40));
+    if(beacon) {
+        assert(!blobmsg_add_string(&reply,"bssid","02:00:00:00:01:02"));
+        assert(!blobmsg_add_u16(&reply,"op-class",81));
+        assert(!blobmsg_add_u16(&reply,"channel",11));
+        assert(!blobmsg_add_u64(&reply,"start-time",second?22:11));
+        assert(!blobmsg_add_u16(&reply,"duration",10));
+        assert(!blobmsg_add_u16(&reply,"rep-mode",0));
+    } else {
+        assert(!blobmsg_add_u16(&reply,"dialog-token",
+            !strcmp(method,"link_second")?2:1));
+    }
+    /* Do not synchronously wait on the client which invoked this fixture. */
+    int ret=ubus_notify(ctx,obj,beacon?"beacon-report":"link-measurement-report",reply.head,-1);
+    blob_buf_free(&reply);
+    return ret;
+}
 static const struct ubus_method methods[] = {
     UBUS_METHOD_NOARG("get_clients", hold),
     UBUS_METHOD_NOARG("data", send_data),
@@ -83,6 +111,11 @@ static const struct ubus_method methods[] = {
     UBUS_METHOD_NOARG("finish_ok", finish),
     UBUS_METHOD_NOARG("finish_error", finish),
     UBUS_METHOD_NOARG("add_peer", add_peer),
+    UBUS_METHOD_NOARG("beacon_first", report_notify),
+    UBUS_METHOD_NOARG("beacon_second", report_notify),
+    UBUS_METHOD_NOARG("link_first", report_notify),
+    UBUS_METHOD_NOARG("link_second", report_notify),
+    UBUS_METHOD_NOARG("link_missing", report_notify),
 };
 static struct ubus_object_type type = UBUS_OBJECT_TYPE("hostapd.synthetic-async", methods);
 static struct ubus_object obj = {
@@ -125,6 +158,92 @@ static void begin(struct usteer_local_node *ln)
     usteer_local_node_state_reset(ln);
     usteer_local_node_state_next(&ln->req_timer);
     assert(ln->req_state == REQ_CLIENTS);
+}
+static unsigned int delivered;
+static bool report_waiting;
+static int report_seen(struct ubus_context *ctx,struct ubus_object *obj,
+    struct ubus_request_data *req,const char *method,struct blob_attr *msg)
+{
+    int ret=usteer_handle_event(ctx,obj,req,method,msg);
+    if(!strcmp(method,"beacon-report") || !strcmp(method,"link-measurement-report")) {
+        ++delivered;
+        if(report_waiting) uloop_end();
+    }
+    return ret;
+}
+static void report_deadline(struct uloop_timeout *t) { uloop_end(); }
+static void send_report(uint32_t peer,const char *method)
+{
+    unsigned int before=delivered;
+    call(peer,method);
+    if(delivered==before) {
+        struct uloop_timeout limit={.cb=report_deadline};
+        report_waiting=true;
+        uloop_timeout_set(&limit,2000);
+        uloop_run();
+        uloop_timeout_cancel(&limit);
+        report_waiting=false;
+    }
+    assert(delivered==before+1);
+}
+static void report_fixture(void)
+{
+    usteer_local_nodes_init(ubus_ctx);
+    struct usteer_local_node *ln=avl_find_element(&local_nodes,obj.name,ln,node.avl);
+    struct usteer_local_node *target=avl_find_element(&local_nodes,extra.name,target,node.avl);
+    assert(ln && target && ln->observer_subscribed && target->observer_subscribed);
+    uloop_timeout_cancel(&ln->update); uloop_timeout_cancel(&target->update);
+    const uint8_t a[6]={2,0,0,0,1,1},bssid[6]={2,0,0,0,1,2};
+    usteer_telemetry_context_changed(&ln->node);
+    usteer_telemetry_context_changed(&target->node);
+    memcpy(ln->node.bssid,a,6); memcpy(target->node.bssid,bssid,6);
+    ln->node.freq=target->node.freq=2462;
+    ln->ev.cb=report_seen; /* counts actual delivery, delegates unchanged */
+    uint32_t peer=ln->obj_id;
+    begin(ln); call(peer,"data"); call(peer,"finish_ok");
+    struct sta_info *si=entry(ln);
+    assert(epoch(ln));
+    struct obs_downlink_capture first,next,link;
+    send_report(peer,"beacon_first");
+    struct usteer_measurement_report *mr=usteer_measurement_report_get(si->sta,&target->node,false);
+    assert(mr && obs_daemon_downlink_read(mr,MEAS_SOURCE_BEACON,observer_now(),&first));
+    assert(first.receiver==ln->node.observer_id && first.target==target->node.observer_id &&
+        first.epoch==epoch(ln) && first.rcpi==100 && first.rsni==40 &&
+        (first.quality_flags&QUALITY_CORRELATION));
+    send_report(peer,"beacon_first");
+    assert(obs_daemon_downlink_read(mr,MEAS_SOURCE_BEACON,observer_now(),&next) &&
+        next.capture_id==first.capture_id && next.received_ms==first.received_ms &&
+        (next.quality_flags&QUALITY_REPEAT));
+    send_report(peer,"beacon_second");
+    assert(obs_daemon_downlink_read(mr,MEAS_SOURCE_BEACON,observer_now(),&next) &&
+        next.capture_id>first.capture_id && next.rcpi==101);
+    first=next;
+    send_report(peer,"beacon_first");
+    assert(mr->displaced_repeat_count==1 &&
+        obs_daemon_downlink_read(mr,MEAS_SOURCE_BEACON,observer_now(),&next) &&
+        next.capture_id==first.capture_id && next.received_ms==first.received_ms);
+    puts("PASS actual private ubus beacon notifications bind accepted receiver/target and preserve current/displaced repeats");
+    send_report(peer,"link_first");
+    struct usteer_measurement_report *lr=usteer_measurement_report_get(si->sta,&ln->node,false);
+    assert(lr && obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&link));
+    assert(link.receiver==link.target && link.capture_id>first.capture_id);
+    send_report(peer,"link_missing");
+    assert(obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&next) &&
+        next.capture_id==link.capture_id && next.received_ms==link.received_ms);
+    puts("PASS actual private ubus link notification binds original receipt; missing required field cannot renew");
+    begin(ln); call(peer,"data");
+    assert(epoch(ln)==link.epoch && si->connected==STA_CONNECTED);
+    send_report(peer,"link_second");
+    assert(lr->samples[MEAS_SOURCE_LINK].metadata.value[REPORT_DIALOG_TOKEN]==2 &&
+        !obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&next));
+    call(peer,"finish_ok");
+    assert(!obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&next));
+    send_report(peer,"link_first");
+    assert(obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&next) &&
+        next.capture_id>link.capture_id);
+    puts("PASS actual wire report during pending DATA cannot acquire binding on later STATUS");
+    usteer_free_node(ubus_ctx,target); usteer_free_node(ubus_ctx,ln);
+    assert(avl_is_empty(&local_nodes) && avl_is_empty(&stations));
 }
 static bool added_seen;
 static void new_node_seen(struct usteer_node *node)
@@ -482,6 +601,10 @@ int main(int argc, char **argv)
     }
     if (!strcmp(argv[1], "transport-client")) {
         transport_fixture();
+        goto cleanup;
+    }
+    if (!strcmp(argv[1], "report-client")) {
+        report_fixture();
         goto cleanup;
     }
     if (!strcmp(argv[1], "capture-client")) {
