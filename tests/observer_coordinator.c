@@ -83,8 +83,8 @@ static void seeded(void)
         v.now_ms=v.captured_ms=v.rows[0].capacity.observed_ms=now;
         publish(now);
     }
-    assert(decision.status==OBS_DEC_WOULD_CONSIDER && c.history.used==2 &&
-        c.decisions[0].pairs>=3 && c.snapshot.snapshot.ready);
+    assert(decision.status==OBS_DEC_WOULD_CONSIDER && c.core.history.used==2 &&
+        c.core.decisions[0].pairs>=3 && c.core.snapshot.snapshot.ready);
     q.limit_present=true; q.limit=1;
     assert(obs_coord_read(&c,&q,10000,true,&page)==OBS_SNAP_OK && page.more);
     cursor=(struct obs_page_request){.cursor_present=true,.instance=page.instance,
@@ -96,11 +96,11 @@ static void erased(void)
     static const struct obs_decision_state zero[OBS_REG_CLIENT_MAX]={0};
     static const struct obs_history_slot empty[OBS_HISTORY_SLOTS]={0};
     static const struct obs_publish_row rows[OBS_REG_CLIENT_MAX]={0};
-    assert(!c.history.used && !memcmp(c.history.slots,empty,sizeof(empty)) &&
-        !memcmp(c.decisions,zero,sizeof(zero)) &&
-        !memcmp(c.evaluated,rows,sizeof(rows)) && !c.snapshot.snapshot.ready);
+    assert(!c.core.history.used && !memcmp(c.core.history.slots,empty,sizeof(empty)) &&
+        !memcmp(c.core.decisions,zero,sizeof(zero)) &&
+        !memcmp(c.core.evaluated,rows,sizeof(rows)) && !c.core.snapshot.snapshot.ready);
     for(unsigned int i=0;i<OBS_REG_CLIENT_MAX;++i)
-        assert(!c.evaluated_horizon[i].at_ms && !c.evaluated_horizon[i].validity_ms);
+        assert(!c.core.evaluated_horizon[i].at_ms && !c.core.evaluated_horizon[i].validity_ms);
 }
 static void no_page(uint64_t now)
 {
@@ -171,14 +171,14 @@ static void terminals(void)
     seeded(); before=c;
     assert(obs_coord_tick(&c,71,1,1)==OBS_REG_RETRY);
     assert(!memcmp(&c,&before,sizeof(c)));
-    assert(obs_coord_tick(&c,71,2,9999)==OBS_REG_CLOCK && c.stopped);
+    assert(obs_coord_tick(&c,71,2,9999)==OBS_REG_CLOCK && c.core.stopped);
     erased(); no_page(11000);
     assert(obs_coord_init(&c,72,11000)==OBS_REG_INVALID);
     seeded(); c.registry.generation=UINT64_MAX; /* fixture exhaustion */
-    assert(obs_coord_invalidate(&c,71,UINT64_MAX,11000)==OBS_REG_OVERFLOW && c.stopped);
+    assert(obs_coord_invalidate(&c,71,UINT64_MAX,11000)==OBS_REG_OVERFLOW && c.core.stopped);
     erased(); no_page(11000);
-    seeded(); c.snapshot.generation=UINT64_MAX; /* fixture exhaustion */
-    assert(obs_coord_invalidate(&c,71,2,11000)==OBS_REG_OVERFLOW && c.stopped);
+    seeded(); c.core.snapshot.generation=UINT64_MAX; /* fixture exhaustion */
+    assert(obs_coord_invalidate(&c,71,2,11000)==OBS_REG_OVERFLOW && c.core.stopped);
     erased(); no_page(11000);
 }
 static void evaluated_only(void)
@@ -203,7 +203,7 @@ static void evaluated_only(void)
 static void horizon(void)
 {
     seeded();
-    assert(c.snapshot.snapshot.validity_ms==5000);
+    assert(c.core.snapshot.snapshot.validity_ms==5000);
     before=c;
     assert(obs_coord_read(&c,&q,14999,true,&page)==OBS_SNAP_OK);
     assert(!memcmp(&c,&before,sizeof(c)));
@@ -216,7 +216,7 @@ static void horizon(void)
     inv.rows[0].capacity.ttl_ms=701;
     inv.rows[0].capacity.busy_permille=900;
     assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK &&
-        decision.status==OBS_DEC_NO_CANDIDATE && c.evaluated[0].validity_ms==700);
+        decision.status==OBS_DEC_NO_CANDIDATE && c.core.evaluated[0].validity_ms==700);
     no_page(10001);
     inv.current.client=20; inv.current.lifecycle=30; inv.current.epoch=40;
     assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK);
@@ -236,7 +236,7 @@ static void horizon(void)
     assert(obs_coord_ingest(&c,2,6,&x)==OBS_H_OK);
     point(v.current.receiver,10200,7,60); point(v.rows[0].ap,10200,7,76);
     publish(10200);
-    assert(c.snapshot.snapshot.validity_ms==700);
+    assert(c.core.snapshot.snapshot.validity_ms==700);
     assert(obs_coord_read(&c,&q,10899,true,&page)==OBS_SNAP_OK);
     assert(obs_coord_read(&c,&q,10900,true,&page)==OBS_SNAP_EXPIRED);
 }
@@ -249,15 +249,15 @@ static void continuity_horizon(void)
     inv.rows[0].capacity.ttl_ms=101;
     assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK &&
         decision.status==OBS_DEC_WOULD_CONSIDER &&
-        c.evaluated_horizon[0].validity_ms==100);
+        c.core.evaluated_horizon[0].validity_ms==100);
     /* New data does not renew the previous evaluation's horizon. */
     point(v.current.receiver,10101,6,60); point(v.rows[0].ap,10101,6,76);
-    assert(c.evaluated_horizon[0].validity_ms==100);
+    assert(c.core.evaluated_horizon[0].validity_ms==100);
     inv.now_ms=inv.captured_ms=inv.rows[0].capacity.observed_ms=10101;
     inv.rows[0].capacity.ttl_ms=5000;
     assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK &&
         decision.status==OBS_DEC_OBSERVE && decision.pairs==1 &&
-        !c.decisions[0].qualified);
+        !c.core.decisions[0].qualified);
 }
 static void max_clients(void)
 {
@@ -280,7 +280,7 @@ static void max_clients(void)
     uint64_t generation=c.registry.generation;
     assert(obs_coord_commit(&c,&census)==OBS_REG_OK && c.registry.generation==generation);
     publish(3000);
-    for(unsigned int i=0;i<OBS_REG_CLIENT_MAX;++i) assert(c.decisions[i].bound);
+    for(unsigned int i=0;i<OBS_REG_CLIENT_MAX;++i) assert(c.core.decisions[i].bound);
     assert(obs_coord_read(&c,&q,3000,true,&page)==OBS_SNAP_OK &&
         page.total==OBS_REG_CLIENT_MAX);
     before=c;
@@ -312,7 +312,7 @@ static void multi_candidate_horizon(void)
     v.now_ms=v.captured_ms=10001;
     v.rows[1].capacity.ttl_ms=201;
     assert(obs_coord_evaluate(&c,&v,&decision)==OBS_REG_OK &&
-        decision.candidate_id==7 && c.evaluated[0].validity_ms==200);
+        decision.candidate_id==7 && c.core.evaluated[0].validity_ms==200);
     /* Same-ms replacement is a new evaluation and cursor generation,
      * not permission to reuse previous public rows. */
     publish(10001);
@@ -323,7 +323,7 @@ static void multi_candidate_horizon(void)
     v.rows[1].capacity.busy_permille=900;
     v.rows[1].capacity.ttl_ms=101;
     assert(obs_coord_evaluate(&c,&v,&decision)==OBS_REG_OK &&
-        decision.candidate_id==7 && c.evaluated[0].validity_ms==100);
+        decision.candidate_id==7 && c.core.evaluated[0].validity_ms==100);
     no_page(10001);
     assert(obs_coord_publish(&c,71,v.generation,10001)==OBS_SNAP_OK);
     assert(obs_coord_read(&c,&cursor,10001,true,&page)==OBS_SNAP_RETRY);
@@ -338,21 +338,21 @@ static void sticky_domain(void)
     inv.rows[0].capacity.observed_ms=10000;
     inv.rows[0].capacity.ttl_ms=101;
     assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK &&
-        c.evaluated_horizon[0].validity_ms==100);
+        c.core.evaluated_horizon[0].validity_ms==100);
     inv.now_ms=inv.captured_ms=inv.rows[0].capacity.observed_ms=10101;
     inv.rows[0].capacity.ttl_ms=5000;
     inv.comparison_domain=inv.rows[0].comparison_domain=99;
     assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK &&
         decision.status==OBS_DEC_INSUFFICIENT && decision.reason==OBS_DEC_R_CONTEXT &&
-        c.decisions[0].blocked);
+        c.core.decisions[0].blocked);
     fresh(13000); assert(obs_coord_commit(&c,&census)==OBS_REG_OK);
     inv.now_ms=inv.captured_ms=inv.rows[0].capacity.observed_ms=13000;
     inv.rows[0].capacity.ttl_ms=1;
-    assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK && c.decisions[0].blocked);
+    assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK && c.core.decisions[0].blocked);
     inv.now_ms=inv.captured_ms=inv.rows[0].capacity.observed_ms=13001;
     inv.comparison_domain=inv.rows[0].comparison_domain=11;
     assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK &&
-        decision.reason==OBS_DEC_R_CONTEXT && c.decisions[0].blocked);
+        decision.reason==OBS_DEC_R_CONTEXT && c.core.decisions[0].blocked);
 }
 static void near_max_clock(void)
 {
@@ -380,7 +380,7 @@ static void collection_and_conflict(void)
     x.current.target=x.observed.target=v.rows[0].ap; x.rcpi=76; x.collection_ttl_ms=30000;
     assert(obs_coord_ingest(&c,2,6,&x)==OBS_H_OK);
     publish(10100);
-    assert(c.snapshot.snapshot.validity_ms==600);
+    assert(c.core.snapshot.snapshot.validity_ms==600);
     assert(obs_coord_read(&c,&q,10699,true,&page)==OBS_SNAP_OK);
     assert(obs_coord_read(&c,&q,10700,true,&page)==OBS_SNAP_EXPIRED);
     /* Same capture, same original time, changed value: contradiction,
@@ -419,7 +419,7 @@ static void history_capacity(void)
         x.source=OBS_DOWNLINK_LINK;
         assert(obs_coord_ingest(&c,gen,1,&x)==OBS_H_COLLECTION_ONLY);
     }
-    assert(c.history.used==OBS_HISTORY_SLOTS);
+    assert(c.core.history.used==OBS_HISTORY_SLOTS);
     publish(2000);
     assert(obs_coord_read(&c,&q,2000,true,&page)==OBS_SNAP_OK);
     x.source=OBS_DOWNLINK_BEACON;

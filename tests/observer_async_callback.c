@@ -301,13 +301,13 @@ void obs_fixture_boundary(void)
     ++boundary_calls;
     uint64_t g=boundary_coord.registry.generation;
     assert(obs_coord_invalidate(&boundary_coord,boundary_session,g,
-        boundary_coord.last_now+1)==OBS_REG_CHANGED);
+        boundary_coord.core.last_now+1)==OBS_REG_CHANGED);
     assert(boundary_coord.registry.generation==g+1 &&
-        !boundary_coord.registry.ready && !boundary_coord.history.used &&
-        !boundary_coord.snapshot.snapshot.ready);
+        !boundary_coord.registry.ready && !boundary_coord.core.history.used &&
+        !boundary_coord.core.snapshot.snapshot.ready);
     for(unsigned int i=0;i<OBS_REG_CLIENT_MAX;++i)
-        assert(!boundary_coord.decisions[i].bound && !boundary_coord.evaluated[i].association_key &&
-            !boundary_coord.evaluated_horizon[i].validity_ms);
+        assert(!boundary_coord.core.decisions[i].bound && !boundary_coord.core.evaluated[i].association_key &&
+            !boundary_coord.core.evaluated_horizon[i].validity_ms);
 }
 static void seed_boundary(struct usteer_local_node *ln,struct usteer_local_node *target)
 {
@@ -360,7 +360,7 @@ static void seed_boundary(struct usteer_local_node *ln,struct usteer_local_node 
         assert(obs_coord_publish(&boundary_coord,boundary_session,2,now)==OBS_SNAP_OK);
     }
     assert(result.status==OBS_DEC_WOULD_CONSIDER &&
-        boundary_coord.history.used==2 && boundary_coord.snapshot.snapshot.ready);
+        boundary_coord.core.history.used==2 && boundary_coord.core.snapshot.snapshot.ready);
     boundary_armed=true;
 }
 static void boundary_erased(unsigned int before)
@@ -368,7 +368,7 @@ static void boundary_erased(unsigned int before)
     struct obs_page_request q={0};
     struct obs_page page;
     assert(!boundary_armed && boundary_calls==before+1);
-    assert(obs_coord_read(&boundary_coord,&q,boundary_coord.last_now,true,&page)==OBS_SNAP_UNAVAILABLE);
+    assert(obs_coord_read(&boundary_coord,&q,boundary_coord.core.last_now,true,&page)==OBS_SNAP_UNAVAILABLE);
     assert(!page.count && !page.instance);
 }
 static void boundary_fixture(void)
@@ -401,7 +401,7 @@ static void boundary_fixture(void)
     begin(ln); call(peer,"data"); call(peer,"finish_ok");
     seed_boundary(ln,target); before=boundary_calls;
     assert(!usteer_config_apply(NULL,false,true));
-    assert(boundary_armed && boundary_calls==before && boundary_coord.snapshot.snapshot.ready);
+    assert(boundary_armed && boundary_calls==before && boundary_coord.core.snapshot.snapshot.ready);
     assert(!usteer_config_apply(NULL,false,false));
     boundary_erased(before);
     puts("PASS fixture actual accepted config revokes synthetic coordinator, validate-only preserves");
