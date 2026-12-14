@@ -6,6 +6,7 @@
 #include "../observer/r24_input.h"
 #include "../observer/history.h"
 #include "../observer/coordinator.h"
+#include "observer_lease_boundary_fixture.h"
 #include <unistd.h>
 static bool lease_record(struct obs_completed_pool *, const struct obs_req_stage *,
     struct obs_completed_fence, uint64_t, const struct obs_life_entry *);
@@ -383,10 +384,26 @@ static void boundary_fixture(void)
     usteer_telemetry_context_changed(&target->node);
     uint32_t peer=ln->obj_id;
     begin(ln); call(peer,"data"); call(peer,"finish_ok");
+    /* Stable prior AP capture, then actual get_clients start with no
+     * intervening DATA or STATUS. The lease must be revoked NOW. */
+    struct obs_completed_ap pending_cap;
+    assert(completed(ln,&pending_cap));
+    uint64_t old_epoch=epoch(ln), old_revision=obs_daemon_revision();
+    obs_test_lease_seed();
+    begin(ln);
+    assert(!completed(ln,&pending_cap) && epoch(ln)==old_epoch &&
+        obs_daemon_revision()==old_revision);
+    obs_test_lease_check(OBS_DAEMON_BOUNDARY_PENDING,ln->node.observer_id,false,true);
+    puts("PASS actual get_clients pending drops prior capture and revokes both synthetic lease domains before DATA without epoch churn");
+    call(peer,"data"); call(peer,"finish_ok");
+    assert(epoch(ln)==old_epoch);
     seed_boundary(ln,target);
+    obs_test_lease_seed();
     unsigned int before=boundary_calls;
     usteer_sta_disconnected(entry(ln));
     boundary_erased(before);
+    obs_test_lease_check(OBS_DAEMON_BOUNDARY_REVOKE,0,false,true);
+    puts("PASS actual association revision revokes qualified lease owner");
     puts("PASS fixture actual disconnect revision synchronously revokes qualified synthetic coordinator");
     begin(ln); call(peer,"data"); call(peer,"finish_ok");
     seed_boundary(ln,target); before=boundary_calls;
@@ -400,10 +417,14 @@ static void boundary_fixture(void)
     puts("PASS fixture actual malformed DATA/STATUS boundary revokes synthetic coordinator");
     begin(ln); call(peer,"data"); call(peer,"finish_ok");
     seed_boundary(ln,target); before=boundary_calls;
+    obs_test_lease_seed();
     assert(!usteer_config_apply(NULL,false,true));
+    obs_test_lease_assert_live();
     assert(boundary_armed && boundary_calls==before && boundary_coord.core.snapshot.snapshot.ready);
     assert(!usteer_config_apply(NULL,false,false));
     boundary_erased(before);
+    obs_test_lease_check(OBS_DAEMON_BOUNDARY_REVOKE,0,false,true);
+    puts("PASS actual validate-only preserves lease state; accepted configuration revokes both domains");
     puts("PASS fixture actual accepted config revokes synthetic coordinator, validate-only preserves");
     begin(ln); call(peer,"data"); call(peer,"finish_ok");
     seed_boundary(ln,target); before=boundary_calls;
@@ -425,9 +446,13 @@ static void terminal_boundary_fixture(bool fault)
     usteer_telemetry_context_changed(&target->node);
     begin(a); call(a->obj_id,"data"); call(a->obj_id,"finish_ok");
     seed_boundary(a,target);
+    obs_test_lease_seed();
     unsigned int before=boundary_calls;
     if(fault) obs_daemon_fault(); else obs_daemon_stop();
     boundary_erased(before);
+    obs_test_lease_check(OBS_DAEMON_BOUNDARY_TERMINAL,0,true,true);
+    puts(fault?"PASS actual daemon fault terminally clears lease owner":
+        "PASS actual daemon stop terminally clears lease owner");
     assert(!obs_daemon_ready() && !obs_daemon_session() && !obs_daemon_revision());
     struct obs_completed_ap cap;
     assert(!completed(a,&cap));
@@ -706,7 +731,7 @@ static void capture_both(void)
     assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));
 }
 static bool transport_loss_seen, pending_flush_seen;
-static uint64_t before_flush_serial;
+static uint64_t before_flush_serial,before_flush_ap;
 static unsigned int before_flush_boundary;
 static void pending_flush(struct ubus_request *req,int ret)
 {
@@ -722,6 +747,7 @@ static void pending_flush(struct ubus_request *req,int ret)
     assert(!obs_req_cancel(&observer_requests,ln->node.observer_id));
     assert(observer_mapping.blocked && !observer_mapping.bound && !obs_daemon_scope_mapped());
     boundary_erased(before_flush_boundary);
+    obs_test_lease_check(OBS_DAEMON_BOUNDARY_PENDING,before_flush_ap,false,false);
     pending_flush_seen=true;
     puts("PASS actual pending EOF flush error revokes mapping and epoch without minting capture before loss callback");
     puts("PASS actual pending EOF revokes qualified synthetic coordinator inside terminal error callback");
@@ -744,6 +770,8 @@ static void previous_loss(struct ubus_context *ctx)
     assert(!obs_daemon_start(72));
     assert(pending_flush_seen && observer_mapping.blocked && !observer_mapping.bound);
     boundary_erased(before_flush_boundary);
+    obs_test_lease_check(OBS_DAEMON_BOUNDARY_PENDING,before_flush_ap,true,true);
+    puts("PASS actual broker EOF terminally stops previously revoked lease owner before delegated loss callback");
     transport_loss_seen=true;
     uloop_end(); /* fixture's original legacy-equivalent loss callback */
 }
@@ -764,8 +792,11 @@ static void transport_fixture(void)
     assert(completed(ln,&cap) && cap.count==1 && epoch(ln) && obs_daemon_scope_mapped());
     before_flush_serial=observer_completed.serial;
     seed_boundary(ln,NULL);
+    obs_test_lease_seed();
+    before_flush_ap=ln->node.observer_id;
     before_flush_boundary=boundary_calls;
     begin(ln); call(ln->obj_id,"data");
+    obs_test_lease_check(OBS_DAEMON_BOUNDARY_PENDING,before_flush_ap,false,false);
     assert(!completed(ln,&cap) && epoch(ln) && obs_daemon_scope_mapped());
     ln->req.complete_cb=pending_flush;
     puts("LOSS_READY");

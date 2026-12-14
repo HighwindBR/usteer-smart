@@ -1,0 +1,72 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#include "observer_lease_boundary_fixture.h"
+#define OBS_TEST_LEASE_SESSION UINT64_C(9001)
+#include "observer_lease_replay_fixture.h"
+
+static bool armed;
+static unsigned int calls;
+static enum obs_daemon_boundary_kind first_kind;
+static uint64_t first_ap,proof_before,evaluation_before;
+
+void obs_test_lease_seed(void)
+{
+    assert(!armed);
+    first();
+    struct obs_decision dec={0};
+    for(uint64_t id=1;id<=7;++id) {
+        if(id==5) { record(0,4100); record(1,4200); assert(direct(4201)==OBS_REG_CHANGED); }
+        if(id==7) { record(0,6400); record(1,6500); assert(direct(6501)==OBS_REG_CHANGED); }
+        dec=fixture_evaluate(id*1000,id);
+    }
+    assert(dec.status==OBS_DEC_WOULD_CONSIDER && dec.sustained_ms==4000 &&
+        owner.core.history.used==2 && owner.core.snapshot.snapshot.ready);
+    fixture_cursor(7000);
+    saved=owner;
+    proof_before=g.generation; evaluation_before=g.evaluation_generation;
+    calls=0; first_ap=0; armed=true;
+}
+void obs_test_lease_assert_live(void)
+{
+    assert(armed && !calls && !memcmp(&owner,&saved,sizeof(owner)));
+}
+void obs_fixture_lease_boundary(enum obs_daemon_boundary_kind kind,uint64_t ap)
+{
+    if(!armed) return;
+    if(!calls) { first_kind=kind; first_ap=ap; }
+    ++calls;
+    if(g.stopped) return;
+    /* Deterministic independent fixture clock, never relabel a real RF
+     * sample. Real pending is a loss notification, not a new proof. */
+    uint64_t now=g.last_now+1;
+    bool was_ready=g.ready;
+    if(kind==OBS_DAEMON_BOUNDARY_PENDING) {
+        assert(ap);
+        /* No current proof sources may be offered at this boundary.
+         * The actual AP capture has already been dropped by local_node. */
+        assert(obs_lease_coord_tick(&owner,writer(),now,NULL)==OBS_REG_UNAVAILABLE);
+    } else if(kind==OBS_DAEMON_BOUNDARY_REVOKE) {
+        assert(!ap);
+        assert(obs_lease_coord_invalidate(&owner,writer(),now)==
+            (was_ready?OBS_REG_CHANGED:OBS_REG_UNAVAILABLE));
+    } else {
+        assert(kind==OBS_DAEMON_BOUNDARY_TERMINAL && !ap);
+        assert(obs_lease_coord_stop(&owner,writer(),now)==OBS_REG_UNAVAILABLE);
+    }
+    cleared();
+    assert(!g.ready && !g.active.proof.lease_id);
+}
+void obs_test_lease_check(enum obs_daemon_boundary_kind kind,uint64_t ap,
+    bool terminal,bool finish)
+{
+    static const struct obs_page empty={0};
+    struct obs_page page;
+    assert(armed && calls && first_kind==kind && first_ap==ap);
+    cleared();
+    assert(!g.ready && g.stopped==terminal && owner.core.stopped==terminal);
+    if(kind!=OBS_DAEMON_BOUNDARY_TERMINAL)
+        assert(g.generation==proof_before+1 && g.evaluation_generation==evaluation_before+1);
+    assert(obs_lease_coord_read(&owner,writer(),&cursor,g.last_now,&src,true,&page)==OBS_SNAP_UNAVAILABLE);
+    assert(!memcmp(&page,&empty,sizeof(page)));
+    if(!terminal) assert(tick(g.last_now)==OBS_REG_UNAVAILABLE);
+    if(finish) armed=false;
+}

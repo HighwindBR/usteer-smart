@@ -5,6 +5,7 @@ on:
     paths:
       - 'observer/**'
       - 'tests/observer_*.c'
+      - 'tests/observer_lease_replay_fixture.h'
       - '.github/workflows/w6x-observer.yml'
 permissions:
   contents: read

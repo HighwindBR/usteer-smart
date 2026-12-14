@@ -102,8 +102,9 @@ cc "${flags[@]}" -no-pie "$repo/tests/observer_scope.c" "$repo/observer/scope.c"
     "$repo/observer/discovery.c" -o "$work/observer-scope"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-scope"
 # Real asynchronous get_clients fixture (same private broker).
-cc "${flags[@]}" -DUSTEER_OBSERVER_BOUNDARY_FIXTURE=1 -no-pie "$repo/tests/observer_async_callback.c" "$work/coverage-main.o" "${sources[@]}" \
+cc "${flags[@]}" -DUSTEER_OBSERVER_BOUNDARY_FIXTURE=1 -no-pie "$repo/tests/observer_async_callback.c" "$repo/tests/observer_lease_boundary.c" "$work/coverage-main.o" "${sources[@]}" \
     "$repo/observer/continuity.c" "$repo/observer/history.c" "$repo/observer/coordinator.c" \
+    "$repo/observer/assembly.c" "$repo/observer/lease_gate.c" "$repo/observer/lease_coordinator.c" \
     "$repo/observer/registry.c" "$repo/observer/candidates.c" "$repo/observer/decision.c" \
     "$repo/observer/snapshot.c" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-async-callback"

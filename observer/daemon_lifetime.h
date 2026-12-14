@@ -19,6 +19,16 @@ bool obs_daemon_scope_mapped(void);
 bool obs_daemon_collection_ready(uint64_t ap);
 /* Synchronous local revocation after a known boundary; never grants trust. */
 void obs_daemon_scope_boundary(void);
+/* Lab-only boundary observations. No continuity grant or new RPC.
+ * PENDING is emitted immediately after dropping the prior completed AP
+ * capture, before invoking the existing get_clients request. Unlike a
+ * global gap it must not alter existing epoch/revision or legacy outcome.
+ * The current lease owner is wired only in the independent test sink. */
+enum obs_daemon_boundary_kind {
+    OBS_DAEMON_BOUNDARY_PENDING, OBS_DAEMON_BOUNDARY_REVOKE,
+    OBS_DAEMON_BOUNDARY_TERMINAL
+};
+void obs_daemon_capture_pending(uint64_t ap);
 /* Accepted configuration generation boundary, not validate-only. */
 void obs_daemon_config_changed(void);
 struct ubus_context;

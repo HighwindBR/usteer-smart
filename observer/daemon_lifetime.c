@@ -10,10 +10,19 @@
  * It does not provide authority, schedule work, or retain a daemon pointer. */
 #ifdef USTEER_OBSERVER_BOUNDARY_FIXTURE
 extern void obs_fixture_boundary(void);
+extern void obs_fixture_lease_boundary(enum obs_daemon_boundary_kind kind,uint64_t ap);
 #define FIXTURE_BOUNDARY() obs_fixture_boundary()
+#define LEASE_BOUNDARY(kind,ap) obs_fixture_lease_boundary((kind),(ap))
 #else
 #define FIXTURE_BOUNDARY() ((void)0)
+#define LEASE_BOUNDARY(kind,ap) ((void)(ap))
 #endif
+
+void obs_daemon_capture_pending(uint64_t ap)
+{
+    if (obs_daemon_ready())
+        LEASE_BOUNDARY(OBS_DAEMON_BOUNDARY_PENDING,ap);
+}
 
 static struct obs_lifetime life;
 static uint64_t revision, gap_token;
@@ -59,6 +68,7 @@ void obs_daemon_fault(void)
         memset(uplink,0,sizeof(uplink));
         memset(downlink,0,sizeof(downlink));
         obs_daemon_scope_boundary();
+        LEASE_BOUNDARY(OBS_DAEMON_BOUNDARY_TERMINAL,0);
         FIXTURE_BOUNDARY();
     }
 }
@@ -68,6 +78,7 @@ void obs_daemon_config_changed(void)
     obs_daemon_scope_boundary();
     memset(uplink,0,sizeof(uplink));
     memset(downlink,0,sizeof(downlink));
+    LEASE_BOUNDARY(OBS_DAEMON_BOUNDARY_REVOKE,0);
     FIXTURE_BOUNDARY();
 }
 static void advance(void)
@@ -81,6 +92,7 @@ static void advance(void)
         /* Every previous downlink record is revision-fenced anyway.
          * Erase synchronously; do not retain stale report identifiers. */
         memset(downlink,0,sizeof(downlink));
+        LEASE_BOUNDARY(OBS_DAEMON_BOUNDARY_REVOKE,0);
         FIXTURE_BOUNDARY();
     }
 }
@@ -105,6 +117,7 @@ void obs_daemon_stop(void)
     memset(life.entries, 0, sizeof(life.entries));
     memset(uplink,0,sizeof(uplink));
     memset(downlink,0,sizeof(downlink));
+    LEASE_BOUNDARY(OBS_DAEMON_BOUNDARY_TERMINAL,0);
     FIXTURE_BOUNDARY();
     /* Keep session and high watermark; this process cannot re-enable. */
 }

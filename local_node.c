@@ -1056,6 +1056,7 @@ usteer_local_node_state_next(struct uloop_timeout *timeout)
 		;
 		uint64_t issued_ms = obs_daemon_ready() ? observer_now() : 0;
 		obs_completed_drop(&observer_completed, ln->node.observer_id);
+		obs_daemon_capture_pending(ln->node.observer_id);
 #endif
 		ret = ubus_invoke_async(ubus_ctx, ln->obj_id, "get_clients", b.head, &ln->req);
 		ln->req.data_cb = usteer_local_node_list_cb;
