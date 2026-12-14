@@ -41,6 +41,8 @@ with log.open("w") as output:
                                          ("topology-server", "overlap-client"),
                                          ("topology-server", "report-client"),
                                          ("topology-server", "boundary-client"),
+                                         ("topology-server", "fault-client"),
+                                         ("topology-server", "stop-client"),
                                          ("topology-server", "scope-extra"),
                                          ("topology-server", "scope-missing"),
                                          ("topology-server", "scope-disabled"),

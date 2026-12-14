@@ -319,7 +319,11 @@ static void seed_boundary(struct usteer_local_node *ln,struct usteer_local_node 
     ++boundary_session; /* new independent synthetic replay session */
     assert(obs_coord_init(&boundary_coord,boundary_session,0)==OBS_REG_OK);
     struct obs_ap receiver={ln->node.observer_id,ln->node.telemetry_context,2462};
-    struct obs_ap alternative={target->node.observer_id,target->node.telemetry_context,5745};
+    /* The transport-loss fixture has one real local AP. In that case
+     * the alternative is entirely synthetic, never inserted in the daemon. */
+    struct obs_ap alternative=target?
+        (struct obs_ap){target->node.observer_id,target->node.telemetry_context,5745}:
+        (struct obs_ap){UINT64_MAX,1,5745};
     struct obs_census c={.session=boundary_session,.generation=1,.topology_complete=true,
         .ap_count=2,.client_count=1,
         .aps={{.ap=receiver,.scope_id=12,.associated=1,.settled=true,.complete=true},
@@ -407,6 +411,30 @@ static void boundary_fixture(void)
     boundary_erased(before);
     puts("PASS fixture actual AP removal revokes synthetic coordinator");
     usteer_free_node(ubus_ctx,ln);
+    assert(avl_is_empty(&local_nodes) && avl_is_empty(&stations));
+}
+static void terminal_boundary_fixture(bool fault)
+{
+    usteer_local_nodes_init(ubus_ctx);
+    struct usteer_local_node *a=avl_find_element(&local_nodes,obj.name,a,node.avl);
+    struct usteer_local_node *target=avl_find_element(&local_nodes,extra.name,target,node.avl);
+    assert(a && target);
+    uloop_timeout_cancel(&a->update); uloop_timeout_cancel(&target->update);
+    a->node.freq=2462; target->node.freq=5745;
+    usteer_telemetry_context_changed(&a->node);
+    usteer_telemetry_context_changed(&target->node);
+    begin(a); call(a->obj_id,"data"); call(a->obj_id,"finish_ok");
+    seed_boundary(a,target);
+    unsigned int before=boundary_calls;
+    if(fault) obs_daemon_fault(); else obs_daemon_stop();
+    boundary_erased(before);
+    assert(!obs_daemon_ready() && !obs_daemon_session() && !obs_daemon_revision());
+    struct obs_completed_ap cap;
+    assert(!completed(a,&cap));
+    assert(!obs_daemon_start(72));
+    puts(fault?"PASS fixture terminal fault revokes qualified synthetic coordinator":
+        "PASS fixture stop revokes qualified synthetic coordinator");
+    usteer_free_node(ubus_ctx,target); usteer_free_node(ubus_ctx,a);
     assert(avl_is_empty(&local_nodes) && avl_is_empty(&stations));
 }
 static bool added_seen;
@@ -679,6 +707,7 @@ static void capture_both(void)
 }
 static bool transport_loss_seen, pending_flush_seen;
 static uint64_t before_flush_serial;
+static unsigned int before_flush_boundary;
 static void pending_flush(struct ubus_request *req,int ret)
 {
     /* Observe the actual pinned libubus error callback before its
@@ -692,8 +721,10 @@ static void pending_flush(struct ubus_request *req,int ret)
     assert(observer_completed.serial==before_flush_serial);
     assert(!obs_req_cancel(&observer_requests,ln->node.observer_id));
     assert(observer_mapping.blocked && !observer_mapping.bound && !obs_daemon_scope_mapped());
+    boundary_erased(before_flush_boundary);
     pending_flush_seen=true;
     puts("PASS actual pending EOF flush error revokes mapping and epoch without minting capture before loss callback");
+    puts("PASS actual pending EOF revokes qualified synthetic coordinator inside terminal error callback");
 }
 static void previous_loss(struct ubus_context *ctx)
 {
@@ -712,6 +743,7 @@ static void previous_loss(struct ubus_context *ctx)
     }
     assert(!obs_daemon_start(72));
     assert(pending_flush_seen && observer_mapping.blocked && !observer_mapping.bound);
+    boundary_erased(before_flush_boundary);
     transport_loss_seen=true;
     uloop_end(); /* fixture's original legacy-equivalent loss callback */
 }
@@ -731,6 +763,8 @@ static void transport_fixture(void)
     struct obs_completed_ap cap;
     assert(completed(ln,&cap) && cap.count==1 && epoch(ln) && obs_daemon_scope_mapped());
     before_flush_serial=observer_completed.serial;
+    seed_boundary(ln,NULL);
+    before_flush_boundary=boundary_calls;
     begin(ln); call(ln->obj_id,"data");
     assert(!completed(ln,&cap) && epoch(ln) && obs_daemon_scope_mapped());
     ln->req.complete_cb=pending_flush;
@@ -847,6 +881,10 @@ int main(int argc, char **argv)
     }
     if (!strcmp(argv[1], "transport-client")) {
         transport_fixture();
+        goto cleanup;
+    }
+    if (!strcmp(argv[1],"fault-client") || !strcmp(argv[1],"stop-client")) {
+        terminal_boundary_fixture(!strcmp(argv[1],"fault-client"));
         goto cleanup;
     }
     if (!strcmp(argv[1], "boundary-client")) {
