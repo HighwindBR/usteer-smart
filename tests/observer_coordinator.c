@@ -99,6 +99,8 @@ static void erased(void)
     assert(!c.history.used && !memcmp(c.history.slots,empty,sizeof(empty)) &&
         !memcmp(c.decisions,zero,sizeof(zero)) &&
         !memcmp(c.evaluated,rows,sizeof(rows)) && !c.snapshot.snapshot.ready);
+    for(unsigned int i=0;i<OBS_REG_CLIENT_MAX;++i)
+        assert(!c.evaluated_horizon[i].at_ms && !c.evaluated_horizon[i].validity_ms);
 }
 static void no_page(uint64_t now)
 {
@@ -238,6 +240,53 @@ static void horizon(void)
     assert(obs_coord_read(&c,&q,10899,true,&page)==OBS_SNAP_OK);
     assert(obs_coord_read(&c,&q,10900,true,&page)==OBS_SNAP_EXPIRED);
 }
+static void continuity_horizon(void)
+{
+    seeded();
+    struct obs_inventory inv=v;
+    inv.now_ms=inv.captured_ms=10001;
+    inv.rows[0].capacity.observed_ms=10000;
+    inv.rows[0].capacity.ttl_ms=101;
+    assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK &&
+        decision.status==OBS_DEC_WOULD_CONSIDER &&
+        c.evaluated_horizon[0].validity_ms==100);
+    /* New data does not renew the previous evaluation's horizon. */
+    point(v.current.receiver,10101,6,60); point(v.rows[0].ap,10101,6,76);
+    assert(c.evaluated_horizon[0].validity_ms==100);
+    inv.now_ms=inv.captured_ms=inv.rows[0].capacity.observed_ms=10101;
+    inv.rows[0].capacity.ttl_ms=5000;
+    assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK &&
+        decision.status==OBS_DEC_OBSERVE && decision.pairs==1 &&
+        !c.decisions[0].qualified);
+}
+static void max_clients(void)
+{
+    setup();
+    fresh(2000);
+    census.client_count=OBS_REG_CLIENT_MAX;
+    census.aps[0].associated=OBS_REG_CLIENT_MAX;
+    for(unsigned int i=0;i<census.client_count;++i)
+        census.clients[i]=(struct obs_census_client){.client=100u+i,
+            .entry_lifetime=200u+i,.epoch=1,.receiver=census.aps[0].ap};
+    assert(obs_coord_commit(&c,&census)==OBS_REG_CHANGED);
+    publish(2000);
+    assert(obs_coord_read(&c,&q,2000,true,&page)==OBS_SNAP_OK &&
+        page.total==OBS_REG_CLIENT_MAX);
+    /* Reordering identical current membership is not a new association. */
+    fresh(3000);
+    struct obs_census_client tmp=census.clients[0];
+    census.clients[0]=census.clients[census.client_count-1u];
+    census.clients[census.client_count-1u]=tmp;
+    uint64_t generation=c.registry.generation;
+    assert(obs_coord_commit(&c,&census)==OBS_REG_OK && c.registry.generation==generation);
+    publish(3000);
+    for(unsigned int i=0;i<OBS_REG_CLIENT_MAX;++i) assert(c.decisions[i].bound);
+    assert(obs_coord_read(&c,&q,3000,true,&page)==OBS_SNAP_OK &&
+        page.total==OBS_REG_CLIENT_MAX);
+    before=c;
+    assert(obs_coord_tick(&c,72,generation,1)==OBS_REG_RETRY);
+    assert(!memcmp(&c,&before,sizeof(c)));
+}
 int main(void)
 {
     changed(); puts("PASS coordinator changed census clears actual history/qualified decision/snapshot and fences stale writers/cursors");
@@ -247,6 +296,8 @@ int main(void)
     terminals(); puts("PASS coordinator stale clock writer isolated; current rollback and counter exhaustion terminally erase all stores");
     evaluated_only(); puts("PASS coordinator publishes only actual same-batch evaluations; no caller relabel or repeated renewal");
     horizon(); puts("PASS coordinator bounds publication by original RF suffix and capacity exclusion; exact expiry and immutable reads");
+    continuity_horizon(); puts("PASS coordinator expired evaluation horizon resets qualified dwell despite fresh same-generation evidence");
+    max_clients(); puts("PASS coordinator 32 current clients, stable membership reorder and wrong-session writer isolation");
     printf("PASS offline coordinator bytes=%zu\n",sizeof(c));
     return 0;
 }

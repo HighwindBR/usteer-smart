@@ -14,6 +14,9 @@ struct obs_coordinator {
     struct obs_decision_state decisions[OBS_REG_CLIENT_MAX];
     struct obs_snapshot_store snapshot;
     struct obs_publish_row evaluated[OBS_REG_CLIENT_MAX];
+    /* Independent from the pending publication cache: new collections
+     * cannot silently extend the last evaluated continuity horizon. */
+    struct { uint64_t at_ms,validity_ms; } evaluated_horizon[OBS_REG_CLIENT_MAX];
     uint64_t last_now, evaluation_floor_ms;
     enum obs_reg_status terminal;
     bool stopped;

@@ -19,6 +19,7 @@ static enum obs_reg_status stop(struct obs_coordinator *c,enum obs_reg_status re
     c->history.used=0; c->history.context_blocked=true;
     memset(c->decisions,0,sizeof(c->decisions));
     memset(c->evaluated,0,sizeof(c->evaluated));
+    memset(c->evaluated_horizon,0,sizeof(c->evaluated_horizon));
     memset(&c->snapshot.snapshot,0,sizeof(c->snapshot.snapshot));
     c->snapshot.fenced=true;
     if(reason==OBS_REG_CLOCK) {
@@ -39,6 +40,7 @@ static enum obs_reg_status boundary(struct obs_coordinator *c,uint64_t old,
         return stop(c,OBS_REG_CLOCK);
     memset(c->decisions,0,sizeof(c->decisions));
     memset(c->evaluated,0,sizeof(c->evaluated));
+    memset(c->evaluated_horizon,0,sizeof(c->evaluated_horizon));
     c->evaluation_floor_ms=now;
     return status;
 }
@@ -168,6 +170,15 @@ enum obs_reg_status obs_coord_evaluate(struct obs_coordinator *c,
     }
     if(!s) goto invalid;
     if(!discard_publication(c,v->generation,v->now_ms)) return c->terminal;
+    unsigned int slot=(unsigned int)(s-c->decisions);
+    /* Do not carry accumulated dwell across an interval where the
+     * previous evaluation's dependencies were no longer all fresh.
+     * A fresh observation at or after the deadline cannot prove that
+     * the intervening interval was continuously eligible. */
+    if(s->bound && (!c->evaluated_horizon[slot].validity_ms ||
+       v->now_ms<c->evaluated_horizon[slot].at_ms ||
+       v->now_ms-c->evaluated_horizon[slot].at_ms>=c->evaluated_horizon[slot].validity_ms))
+        memset(s,0,sizeof(*s));
     *out=obs_decide(s,&c->history,v,true);
     uint32_t candidate_freq=0;
     if(out->candidate_id) {
@@ -197,7 +208,9 @@ enum obs_reg_status obs_coord_evaluate(struct obs_coordinator *c,
             }
         }
     }
-    c->evaluated[(unsigned int)(s-c->decisions)]=(struct obs_publish_row){
+    c->evaluated_horizon[slot].at_ms=v->now_ms;
+    c->evaluated_horizon[slot].validity_ms=ttl;
+    c->evaluated[slot]=(struct obs_publish_row){
         .association_key=ctx.context.lifecycle,.context_generation=v->generation,
         .evaluation_ms=v->now_ms,.validity_ms=ttl,.decision=*out,
         .current_frequency=ctx.context.receiver.frequency_mhz,.candidate_frequency=candidate_freq};
