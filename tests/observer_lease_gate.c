@@ -231,6 +231,145 @@ static void direct_negative(void)
     assert(obs_lease_gate_invalidate(&g,71,2,301)==OBS_REG_OVERFLOW && g.stopped);
     unavailable();
 }
+/* Test-only single writer exercises the actual dependent stores; no
+ * production owner or live source may call the synthetic renewal API. */
+static struct obs_history history;
+static struct obs_decision_state decisions[2];
+static struct obs_snapshot_store snapshot;
+static struct obs_page_request cursor;
+static uint64_t previous_eval,previous_proof;
+static void fixture_sync(uint64_t now)
+{
+    if(g.generation!=previous_proof || g.stopped) {
+        assert(obs_snapshot_invalidate(&snapshot,previous_proof,now)==OBS_SNAP_OK);
+        previous_proof=g.generation;
+    }
+    if(g.evaluation_generation!=previous_eval || g.stopped) {
+        assert(!g.stopped);
+        assert(obs_history_begin(&history,71,g.evaluation_generation,now)==OBS_H_OK);
+        memset(decisions,0,sizeof(decisions));
+        previous_eval=g.evaluation_generation;
+    }
+}
+static void fixture_init(void)
+{
+    first();
+    memset(&history,0,sizeof(history));
+    memset(decisions,0,sizeof(decisions));
+    memset(&snapshot,0,sizeof(snapshot));
+    assert(obs_snapshot_init(&snapshot,71)==OBS_SNAP_OK);
+    assert(obs_history_begin(&history,71,g.evaluation_generation,301)==OBS_H_OK);
+    previous_eval=g.evaluation_generation; previous_proof=g.generation;
+}
+static struct obs_decision fixture_evaluate(uint64_t now,uint64_t rf_id)
+{
+    struct obs_publish pub={.context_generation=g.generation,.now_ms=now,.complete=true,.count=2};
+    struct obs_decision result={0};
+    for(unsigned int i=0;i<2;++i) {
+        struct obs_registered_context ctx;
+        assert(obs_lease_gate_evaluation_lookup(&g,71,g.generation,g.evaluation_generation,
+            300u+i,now,&src,&ctx)==OBS_REG_OK);
+        struct obs_ap target=g.active.census.aps[1u-i].ap;
+        struct obs_inventory inv={.current=ctx.context,.generation=ctx.generation,
+            .now_ms=now,.captured_ms=now,.ttl_ms=5000,.scope_id=ctx.scope_id,
+            .comparison_domain=11,.complete=true,.count=1,
+            .rows={{.ap=target,.scope_id=ctx.scope_id,.comparison_domain=11,
+                .local=OBS_FACT_YES,.capable=OBS_FACT_YES,
+                .capacity={.source=OBS_CAP_BOUND_REPLAY,.ap=target,.generation=ctx.generation,
+                    .scope_id=ctx.scope_id,.observed_ms=now,.ttl_ms=5000,
+                    .admission_limit=16,.busy_permille=200,.count_known=true,.busy_known=true}}}};
+        if(!i) {
+            struct obs_input x={.observed=ctx.context,.current=ctx.context,
+                .source=OBS_DOWNLINK_BEACON,.now_ms=now,.collected_ms=now,
+                .collection_ttl_ms=30000,.rf_ms=now,.rf_ttl_ms=30000,.rf_id=rf_id,
+                .present=true,.collection_time_present=true,.replay_verified=true,
+                .rf_time_present=true,.rcpi=60,.rsni=40,.rcpi_present=true,.rsni_present=true,
+                .compatible_report=true};
+            assert(now>=g.evaluation_floor_ms);
+            assert(obs_history_ingest(&history,ctx.generation,rf_id,&x)==OBS_H_OK);
+            x.current.target=x.observed.target=target; x.rcpi=76;
+            assert(obs_history_ingest(&history,ctx.generation,rf_id,&x)==OBS_H_OK);
+        }
+        struct obs_decision dec=obs_decide(&decisions[i],&history,&inv,true);
+        struct obs_comparison cmp=obs_compare_candidates(&history,&inv);
+        uint64_t validity=ctx.validity_ms;
+        if(cmp.validity_ms && cmp.validity_ms<validity) validity=cmp.validity_ms;
+        assert(validity);
+        pub.rows[i]=(struct obs_publish_row){.association_key=ctx.context.lifecycle,
+            .context_generation=g.generation,.evaluation_ms=now,.validity_ms=validity,
+            .decision=dec,.current_frequency=ctx.context.receiver.frequency_mhz,
+            .candidate_frequency=dec.candidate_id?target.frequency_mhz:0};
+        if(!i) result=dec;
+    }
+    assert(obs_snapshot_publish(&snapshot,&pub)==OBS_SNAP_OK);
+    return result;
+}
+static void fixture_cursor(uint64_t now)
+{
+    struct obs_page page;
+    struct obs_page_request q={.limit_present=true,.limit=1};
+    assert(obs_snapshot_read(&snapshot,&q,now,true,&page)==OBS_SNAP_OK && page.more);
+    cursor=(struct obs_page_request){.cursor_present=true,.instance=page.instance,
+        .generation=page.generation,.offset=page.next_offset};
+}
+static void liveness_pipeline(void)
+{
+    fixture_init();
+    /* RF points 1000,2000,3000,4000,5000,6000,7000: temporal gate at
+     * 3000, dwell reaches 4000 at 7000. Renew at 4201 and 6501.
+     * Synthetic model attests no observed loss between commits. */
+    struct obs_decision dec={0};
+    for(uint64_t id=1;id<=7;++id) {
+        uint64_t now=id*1000;
+        if(id==5) {
+            fixture_cursor(4000);
+            record(0,4100); record(1,4200);
+            assert(direct(4201)==OBS_REG_CHANGED);
+            fixture_sync(4201);
+            struct obs_page page;
+            assert(obs_snapshot_read(&snapshot,&cursor,4201,true,&page)==OBS_SNAP_RETRY);
+            assert(history.used==2 && decisions[0].pairs>0 && g.evaluation_generation==2);
+        }
+        if(id==7) {
+            record(0,6400); record(1,6500);
+            assert(direct(6501)==OBS_REG_CHANGED);
+            fixture_sync(6501);
+            assert(history.used==2 && g.evaluation_generation==2);
+        }
+        dec=fixture_evaluate(now,id);
+        if(id<7) assert(dec.status!=OBS_DEC_WOULD_CONSIDER);
+    }
+    assert(dec.status==OBS_DEC_WOULD_CONSIDER && dec.sustained_ms==4000);
+    fixture_cursor(7000);
+    obs_completed_drop(&p,c.members[0].fence.ap);
+    assert(tick(7100)==OBS_REG_UNAVAILABLE);
+    fixture_sync(7100);
+    assert(!history.used && !decisions[0].bound && !snapshot.snapshot.ready);
+    struct obs_page page;
+    assert(obs_snapshot_read(&snapshot,&cursor,7100,true,&page)==OBS_SNAP_RETRY);
+    record(0,7200); record(1,7300);
+    assert(direct(7301)==OBS_REG_CHANGED);
+    fixture_sync(7301);
+    dec=fixture_evaluate(7400,8);
+    assert(dec.status==OBS_DEC_OBSERVE && dec.pairs==0 && !decisions[0].qualified);
+}
+static void conservative_pipeline(void)
+{
+    fixture_init();
+    struct obs_decision dec={0};
+    for(uint64_t id=1;id<=7;++id) {
+        uint64_t now=id*1000;
+        if(id==5) {
+            record(0,4100); record(1,4200);
+            assert(commit(4201)==OBS_REG_CHANGED);
+            fixture_sync(4201);
+            assert(!history.used && !decisions[0].bound);
+        }
+        dec=fixture_evaluate(now,id);
+        assert(dec.status!=OBS_DEC_WOULD_CONSIDER);
+    }
+    assert(g.evaluation_generation==3 && dec.status==OBS_DEC_OBSERVE);
+}
 int main(void)
 {
     renewal(); puts("PASS lease gate revalidates original proof beyond discovery TTL without weakening strict Registry or renewing reads");
@@ -242,6 +381,8 @@ int main(void)
     boundary_floor(); puts("PASS lease gate revocation floor refuses a valid lease spanning the observed unavailable boundary");
     separate_generations(); puts("PASS synthetic direct proof renewal separates evaluation generation, observed pending resets both");
     direct_negative(); puts("PASS direct renewal resets on old expiry skipped proof revision or membership change; exhaustion stops");
+    liveness_pipeline(); puts("PASS synthetic uninterrupted proof renewal permits actual 6000ms RF qualification; observed gap erases history decision and cursor");
+    conservative_pipeline(); puts("PASS conservative renewal resets actual pipeline and prevents qualification in same replay");
     printf("PASS offline lease gate bytes=%zu\n",sizeof(g));
     return 0;
 }
