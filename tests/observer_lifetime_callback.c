@@ -122,6 +122,19 @@ static void downlink_fixture(struct ubus_context *ctx)
     run_rows(ln,1,false,false,true);
     assert(!obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&b));
     puts("PASS actual pre-association reception and context gap never gain a retrospective binding");
+    /* Ambiguous target identities are not accepted even if the legacy
+     * report path selects an object. Context transition precedes mutation. */
+    usteer_telemetry_context_changed(&target->node);
+    memcpy(target->node.bssid,receiver_bssid,6);
+    run_rows(ln,1,false,false,true);
+    usteer_update_time(); lm.value[REPORT_DIALOG_TOKEN]++;
+    assert(usteer_telemetry_add(si->sta,&ln->node,&ln->node,MEAS_SOURCE_LINK,98,39,current_time,&lm)==lr);
+    assert(!obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&b));
+    usteer_telemetry_context_changed(&target->node);
+    memcpy(target->node.bssid,target_bssid,6);
+    run_rows(ln,1,false,false,true);
+    assert(!obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&b));
+    puts("PASS duplicate local BSSID refuses downlink provenance and later uniqueness does not relabel");
     usteer_free_node(ctx,target); usteer_free_node(ctx,ln);
     assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));
     obs_daemon_coverage_set(false); obs_daemon_stop();

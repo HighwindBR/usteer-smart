@@ -15,6 +15,8 @@ void obs_daemon_coverage_set(bool enabled);
 /* Lab-only expected membership mapping; never grants continuity authority. */
 bool obs_daemon_scope_configure(const char *text);
 bool obs_daemon_scope_mapped(void);
+/* No accepted signal/report provenance while reconciliation is in flight. */
+bool obs_daemon_collection_ready(uint64_t ap);
 /* Synchronous local revocation after a known boundary; never grants trust. */
 void obs_daemon_scope_boundary(void);
 struct ubus_context;

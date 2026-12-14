@@ -223,6 +223,7 @@ static bool uplink_context(const struct sta_info *si, const struct obs_life_entr
     return obs_daemon_ready() && si && si->node && si->sta &&
         si->node->type==NODE_TYPE_LOCAL && !si->node->disabled &&
         si->connected==STA_CONNECTED && e->id && e->epoch &&
+        obs_daemon_collection_ready(e->ap) &&
         e->id==si->observer_id && e->ap==si->node->observer_id &&
         e->client==si->sta->observer_id && si->node->telemetry_context &&
         si->node->telemetry_context!=UINT64_MAX && si->node->freq>0;

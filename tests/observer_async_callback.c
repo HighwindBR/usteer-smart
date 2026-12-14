@@ -549,6 +549,39 @@ int main(int argc, char **argv)
     assert(epoch(ln) == first_epoch); /* unchanged observation, no epoch churn */
     assert(completed(ln,&cap) && cap.capture_id>first_capture && cap.rows[0].epoch==first_epoch);
     puts("PASS actual completed AP token minted only at terminal, original receipt and pending/expiry fences");
+    /* Old epoch remains nonzero while new DATA is staged, so connected
+     * marker alone must not authorize a new collection. */
+    const uint8_t test_bssid[6]={2,0,0,0,1,1};
+    memcpy(ln->node.bssid,test_bssid,6);
+    struct sta_info *si=entry(ln);
+    struct obs_uplink_capture up;
+    struct obs_downlink_capture down;
+    struct usteer_report_metadata lm={.present=1u<<REPORT_DIALOG_TOKEN};
+    lm.value[REPORT_DIALOG_TOKEN]=1;
+    usteer_update_time(); usteer_sta_info_update(si,-65,true);
+    assert(obs_daemon_uplink_read(si,observer_now(),&up));
+    struct usteer_measurement_report *mr=usteer_telemetry_add(si->sta,&ln->node,&ln->node,
+        MEAS_SOURCE_LINK,99,40,current_time,&lm);
+    assert(mr && obs_daemon_downlink_read(mr,MEAS_SOURCE_LINK,observer_now(),&down));
+    uint64_t up_id=up.capture_id, down_id=down.capture_id;
+    begin(ln); call(id,"data");
+    assert(epoch(ln)==first_epoch && si->connected==STA_CONNECTED);
+    assert(!obs_daemon_uplink_read(si,observer_now(),&up) &&
+        !obs_daemon_downlink_read(mr,MEAS_SOURCE_LINK,observer_now(),&down));
+    usteer_update_time(); usteer_sta_info_update(si,-66,true);
+    lm.value[REPORT_DIALOG_TOKEN]++;
+    assert(usteer_telemetry_add(si->sta,&ln->node,&ln->node,MEAS_SOURCE_LINK,98,40,current_time,&lm)==mr);
+    assert(!obs_daemon_uplink_read(si,observer_now(),&up) &&
+        !obs_daemon_downlink_read(mr,MEAS_SOURCE_LINK,observer_now(),&down));
+    call(id,"finish_ok");
+    assert(epoch(ln)==first_epoch && !obs_daemon_uplink_read(si,observer_now(),&up) &&
+        !obs_daemon_downlink_read(mr,MEAS_SOURCE_LINK,observer_now(),&down));
+    usteer_update_time(); usteer_sta_info_update(si,-67,true);
+    lm.value[REPORT_DIALOG_TOKEN]++;
+    assert(usteer_telemetry_add(si->sta,&ln->node,&ln->node,MEAS_SOURCE_LINK,97,40,current_time,&lm)==mr);
+    assert(obs_daemon_uplink_read(si,observer_now(),&up) && up.capture_id>up_id &&
+        obs_daemon_downlink_read(mr,MEAS_SOURCE_LINK,observer_now(),&down) && down.capture_id>down_id);
+    puts("PASS actual staged DATA with old epoch refuses new uplink/downlink bindings until terminal; no retrofit");
     begin(ln);
     call(id, "finish_ok");
     assert(!epoch(ln) && ln->node.n_assoc == 1);

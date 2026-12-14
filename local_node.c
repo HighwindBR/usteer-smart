@@ -47,6 +47,17 @@ static struct obs_discovery observer_discovery;
 static struct obs_completed_pool observer_completed;
 static struct obs_scope_config observer_expected;
 static struct obs_scope_mapping observer_mapping;
+bool obs_daemon_collection_ready(uint64_t ap)
+{
+	if (!ap || !obs_daemon_ready() || !observer_coverage.enabled ||
+	    observer_coverage.active || observer_requests.blocked)
+		return false;
+	for (unsigned int i=0;i<OBS_LIFE_AP_MAX;++i)
+		if (observer_requests.slots[i].ticket &&
+		    observer_requests.slots[i].binding.ap==ap)
+			return false;
+	return true;
+}
 bool obs_daemon_scope_configure(const char *text)
 {
 	if (obs_daemon_ready()) return false;
