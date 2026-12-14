@@ -108,6 +108,13 @@ static bool context_valid(const struct obs_coordinator *c,const struct obs_conte
         same_ap(x->receiver,out->context.receiver) &&
         target_in_scope(c,x->target,out->scope_id);
 }
+static bool discard_publication(struct obs_coordinator *c,uint64_t generation,uint64_t now)
+{
+    if(!c->snapshot.snapshot.ready) return true;
+    if(obs_snapshot_discard(&c->snapshot,generation,now)==OBS_SNAP_OK) return true;
+    (void)stop(c,OBS_REG_OVERFLOW);
+    return false;
+}
 enum obs_history_status obs_coord_ingest(struct obs_coordinator *c,
     uint64_t generation,uint64_t capture_id,const struct obs_input *in)
 {
@@ -124,8 +131,12 @@ enum obs_history_status obs_coord_ingest(struct obs_coordinator *c,
         return OBS_H_INVALID;
     }
     enum obs_history_status hr=obs_history_ingest(&c->history,generation,capture_id,in);
-    if(hr==OBS_H_OK || hr==OBS_H_COLLECTION_ONLY)
+    /* DUPLICATE can mean a new collection with repeated RF identity.
+     * Conservatively revoke even an exact repeated capture; never renew. */
+    if(hr==OBS_H_OK || hr==OBS_H_COLLECTION_ONLY || hr==OBS_H_DUPLICATE) {
         memset(c->evaluated,0,sizeof(c->evaluated));
+        if(!discard_publication(c,generation,in->now_ms)) return OBS_H_GENERATION;
+    }
     if(hr==OBS_H_INVALID || hr==OBS_H_CLOCK || hr==OBS_H_FULL || c->history.context_blocked) {
         /* Contradictory accepted evidence must not leave a public result
          * based on the previous history. Conservative global revocation. */
@@ -156,6 +167,7 @@ enum obs_reg_status obs_coord_evaluate(struct obs_coordinator *c,
         if(!x->bound && !s) s=x;
     }
     if(!s) goto invalid;
+    if(!discard_publication(c,v->generation,v->now_ms)) return c->terminal;
     *out=obs_decide(s,&c->history,v,true);
     uint32_t candidate_freq=0;
     if(out->candidate_id) {
@@ -166,9 +178,25 @@ enum obs_reg_status obs_coord_evaluate(struct obs_coordinator *c,
     uint64_t ttl=v->ttl_ms-(v->now_ms-v->captured_ms);
     if(ttl>ctx.validity_ms) ttl=ctx.validity_ms;
     if(ttl>OBS_SNAPSHOT_TTL_MS) ttl=OBS_SNAPSHOT_TTL_MS;
-    /* Offline comparison is valid only in this exact millisecond batch
-     * until the complete RF/capacity dependency TTL contract is audited. */
-    if(out->candidate_id && ttl>1) ttl=1;
+    /* Recompute the pure comparison at the same immutable history/time.
+     * Include every candidate (including capacity-based exclusions), not
+     * merely the winner. No read-time renewal. */
+    struct obs_comparison cmp=obs_compare_candidates(&c->history,v);
+    if(!cmp.validity_ms) ttl=1;
+    else if(cmp.validity_ms<ttl) ttl=cmp.validity_ms;
+    if(out->candidate_id) {
+        if(cmp.status!=OBS_COMPARE_COMPARABLE || cmp.best_id!=out->candidate_id) goto invalid;
+        for(unsigned int i=0;i<cmp.count;++i) {
+            const struct obs_candidate_result *row=&cmp.rows[i];
+            if(row->status!=OBS_CAND_COMPARABLE) continue;
+            const struct obs_history_summary *streams[]={&row->reference,&row->target};
+            for(unsigned int j=0;j<2;++j) {
+                uint64_t age=streams[j]->newest_rf_age_ms;
+                if(age<OBS_PAIR_GAP_MS && OBS_PAIR_GAP_MS-age<ttl)
+                    ttl=OBS_PAIR_GAP_MS-age;
+            }
+        }
+    }
     c->evaluated[(unsigned int)(s-c->decisions)]=(struct obs_publish_row){
         .association_key=ctx.context.lifecycle,.context_generation=v->generation,
         .evaluation_ms=v->now_ms,.validity_ms=ttl,.decision=*out,

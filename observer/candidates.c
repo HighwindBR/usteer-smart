@@ -17,6 +17,22 @@ static bool fresh(uint64_t now, uint64_t then, uint64_t ttl, uint64_t cap)
     return ttl && now >= then && now-then < ttl && now-then < cap;
 }
 
+/* A zero remaining lifetime is already unavailable and cannot become
+ * fresh by passage of monotonic time alone. No deadline addition/overflow. */
+static void cap_remaining(uint64_t *ttl,uint64_t remaining)
+{
+    if(remaining && remaining<*ttl) *ttl=remaining;
+}
+static uint64_t remaining(uint64_t now,uint64_t then,uint64_t ttl,uint64_t cap)
+{
+    if(!fresh(now,then,ttl,cap)) return 0;
+    return (ttl<cap?ttl:cap)-(now-then);
+}
+static void cap_history(uint64_t *ttl,const struct obs_history_summary *s)
+{
+    cap_remaining(ttl,s->collection_validity_ms);
+    cap_remaining(ttl,s->window_validity_ms);
+}
 static bool fact_valid(enum obs_fact fact)
 {
     return fact == OBS_FACT_NO || fact == OBS_FACT_YES ||
@@ -91,7 +107,7 @@ static bool comparable_windows(const struct obs_history_summary *a,
 
 static struct obs_candidate_result compare_one(const struct obs_history *h,
     const struct obs_inventory *v, const struct obs_candidate *c,
-    bool ref_valid, const struct obs_history_summary *ref)
+    bool ref_valid, const struct obs_history_summary *ref,uint64_t *ttl)
 {
     struct obs_candidate_result o={ .ap=c->ap };
     struct obs_history_summary target;
@@ -132,6 +148,7 @@ static struct obs_candidate_result compare_one(const struct obs_history *h,
         o.reasons=OBS_CMP_CAPACITY;
         return o;
     }
+    cap_remaining(ttl,remaining(v->now_ms,cap->observed_ms,cap->ttl_ms,OBS_CAPACITY_MAX_AGE_MS));
     if (cap->associated>=cap->admission_limit ||
         cap->busy_permille>=OBS_BUSY_LIMIT_PERMILLE) {
         o.status=OBS_CAND_EXCLUDED;
@@ -147,6 +164,7 @@ static struct obs_candidate_result compare_one(const struct obs_history *h,
         o.reasons|=OBS_CMP_REFERENCE_RF;
     if (!read_rf(h,v,c->ap,&target))
         o.reasons|=OBS_CMP_TARGET_RF;
+    cap_history(ttl,&target);
     if (o.reasons)
         return o;
     if (!comparable_windows(ref,&target)) {
@@ -182,6 +200,7 @@ struct obs_comparison obs_compare_candidates(const struct obs_history *h,
         o.reasons=OBS_CMP_INVENTORY_AGE;
         return o;
     }
+    o.validity_ms=remaining(v->now_ms,v->captured_ms,v->ttl_ms,OBS_INVENTORY_MAX_AGE_MS);
     if (!v->complete)
         o.reasons|=OBS_CMP_COVERAGE;
     if (h->rejected_capacity)
@@ -210,9 +229,10 @@ struct obs_comparison obs_compare_candidates(const struct obs_history *h,
         }
     }
     ref_valid=read_rf(h,v,v->current.receiver,&ref);
+    cap_history(&o.validity_ms,&ref);
     o.count=v->count;
     for (i=0;i<v->count;++i) {
-        struct obs_candidate_result c=compare_one(h,v,&v->rows[order[i]],ref_valid,&ref);
+        struct obs_candidate_result c=compare_one(h,v,&v->rows[order[i]],ref_valid,&ref,&o.validity_ms);
         o.rows[i]=c;
         if (c.status==OBS_CAND_UNKNOWN) {
             ++o.unknown_count;

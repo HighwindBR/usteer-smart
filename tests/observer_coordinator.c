@@ -185,9 +185,10 @@ static void evaluated_only(void)
     assert(obs_coord_publish(&c,71,2,10000)==OBS_SNAP_RETRY);
     assert(!memcmp(&c,&before,sizeof(c)));
     assert(obs_coord_publish(&c,71,2,10001)==OBS_SNAP_UNAVAILABLE);
-    assert(obs_coord_read(&c,&q,10001,true,&page)==OBS_SNAP_EXPIRED);
+    assert(obs_coord_read(&c,&q,10001,true,&page)==OBS_SNAP_OK);
     fresh(11000); assert(obs_coord_commit(&c,&census)==OBS_REG_OK);
     point(v.current.receiver,11000,6,60);
+    no_page(11000);
     assert(obs_coord_publish(&c,71,2,11000)==OBS_SNAP_UNAVAILABLE);
     publish(11000);
     assert(obs_coord_read(&c,&q,11000,true,&page)==OBS_SNAP_OK);
@@ -197,6 +198,46 @@ static void evaluated_only(void)
     assert(obs_coord_ingest(&c,2,7,&bad)==OBS_H_INVALID);
     erased(); no_page(11000);
 }
+static void horizon(void)
+{
+    seeded();
+    assert(c.snapshot.snapshot.validity_ms==5000);
+    before=c;
+    assert(obs_coord_read(&c,&q,14999,true,&page)==OBS_SNAP_OK);
+    assert(!memcmp(&c,&before,sizeof(c)));
+    assert(obs_coord_read(&c,&q,15000,true,&page)==OBS_SNAP_EXPIRED);
+    /* Capacity is required even when it excludes the candidate. */
+    seeded();
+    struct obs_inventory inv=v;
+    inv.now_ms=inv.captured_ms=10001;
+    inv.rows[0].capacity.observed_ms=10000;
+    inv.rows[0].capacity.ttl_ms=701;
+    inv.rows[0].capacity.busy_permille=900;
+    assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK &&
+        decision.status==OBS_DEC_NO_CANDIDATE && c.evaluated[0].validity_ms==700);
+    no_page(10001);
+    inv.current.client=20; inv.current.lifecycle=30; inv.current.epoch=40;
+    assert(obs_coord_evaluate(&c,&inv,&decision)==OBS_REG_OK);
+    assert(obs_coord_publish(&c,71,2,10001)==OBS_SNAP_OK);
+    assert(obs_coord_read(&c,&q,10700,true,&page)==OBS_SNAP_OK && page.validity_ms==700);
+    assert(obs_coord_read(&c,&q,10701,true,&page)==OBS_SNAP_EXPIRED);
+    /* A non-oldest point can expire first; retain the original point TTL,
+     * not only the age of the newest or oldest point. */
+    seeded();
+    struct obs_input x={.observed=v.current,.current=v.current,.source=OBS_DOWNLINK_BEACON,
+        .now_ms=10100,.collected_ms=10100,.collection_ttl_ms=5000,
+        .rf_ms=10100,.rf_ttl_ms=800,.rf_id=6,.present=true,.collection_time_present=true,
+        .replay_verified=true,.rf_time_present=true,.rcpi=60,.rsni=40,
+        .rcpi_present=true,.rsni_present=true,.compatible_report=true};
+    assert(obs_coord_ingest(&c,2,6,&x)==OBS_H_OK);
+    x.current.target=x.observed.target=v.rows[0].ap; x.rcpi=76; x.rf_ttl_ms=2000;
+    assert(obs_coord_ingest(&c,2,6,&x)==OBS_H_OK);
+    point(v.current.receiver,10200,7,60); point(v.rows[0].ap,10200,7,76);
+    publish(10200);
+    assert(c.snapshot.snapshot.validity_ms==700);
+    assert(obs_coord_read(&c,&q,10899,true,&page)==OBS_SNAP_OK);
+    assert(obs_coord_read(&c,&q,10900,true,&page)==OBS_SNAP_EXPIRED);
+}
 int main(void)
 {
     changed(); puts("PASS coordinator changed census clears actual history/qualified decision/snapshot and fences stale writers/cursors");
@@ -205,6 +246,7 @@ int main(void)
     expired(); puts("PASS coordinator expiry read is immutable; writer revokes populated and empty census at exact TTL");
     terminals(); puts("PASS coordinator stale clock writer isolated; current rollback and counter exhaustion terminally erase all stores");
     evaluated_only(); puts("PASS coordinator publishes only actual same-batch evaluations; no caller relabel or repeated renewal");
+    horizon(); puts("PASS coordinator bounds publication by original RF suffix and capacity exclusion; exact expiry and immutable reads");
     printf("PASS offline coordinator bytes=%zu\n",sizeof(c));
     return 0;
 }

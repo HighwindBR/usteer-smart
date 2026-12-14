@@ -61,6 +61,16 @@ enum obs_snapshot_status obs_snapshot_invalidate(struct obs_snapshot_store *s,
     return rc;
 }
 
+enum obs_snapshot_status obs_snapshot_discard(struct obs_snapshot_store *s,
+    uint64_t context_generation,uint64_t now)
+{
+    if(!s || s->fenced || s->context_generation!=context_generation)
+        return OBS_SNAP_INVALID;
+    enum obs_snapshot_status rc=writer_begin(s,context_generation,now);
+    if(rc==OBS_SNAP_OK) s->evaluation_floor_ms=now;
+    return rc;
+}
+
 static bool decision_valid(const struct obs_decision *d)
 {
     if (d->pairs<=1u && d->sustained_ms)

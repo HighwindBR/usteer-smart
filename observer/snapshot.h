@@ -63,6 +63,10 @@ struct obs_publish {
 enum obs_snapshot_status obs_snapshot_init(struct obs_snapshot_store *s,uint64_t instance);
 enum obs_snapshot_status obs_snapshot_invalidate(struct obs_snapshot_store *s,
     uint64_t context_generation,uint64_t now_ms);
+/* Same-generation evidence change: revoke page/cursor without fencing
+ * a newly evaluated result in that generation. Single writer only. */
+enum obs_snapshot_status obs_snapshot_discard(struct obs_snapshot_store *s,
+    uint64_t context_generation,uint64_t now_ms);
 enum obs_snapshot_status obs_snapshot_publish(struct obs_snapshot_store *s,
     const struct obs_publish *p);
 

@@ -292,8 +292,10 @@ enum obs_history_status obs_history_read(const struct obs_history *h,
     if (s->collection_valid && now >= s->collected_ms) {
         out->collection_age_ms = now - s->collected_ms;
         out->collection_fresh = out->collection_age_ms < s->collection_ttl_ms;
-        if (out->collection_fresh)
+        if (out->collection_fresh) {
             out->collected_signal_x2 = s->collected_signal_x2;
+            out->collection_validity_ms=s->collection_ttl_ms-out->collection_age_ms;
+        }
     }
     first = fresh_start(s, now);
     count = s->count - first;
@@ -305,7 +307,11 @@ enum obs_history_status obs_history_read(const struct obs_history *h,
     out->newest_rf_age_ms = now - s->points[s->count - 1u].rf_ms;
     out->span_ms = s->points[s->count - 1u].rf_ms - s->points[first].rf_ms;
     for (i = 0; i < count; ++i) {
-        int32_t v = s->points[first + i].signal_x2;
+        const struct obs_history_point *p=&s->points[first+i];
+        uint64_t remaining=p->ttl_ms-(now-p->rf_ms);
+        if(!i || remaining<out->window_validity_ms)
+            out->window_validity_ms=remaining;
+        int32_t v = p->signal_x2;
         if (i) {
             uint64_t gap = s->points[first+i].rf_ms - s->points[first+i-1u].rf_ms;
             if (gap > out->max_gap_ms)

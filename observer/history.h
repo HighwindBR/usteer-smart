@@ -59,6 +59,9 @@ enum obs_history_status {
 };
 struct obs_history_summary {
     uint64_t collection_total, rf_total, collection_age_ms;
+    /* Remaining lifetime of the current fresh collection and every point
+     * in the contiguous fresh suffix; zero when unavailable. */
+    uint64_t collection_validity_ms, window_validity_ms;
     uint64_t span_ms, max_gap_ms, newest_rf_age_ms, newest_rf_id;
     uint32_t last_reasons;
     enum obs_history_fault fault;

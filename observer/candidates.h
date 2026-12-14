@@ -60,6 +60,7 @@ struct obs_comparison {
     enum obs_compare_status status;
     uint32_t reasons;
     unsigned int count, comparable_count, excluded_count, unknown_count;
+    uint64_t validity_ms; /* Earliest change of any time-dependent input. */
     uint64_t best_id; /* Only when entire inventory resolved; not action. */
     int32_t best_delta_x4;
     struct obs_candidate_result rows[OBS_CANDIDATE_MAX];
