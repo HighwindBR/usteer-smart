@@ -1,0 +1,22 @@
+# Alternative B — authority and startup boundary review (2026-12-13 BRT)
+
+Scope: source review and actual private native broker fixtures; no production authority or router access. Alternative B chosen by user, no additional RPC or subscription authorized. Frozen r24 remains 35c9543293e2bd028c979664d9f889d96fbff8b8/tree 58de7a95cef47fbdf462126e2bf5476fa66c1ee8.
+
+## B-TOPO-01: event delivery and explicit trust
+
+Pinned dependency [ubus 24864e7840b3a02a9ef76284a373f6b2f00b8a9b](https://github.com/openwrt/ubus/tree/24864e7840b3a02a9ef76284a373f6b2f00b8a9b), not an assumption about another version.
+- [ubusd.c lines 143–190](https://github.com/openwrt/ubus/blob/24864e7840b3a02a9ef76284a373f6b2f00b8a9b/ubusd.c#L143-L190): bounded transmission queue, enqueue can return without accepting a message on capacity or allocation failure; send API is void. No consumer-facing successful-delivery guarantee at this boundary.
+- [ubusd_event.c lines 114–191](https://github.com/openwrt/ubus/blob/24864e7840b3a02a9ef76284a373f6b2f00b8a9b/ubusd_event.c#L114-L191): internal sequence is uint16_t, global delivery sequence not a per-consumer contiguous application event counter; event send does not confirm receipt. Registration/ACL success cannot establish absence of missed events. Source evidence, not a stress test or proof that an event was dropped on W6x.
+- [libubus-io.c lines 340–343](https://github.com/openwrt/ubus/blob/24864e7840b3a02a9ef76284a373f6b2f00b8a9b/libubus-io.c#L340-L343): requests flushed before connection_lost; now actual pending EOF fixture verifies refusal and synchronous mapping/epoch invalidation before chained loss hook (bb778e48e4a44f59faf5a56b57b1c05793c136c9 CI 49186913521 job 151312648504).
+
+Conclusion: initial exact configured set mapping + successful existing observations + no observed gap is NOT proof of uninterrupted event delivery or visibility of all APs. The original strict alternative B authority condition cannot be claimed from these sources alone. Do not set event_continuity/verified flags in actual daemon based on them. Keep synthetic fixture authority restricted to the fixture. This is a shared source limitation, not a new proven r24 defect; no physical reproduction, no stress/fault injection into production.
+
+Possible paths for later explicit design decision: (1) retain strict guarantee, leave operational Observer unavailable unless independently verified event authority exists; (2) define a distinctly weaker observational closed-set proof with explicit uncertainty/age and no claim of continuous event delivery; must revisit requirements, history/decision semantics, and user approval before promoting it; (3) separately authorize a reliable bounded revalidation source and action/resource budget, recognizing periodic enumeration alone does not prove uninterrupted event delivery. No automatic switch to 2 or 3. No additional RPC or new subscription implemented.
+
+## B-SCOPE-START-01: startup mapping is provisional in practice
+
+At bb778e48e4a44f59faf5a56b57b1c05793c136c9 local_node.c: discovery mapping runs immediately after startup wildcard lookup. Existing get_clients runs before get_status; first DATA can learn previously unknown frequency; usteer_telemetry_context_changed (measurement.c) advances global gap before applying frequency. Actual private broker fixture begins at frequency zero, initial mapping true, first real synthetic get_clients DATA/STATUS learns 2462, legacy n_assoc=1, Observer gap advances, no settled capture/epoch. Mapping now erased synchronously and terminally blocked; original discovery remains unchanged. This is a demonstrated Observer startup availability limitation, not a legacy defect. Do not hide by rebinding to cached discovery or skipping gap. Need separate provisional expected-membership stage before any genuine authority starts, with explicit original discovery provenance and settled status, and no retroactive proof of continuity. Mere successful get_status does not prove event completeness. For pending EOF fixture only, frequency set synthetically before capture to isolate pending transport failure, not evidence of normal startup viability.
+
+## Independent progress
+
+The original collection-binding slice can advance without claiming scope, RF identity or publication. Accepted uplink/legacy epoch binding is internal only, never a continuity grant. Separate downstream proof-aware Registry consumer and actual daemon lease integration remain held until the scope authority design is resolved; no endpoint/measure/steer or production activation.
