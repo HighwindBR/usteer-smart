@@ -95,3 +95,8 @@ jobs:
           set -eu
           cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/history.c observer/candidates.c observer/decision.c observer/snapshot.c observer/registry.c observer/coordinator.c tests/observer_coordinator.c -o "$RUNNER_TEMP/observer-coordinator"
           ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-coordinator"
+      - name: Test separate offline proof consumer with sanitizers
+        run: |
+          set -eu
+          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/discovery.c observer/completed.c observer/continuity.c observer/assembly.c observer/registry.c observer/lease_gate.c tests/observer_lease_gate.c -o "$RUNNER_TEMP/observer-lease-gate"
+          ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-lease-gate"
