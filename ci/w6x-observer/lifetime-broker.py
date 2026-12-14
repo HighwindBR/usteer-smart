@@ -39,6 +39,7 @@ with log.open("w") as output:
                                          ("topology-server", "topology-client"),
                                          ("topology-server", "capture-client"),
                                          ("topology-server", "report-client"),
+                                         ("topology-server", "boundary-client"),
                                          ("topology-server", "scope-extra"),
                                          ("topology-server", "scope-missing"),
                                          ("topology-server", "scope-disabled"),

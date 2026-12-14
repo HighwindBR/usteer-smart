@@ -5,6 +5,16 @@
 #include <string.h>
 #include <time.h>
 
+/* Test executable only; never compiled into either daemon target.
+ * This sink observes actual synchronous lifetime invalidation boundaries.
+ * It does not provide authority, schedule work, or retain a daemon pointer. */
+#ifdef USTEER_OBSERVER_BOUNDARY_FIXTURE
+extern void obs_fixture_boundary(void);
+#define FIXTURE_BOUNDARY() obs_fixture_boundary()
+#else
+#define FIXTURE_BOUNDARY() ((void)0)
+#endif
+
 static struct obs_lifetime life;
 static uint64_t revision, gap_token;
 static bool enabled, terminated;
@@ -49,6 +59,7 @@ void obs_daemon_fault(void)
         memset(uplink,0,sizeof(uplink));
         memset(downlink,0,sizeof(downlink));
         obs_daemon_scope_boundary();
+        FIXTURE_BOUNDARY();
     }
 }
 void obs_daemon_config_changed(void)
@@ -57,6 +68,7 @@ void obs_daemon_config_changed(void)
     obs_daemon_scope_boundary();
     memset(uplink,0,sizeof(uplink));
     memset(downlink,0,sizeof(downlink));
+    FIXTURE_BOUNDARY();
 }
 static void advance(void)
 {
@@ -69,6 +81,7 @@ static void advance(void)
         /* Every previous downlink record is revision-fenced anyway.
          * Erase synchronously; do not retain stale report identifiers. */
         memset(downlink,0,sizeof(downlink));
+        FIXTURE_BOUNDARY();
     }
 }
 bool obs_daemon_start(uint64_t session)
@@ -92,6 +105,7 @@ void obs_daemon_stop(void)
     memset(life.entries, 0, sizeof(life.entries));
     memset(uplink,0,sizeof(uplink));
     memset(downlink,0,sizeof(downlink));
+    FIXTURE_BOUNDARY();
     /* Keep session and high watermark; this process cannot re-enable. */
 }
 uint64_t obs_daemon_session(void)

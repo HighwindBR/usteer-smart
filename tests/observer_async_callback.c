@@ -5,6 +5,7 @@
 #include "../observer/continuity.h"
 #include "../observer/r24_input.h"
 #include "../observer/history.h"
+#include "../observer/coordinator.h"
 #include <unistd.h>
 static bool lease_record(struct obs_completed_pool *, const struct obs_req_stage *,
     struct obs_completed_fence, uint64_t, const struct obs_life_entry *);
@@ -274,6 +275,128 @@ static void report_fixture(void)
         next.capture_id>link.capture_id);
     puts("PASS actual wire report during pending DATA cannot acquire binding on later STATUS");
     usteer_free_node(ubus_ctx,target); usteer_free_node(ubus_ctx,ln);
+    assert(avl_is_empty(&local_nodes) && avl_is_empty(&stations));
+}
+/* Deliberately separate synthetic authority: real lifetime transitions
+ * trigger revocation only. No live input is allowed to grant scope or RF. */
+static struct obs_coordinator boundary_coord;
+static uint64_t boundary_session=100;
+static unsigned int boundary_calls;
+static bool boundary_armed;
+void obs_fixture_boundary(void);
+void obs_fixture_boundary(void)
+{
+    if(!boundary_armed) return;
+    boundary_armed=false;
+    ++boundary_calls;
+    uint64_t g=boundary_coord.registry.generation;
+    assert(obs_coord_invalidate(&boundary_coord,boundary_session,g,
+        boundary_coord.last_now+1)==OBS_REG_CHANGED);
+    assert(boundary_coord.registry.generation==g+1 &&
+        !boundary_coord.registry.ready && !boundary_coord.history.used &&
+        !boundary_coord.snapshot.snapshot.ready);
+    for(unsigned int i=0;i<OBS_REG_CLIENT_MAX;++i)
+        assert(!boundary_coord.decisions[i].bound && !boundary_coord.evaluated[i].association_key &&
+            !boundary_coord.evaluated_horizon[i].validity_ms);
+}
+static void seed_boundary(struct usteer_local_node *ln,struct usteer_local_node *target)
+{
+    struct sta_info *si=entry(ln);
+    struct obs_life_entry e;
+    assert(obs_daemon_read(71,si->observer_id,&e) && e.epoch);
+    assert(!boundary_armed);
+    memset(&boundary_coord,0,sizeof(boundary_coord));
+    ++boundary_session; /* new independent synthetic replay session */
+    assert(obs_coord_init(&boundary_coord,boundary_session,0)==OBS_REG_OK);
+    struct obs_ap receiver={ln->node.observer_id,ln->node.telemetry_context,2462};
+    struct obs_ap alternative={target->node.observer_id,target->node.telemetry_context,5745};
+    struct obs_census c={.session=boundary_session,.generation=1,.topology_complete=true,
+        .ap_count=2,.client_count=1,
+        .aps={{.ap=receiver,.scope_id=12,.associated=1,.settled=true,.complete=true},
+              {.ap=alternative,.scope_id=12,.settled=true,.complete=true}},
+        .clients={{.client=e.client,.entry_lifetime=e.id,.epoch=e.epoch,.receiver=receiver}}};
+    struct obs_inventory v={
+        .current={.session=boundary_session,.client=e.client,.lifecycle=e.id,.epoch=e.epoch,
+            .receiver=receiver,.target=receiver,.settled=true,.associated=true,.local_scope=true},
+        .generation=2,.ttl_ms=5000,.scope_id=12,.comparison_domain=11,.complete=true,.count=1,
+        .rows={{.ap=alternative,.scope_id=12,.comparison_domain=11,
+            .local=OBS_FACT_YES,.capable=OBS_FACT_YES,
+            .capacity={.source=OBS_CAP_BOUND_REPLAY,.ap=alternative,.generation=2,
+                .scope_id=12,.ttl_ms=5000,.admission_limit=16,
+                .busy_permille=200,.count_known=true,.busy_known=true}}}};
+    struct obs_decision result;
+    for(uint64_t id=1;id<=5;++id) {
+        uint64_t now=id*2000;
+        c.generation=boundary_coord.registry.generation;
+        c.now_ms=c.topology_ms=now; c.topology_id=id;
+        for(unsigned int j=0;j<c.ap_count;++j) {
+            c.aps[j].captured_ms=now; c.aps[j].capture_id=id;
+        }
+        assert(obs_coord_commit(&boundary_coord,&c)==(id==1?OBS_REG_CHANGED:OBS_REG_OK));
+        struct obs_input x={.observed=v.current,.current=v.current,.source=OBS_DOWNLINK_BEACON,
+            .now_ms=now,.collected_ms=now,.collection_ttl_ms=30000,.rf_ms=now,.rf_ttl_ms=30000,
+            .rf_id=id,.present=true,.collection_time_present=true,.replay_verified=true,
+            .rf_time_present=true,.rcpi=60,.rsni=40,.rcpi_present=true,.rsni_present=true,
+            .compatible_report=true};
+        assert(obs_coord_ingest(&boundary_coord,2,id,&x)==OBS_H_OK);
+        x.current.target=x.observed.target=alternative; x.rcpi=76;
+        assert(obs_coord_ingest(&boundary_coord,2,id,&x)==OBS_H_OK);
+        v.now_ms=v.captured_ms=v.rows[0].capacity.observed_ms=now;
+        assert(obs_coord_evaluate(&boundary_coord,&v,&result)==OBS_REG_OK);
+        assert(obs_coord_publish(&boundary_coord,boundary_session,2,now)==OBS_SNAP_OK);
+    }
+    assert(result.status==OBS_DEC_WOULD_CONSIDER &&
+        boundary_coord.history.used==2 && boundary_coord.snapshot.snapshot.ready);
+    boundary_armed=true;
+}
+static void boundary_erased(unsigned int before)
+{
+    struct obs_page_request q={0};
+    struct obs_page page;
+    assert(!boundary_armed && boundary_calls==before+1);
+    assert(obs_coord_read(&boundary_coord,&q,boundary_coord.last_now,true,&page)==OBS_SNAP_UNAVAILABLE);
+    assert(!page.count && !page.instance);
+}
+static void boundary_fixture(void)
+{
+    usteer_local_nodes_init(ubus_ctx);
+    struct usteer_local_node *ln=avl_find_element(&local_nodes,obj.name,ln,node.avl);
+    struct usteer_local_node *target=avl_find_element(&local_nodes,extra.name,target,node.avl);
+    assert(ln && target);
+    uloop_timeout_cancel(&ln->update); uloop_timeout_cancel(&target->update);
+    ln->node.freq=2462; target->node.freq=5745;
+    usteer_telemetry_context_changed(&ln->node);
+    usteer_telemetry_context_changed(&target->node);
+    uint32_t peer=ln->obj_id;
+    begin(ln); call(peer,"data"); call(peer,"finish_ok");
+    seed_boundary(ln,target);
+    unsigned int before=boundary_calls;
+    usteer_sta_disconnected(entry(ln));
+    boundary_erased(before);
+    puts("PASS fixture actual disconnect revision synchronously revokes qualified synthetic coordinator");
+    begin(ln); call(peer,"data"); call(peer,"finish_ok");
+    seed_boundary(ln,target); before=boundary_calls;
+    usteer_telemetry_context_changed(&target->node);
+    boundary_erased(before);
+    puts("PASS fixture actual cross-AP context gap synchronously revokes synthetic coordinator");
+    begin(ln); call(peer,"data"); call(peer,"finish_ok");
+    seed_boundary(ln,target); before=boundary_calls;
+    begin(ln); call(peer,"bad_data"); call(peer,"finish_ok");
+    boundary_erased(before);
+    puts("PASS fixture actual malformed DATA/STATUS boundary revokes synthetic coordinator");
+    begin(ln); call(peer,"data"); call(peer,"finish_ok");
+    seed_boundary(ln,target); before=boundary_calls;
+    assert(!usteer_config_apply(NULL,false,true));
+    assert(boundary_armed && boundary_calls==before && boundary_coord.snapshot.snapshot.ready);
+    assert(!usteer_config_apply(NULL,false,false));
+    boundary_erased(before);
+    puts("PASS fixture actual accepted config revokes synthetic coordinator, validate-only preserves");
+    begin(ln); call(peer,"data"); call(peer,"finish_ok");
+    seed_boundary(ln,target); before=boundary_calls;
+    usteer_free_node(ubus_ctx,target);
+    boundary_erased(before);
+    puts("PASS fixture actual AP removal revokes synthetic coordinator");
+    usteer_free_node(ubus_ctx,ln);
     assert(avl_is_empty(&local_nodes) && avl_is_empty(&stations));
 }
 static bool added_seen;
@@ -632,6 +755,10 @@ int main(int argc, char **argv)
     }
     if (!strcmp(argv[1], "transport-client")) {
         transport_fixture();
+        goto cleanup;
+    }
+    if (!strcmp(argv[1], "boundary-client")) {
+        boundary_fixture();
         goto cleanup;
     }
     if (!strcmp(argv[1], "report-client")) {
