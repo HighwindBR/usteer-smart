@@ -20,6 +20,7 @@ fetch_pin ubus 24864e7840b3a02a9ef76284a373f6b2f00b8a9b
 fetch_pin uci 66127cd76c5d0bd46d5a90302cc6110f53a4e2f8
 fetch_pin rpcd d99f703e4035d03fbcfbada3cb697db346c2b984
 fetch_pin uhttpd 373145f72c884c36a2b16f7f47e74ffae06bd754
+fetch_pin ustream-ssl 99f1c0db5a729f615bc5114b3b52fd8ac8083f34
 curl --fail --silent --show-error --location --retry 2 https://s3.amazonaws.com/json-c_releases/releases/json-c-0.18-nodoc.tar.gz -o "$work/json-c.tar.gz"
 echo "602cdefc1d2aab8318fc0814b7ce7d59e72514d4276ca3eff92f35f86cf1c160  $work/json-c.tar.gz" | sha256sum -c -
 mkdir "$work/json-c"
@@ -52,7 +53,12 @@ h.write_text(s)
 PY
 git -C "$work/uci" diff -- uci.h
 build uci -DBUILD_LUA=OFF -DABIVERSION=20250120
-build uhttpd -DTLS_SUPPORT=OFF -DLUA_SUPPORT=OFF -DUCODE_SUPPORT=OFF -DUBUS_SUPPORT=ON
+# This pinned uhttpd's client.c references TLS members even with TLS
+# support disabled. Compile the normal TLS layout using the exact release
+# header; the library is dynamically loaded only for a TLS listener.
+# This experiment opens HTTP loopback only, never calls uh_tls_init.
+install -m644 "$work/ustream-ssl/ustream-ssl.h" "$prefix/include/libubox/ustream-ssl.h"
+build uhttpd -DTLS_SUPPORT=ON -DLUA_SUPPORT=OFF -DUCODE_SUPPORT=OFF -DUBUS_SUPPORT=ON
 # Exact rpcd session implementation; no UCI/rc/plugin registration or persistence.
 mkdir -p "$prefix/share/rpcd/acl.d"
 cp "$work/rpcd/unauthenticated.json" "$prefix/share/rpcd/acl.d/"
