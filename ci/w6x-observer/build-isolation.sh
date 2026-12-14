@@ -117,6 +117,11 @@ cc "${flags[@]}" -no-pie "$repo/tests/observer_wire.c" "$repo/observer/wire.c" \
     "$repo/observer/snapshot.c" "$repo/observer/normalize.c" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lblobmsg_json -lubox -ljson-c -o "$work/observer-wire"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-wire"
+# Real broker ACL with distinct non-root identities, private directory only.
+cc "${flags[@]}" -no-pie "$repo/tests/observer_wire_acl.c" "$repo/observer/wire.c" \
+    "$repo/observer/snapshot.c" "$repo/observer/normalize.c" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lblobmsg_json -lubox -ljson-c -o "$work/observer-wire-acl"
+sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/wire-acl.py" "$work"
 # Reuse the established private-broker pattern: root only in ephemeral CI.
 # A single supervisor owns both child processes and reports startup errors.
 sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/lifetime-broker.py" "$work"
