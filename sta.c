@@ -248,8 +248,13 @@ void usteer_sta_disconnected(struct sta_info *si)
 	usteer_sta_info_update_timeout(si, config.local_sta_timeout);
 }
 
+#ifdef USTEER_OBSERVER_LAB
+static void
+usteer_sta_info_update_capture(struct sta_info *si, int signal, bool avg, int source_freq)
+#else
 void
 usteer_sta_info_update(struct sta_info *si, int signal, bool avg)
+#endif
 {
 	/* ignore probe request signal when connected */
 	if (si->connected == STA_CONNECTED && si->signal != NO_SIGNAL && !avg)
@@ -259,7 +264,7 @@ usteer_sta_info_update(struct sta_info *si, int signal, bool avg)
 		si->signal = signal;
 		usteer_uplink_record(&si->uplink, signal, avg, current_time);
 #ifdef USTEER_OBSERVER_LAB
-		obs_daemon_uplink_capture(si);
+		obs_daemon_uplink_capture(si,source_freq);
 #endif
 		usteer_band_steering_sta_update(si);
 	}
@@ -275,6 +280,16 @@ usteer_sta_info_update(struct sta_info *si, int signal, bool avg)
 
 	usteer_sta_info_update_timeout(si, config.local_sta_timeout);
 }
+
+#ifdef USTEER_OBSERVER_LAB
+void
+usteer_sta_info_update(struct sta_info *si, int signal, bool avg)
+{
+	/* A generic non-average call does not carry original event frequency.
+	 * Preserve legacy update but do not infer its provenance. */
+	usteer_sta_info_update_capture(si,signal,avg,avg ? si->node->freq : 0);
+}
+#endif
 
 bool
 usteer_handle_sta_event(struct usteer_node *node, const uint8_t *addr,
@@ -295,7 +310,11 @@ usteer_handle_sta_event(struct usteer_node *node, const uint8_t *addr,
 	si = usteer_sta_info_get(sta, node, &create);
 	if (!si)
 		return true;
+#ifdef USTEER_OBSERVER_LAB
+	usteer_sta_info_update_capture(si,signal,false,freq);
+#else
 	usteer_sta_info_update(si, signal, false);
+#endif
 	si->stats[type].requests++;
 
 	diff = current_time >= si->stats[type].blocked_last_time ?

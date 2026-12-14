@@ -217,7 +217,7 @@ static bool uplink_context(const struct sta_info *si, const struct obs_life_entr
         e->client==si->sta->observer_id && si->node->telemetry_context &&
         si->node->telemetry_context!=UINT64_MAX && si->node->freq>0;
 }
-void obs_daemon_uplink_capture(const struct sta_info *si)
+void obs_daemon_uplink_capture(const struct sta_info *si, int source_freq)
 {
     if (!obs_daemon_ready() || !si || !si->node ||
         si->node->type!=NODE_TYPE_LOCAL) return;
@@ -228,7 +228,7 @@ void obs_daemon_uplink_capture(const struct sta_info *si)
     struct obs_uplink_capture *x=&uplink[i];
     memset(x,0,sizeof(*x));
     const struct obs_life_entry *e=&life.entries[i];
-    if(!uplink_context(si,e)) return;
+    if(!uplink_context(si,e) || source_freq!=si->node->freq) return;
     const struct usteer_uplink_sample *s=&si->uplink;
     if((s->source!=UPLINK_SOURCE_AP_EVENT && s->source!=UPLINK_SOURCE_NL80211_AVG) ||
         s->signal_dbm < -127 || s->signal_dbm>=0 || !s->collected_ms) return;
@@ -262,7 +262,7 @@ bool obs_daemon_uplink_read(const struct sta_info *si,uint64_t now,
         x->legacy_epoch!=si->association_epoch || x->context!=si->node->telemetry_context ||
         x->frequency!=si->node->freq || x->source!=(int)si->uplink.source ||
         x->signal!=si->uplink.signal_dbm || x->collected_ms!=si->uplink.collected_ms ||
-        now<x->receipt_ms || now<x->collected_ms ||
+        now<uplink_last_ms || now<x->receipt_ms || now<x->collected_ms ||
         now-x->collected_ms>=OBS_UPLINK_CAPTURE_TTL_MS) return false;
     *out=*x; return true;
 }

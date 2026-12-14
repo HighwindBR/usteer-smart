@@ -163,6 +163,19 @@ int main(int argc, char **argv)
     assert(!obs_daemon_uplink_read(si,first_cap.collected_ms+OBS_UPLINK_CAPTURE_TTL_MS,&cap));
     assert(!cap.capture_id);
     puts("PASS actual accepted uplink retains original binding; absent and ignored signals do not mint collection");
+    /* Actual event-handler path, synthetic frequency and signal. Preserve
+     * legacy acceptance even if the Observer cannot bind the frequency. */
+    config.probe_steering=false; config.assoc_steering=false;
+    si->signal=NO_SIGNAL;
+    (void)usteer_handle_sta_event(&ln->node,si->sta->addr,EVENT_TYPE_PROBE,5745,-67);
+    assert(si->uplink.signal_dbm==-67 && !obs_daemon_uplink_read(si,observer_now(),&cap));
+    si->signal=NO_SIGNAL;
+    (void)usteer_handle_sta_event(&ln->node,si->sta->addr,EVENT_TYPE_PROBE,2462,-68);
+    assert(obs_daemon_uplink_read(si,observer_now(),&cap) &&
+        cap.signal==-68 && cap.frequency==2462 && cap.source==UPLINK_SOURCE_AP_EVENT &&
+        cap.capture_id>first_cap.capture_id);
+    printf("PASS accepted event requires original matching frequency; capture bytes=%zu, fixed table bytes=%zu\n",
+        sizeof(cap),sizeof(cap)*OBS_LIFE_ENTRY_MAX);
     struct usteer_node_handler collect_hook={.update_sta=collect_during_reconcile};
     list_add(&collect_hook.list,&node_handlers);
     run_rows(ln,1,false,false,true);

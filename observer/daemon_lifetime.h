@@ -45,7 +45,9 @@ struct obs_uplink_capture {
     int frequency, signal, source;
 };
 struct sta_info;
-void obs_daemon_uplink_capture(const struct sta_info *si);
+/* For AP events pass the actual reported frequency; for the existing
+ * station-average call it is only the local collection context, not RF. */
+void obs_daemon_uplink_capture(const struct sta_info *si, int source_freq);
 bool obs_daemon_uplink_read(const struct sta_info *si, uint64_t now,
     struct obs_uplink_capture *out);
 #endif
