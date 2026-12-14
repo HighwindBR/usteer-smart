@@ -74,6 +74,7 @@ static void observer_discovery_lost(void)
 {
 	obs_discovery_invalidate(&observer_discovery);
 	if (observer_expected.configured) obs_scope_revoke(&observer_mapping);
+	obs_daemon_discovery_lost();
 }
 
 /* A collection receipt clock, separate from RF acquisition and legacy time. */
@@ -99,13 +100,18 @@ static void observer_scope_bind(void)
 	if (!observer_expected.configured || observer_mapping.blocked) return;
 	avl_for_each_element(&local_nodes,node,avl) {
 		struct usteer_local_node *ln=container_of(node,struct usteer_local_node,node);
-		if (n==OBS_LIFE_AP_MAX) { obs_scope_revoke(&observer_mapping); return; }
+		if (n==OBS_LIFE_AP_MAX) {
+			obs_scope_revoke(&observer_mapping);
+			obs_daemon_discovery_lost();
+			return;
+		}
 		seen[n++]=(struct obs_scope_seen){.name=usteer_node_name(node),
 			.ap=node->observer_id,.peer=ln->obj_id,.enabled=!node->disabled,
 			.subscribed=ln->observer_subscribed};
 	}
-	(void)obs_scope_bind(&observer_mapping,&observer_expected,&observer_discovery,
-		seen,n,obs_daemon_session(),usteer_policy_config_generation,obs_daemon_gap_token(),observer_now());
+	if (!obs_scope_bind(&observer_mapping,&observer_expected,&observer_discovery,
+		seen,n,obs_daemon_session(),usteer_policy_config_generation,obs_daemon_gap_token(),observer_now()))
+		obs_daemon_discovery_lost();
 }
 static struct obs_req_binding observer_binding(struct usteer_local_node *ln)
 {
@@ -1258,8 +1264,9 @@ usteer_register_node(struct ubus_context *ctx, const char *name, uint32_t id)
 #ifdef USTEER_OBSERVER_LAB
 	/* Bind scalar identities before any reentrant RPC. The lookup DATA
 	 * path and object pointer are not retained across those calls. */
-	if (observer_discovery.active && !observer_discovery.bad)
-		(void)obs_discovery_bind(&observer_discovery, id, ln->node.observer_id);
+	if (observer_discovery.active && !observer_discovery.bad &&
+	    !obs_discovery_bind(&observer_discovery, id, ln->node.observer_id))
+		obs_daemon_discovery_lost();
 #endif
 	ln->iface = usteer_node_name(&ln->node) + offset;
 	ln->ifindex = if_nametoindex(ln->iface);
@@ -1328,9 +1335,10 @@ node_list_cb(struct ubus_context *ctx, struct ubus_object_data *obj, void *priv)
 {
 #ifdef USTEER_OBSERVER_LAB
 	if (observer_discovery.active &&
-	    strncmp(obj->path, "hostapd.", sizeof("hostapd.") - 1) == 0)
-		(void)obs_discovery_note(&observer_discovery, obj->id);
-	else if (observer_discovery.active)
+	    strncmp(obj->path, "hostapd.", sizeof("hostapd.") - 1) == 0) {
+		if (!obs_discovery_note(&observer_discovery, obj->id))
+			obs_daemon_discovery_lost();
+	} else if (observer_discovery.active)
 		observer_discovery_lost();
 #endif
 	usteer_register_node(ctx, obj->path, obj->id);
@@ -1443,9 +1451,10 @@ void usteer_local_nodes_init(struct ubus_context *ctx)
 {
 #ifdef USTEER_OBSERVER_LAB
 	int events_ret = usteer_register_events(ctx);
-	if (obs_daemon_ready())
-		(void)obs_discovery_begin(&observer_discovery, obs_daemon_session(),
-			usteer_policy_config_generation, observer_now(), events_ret == 0);
+	if (obs_daemon_ready() &&
+	    !obs_discovery_begin(&observer_discovery, obs_daemon_session(),
+		usteer_policy_config_generation, observer_now(), events_ret == 0))
+		obs_daemon_discovery_lost();
 	int lookup_ret = ubus_lookup(ctx, "hostapd.*", node_list_cb, NULL);
 	if (observer_discovery.active) {
 		unsigned int matched = 0;
@@ -1465,8 +1474,9 @@ void usteer_local_nodes_init(struct ubus_context *ctx)
 			}
 			matched++;
 		}
-		(void)obs_discovery_finish(&observer_discovery, obs_daemon_session(),
-			usteer_policy_config_generation, observer_now(), lookup_ret == 0, matched);
+		if (!obs_discovery_finish(&observer_discovery, obs_daemon_session(),
+			usteer_policy_config_generation, observer_now(), lookup_ret == 0, matched))
+			obs_daemon_discovery_lost();
 	}
 	observer_scope_bind();
 #else

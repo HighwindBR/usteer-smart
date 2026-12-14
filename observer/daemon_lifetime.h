@@ -27,6 +27,8 @@ void obs_daemon_scope_boundary(void);
  * The lab runtime owns a dormant coordinator; no authority is granted. */
 bool obs_daemon_owner_state(uint64_t session,struct obs_runtime_state *out);
 void obs_daemon_capture_pending(uint64_t ap);
+/* Known discovery/scope loss without association or revision mutation. */
+void obs_daemon_discovery_lost(void);
 /* Accepted configuration generation boundary, not validate-only. */
 void obs_daemon_config_changed(void);
 struct ubus_context;

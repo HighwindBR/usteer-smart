@@ -37,6 +37,12 @@ void obs_daemon_capture_pending(uint64_t ap)
     if (obs_daemon_ready())
         owner_boundary(OBS_DAEMON_BOUNDARY_PENDING,ap);
 }
+void obs_daemon_discovery_lost(void)
+{
+    if (!obs_daemon_ready()) return;
+    owner_boundary(OBS_DAEMON_BOUNDARY_REVOKE,0);
+    FIXTURE_BOUNDARY();
+}
 
 static uint64_t revision, gap_token;
 static bool enabled, terminated;

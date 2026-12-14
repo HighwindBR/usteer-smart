@@ -826,6 +826,26 @@ static void scope_boundary_fixture(const char *mode)
     assert(ln && obs_daemon_scope_mapped());
     uloop_timeout_cancel(&ln->update);
     uint64_t old_gap=obs_daemon_gap_token(), old_config=usteer_policy_config_generation;
+    if(!strcmp(mode,"scope-event-boundary")) {
+        struct obs_runtime_state prior,after;
+        uint64_t old_revision=obs_daemon_revision();
+        assert(obs_daemon_owner_state(71,&prior) && observer_discovery.valid);
+        obs_test_lease_seed();
+        /* Inject malformed DATA at the real object-add callback on a
+         * private broker session; no new AP or legacy membership change.
+         * This was an observed discovery loss without a revision fence. */
+        usteer_event_handler(ubus_ctx,NULL,"ubus.object.add",NULL);
+        assert(!observer_discovery.valid && observer_discovery.bad &&
+            observer_mapping.blocked && !obs_daemon_scope_mapped());
+        assert(obs_daemon_gap_token()==old_gap && obs_daemon_revision()==old_revision &&
+            usteer_policy_config_generation==old_config);
+        assert(obs_daemon_owner_state(71,&after) && after.serial==prior.serial+1 &&
+            after.phase==OBS_RUNTIME_WAIT_AUTHORITY);
+        obs_test_lease_check(OBS_DAEMON_BOUNDARY_REVOKE,0,false,true);
+        puts("PASS malformed object-add callback revokes discovery and runtime owner without legacy revision change");
+        usteer_free_node(ubus_ctx,ln);
+        return;
+    }
     if(!strcmp(mode,"scope-startup-context")) {
         assert(!ln->node.freq);
         begin(ln); call(ln->obj_id,"data"); call(ln->obj_id,"finish_ok");
@@ -907,7 +927,7 @@ int main(int argc, char **argv)
     if(!strcmp(argv[1],"topology-client") || !strcmp(argv[1],"scope-disabled"))
         assert(obs_daemon_scope_configure("hostapd.synthetic-async,hostapd.synthetic-topology-extra"));
     if(!strcmp(argv[1],"transport-client") || !strcmp(argv[1],"scope-startup-context") ||
-        !strcmp(argv[1],"scope-config-boundary"))
+        !strcmp(argv[1],"scope-config-boundary") || !strcmp(argv[1],"scope-event-boundary"))
         assert(obs_daemon_scope_configure("hostapd.synthetic-async"));
     if(!strcmp(argv[1],"scope-extra"))
         assert(obs_daemon_scope_configure("hostapd.synthetic-async"));
@@ -917,7 +937,8 @@ int main(int argc, char **argv)
     struct obs_runtime_state runtime;
     assert(obs_daemon_owner_state(71,&runtime) && runtime.phase==OBS_RUNTIME_WAIT_AUTHORITY && runtime.serial==1);
     obs_daemon_coverage_set(true);
-    if (!strcmp(argv[1],"scope-startup-context") || !strcmp(argv[1],"scope-config-boundary")) {
+    if (!strcmp(argv[1],"scope-startup-context") || !strcmp(argv[1],"scope-config-boundary") ||
+        !strcmp(argv[1],"scope-event-boundary")) {
         scope_boundary_fixture(argv[1]);
         goto cleanup;
     }
