@@ -13,6 +13,7 @@ struct obs_coordinator {
     struct obs_history history;
     struct obs_decision_state decisions[OBS_REG_CLIENT_MAX];
     struct obs_snapshot_store snapshot;
+    struct obs_publish_row evaluated[OBS_REG_CLIENT_MAX];
     uint64_t last_now, evaluation_floor_ms;
     enum obs_reg_status terminal;
     bool stopped;
@@ -30,10 +31,10 @@ enum obs_history_status obs_coord_ingest(struct obs_coordinator *c,
     uint64_t generation,uint64_t capture_id,const struct obs_input *in);
 enum obs_reg_status obs_coord_evaluate(struct obs_coordinator *c,
     const struct obs_inventory *v,struct obs_decision *out);
-/* Trusted writer supplies already evaluated rows; one per current entry.
- * Publication is fenced by Registry generation, evaluation floor and TTL. */
+/* Publish only actual evaluations from this exact batch time; no caller
+ * supplied decision, timestamp or row. Offline-only. */
 enum obs_snapshot_status obs_coord_publish(struct obs_coordinator *c,
-    const struct obs_publish *p);
+    uint64_t session,uint64_t generation,uint64_t now);
 enum obs_snapshot_status obs_coord_read(const struct obs_coordinator *c,
     const struct obs_page_request *q,uint64_t now,bool authorized,struct obs_page *out);
 #endif

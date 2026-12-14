@@ -18,6 +18,7 @@ static enum obs_reg_status stop(struct obs_coordinator *c,enum obs_reg_status re
     memset(c->history.slots,0,sizeof(c->history.slots));
     c->history.used=0; c->history.context_blocked=true;
     memset(c->decisions,0,sizeof(c->decisions));
+    memset(c->evaluated,0,sizeof(c->evaluated));
     memset(&c->snapshot.snapshot,0,sizeof(c->snapshot.snapshot));
     c->snapshot.fenced=true;
     if(reason==OBS_REG_CLOCK) {
@@ -37,6 +38,7 @@ static enum obs_reg_status boundary(struct obs_coordinator *c,uint64_t old,
     if(obs_history_begin(&c->history,c->registry.session,c->registry.generation,now)!=OBS_H_OK)
         return stop(c,OBS_REG_CLOCK);
     memset(c->decisions,0,sizeof(c->decisions));
+    memset(c->evaluated,0,sizeof(c->evaluated));
     c->evaluation_floor_ms=now;
     return status;
 }
@@ -114,12 +116,17 @@ enum obs_history_status obs_coord_ingest(struct obs_coordinator *c,
     enum obs_reg_status rc=obs_coord_tick(c,in->current.session,generation,in->now_ms);
     if(rc!=OBS_REG_OK) return rc==OBS_REG_CLOCK?OBS_H_CLOCK:OBS_H_GENERATION;
     /* No read-side reconstruction or use of pre-boundary evidence. */
-    if(!context_valid(c,&in->current,generation,in->now_ms,&ctx) ||
-       !in->collection_time_present || in->collected_ms<c->evaluation_floor_ms ||
+    if(!in->collection_time_present || in->collected_ms<c->evaluation_floor_ms ||
        (in->replay_verified && in->rf_ms<c->evaluation_floor_ms))
         return OBS_H_INVALID;
+    if(!context_valid(c,&in->current,generation,in->now_ms,&ctx)) {
+        (void)obs_coord_invalidate(c,in->current.session,generation,in->now_ms);
+        return OBS_H_INVALID;
+    }
     enum obs_history_status hr=obs_history_ingest(&c->history,generation,capture_id,in);
-    if(hr==OBS_H_INVALID || hr==OBS_H_CLOCK || c->history.context_blocked) {
+    if(hr==OBS_H_OK || hr==OBS_H_COLLECTION_ONLY)
+        memset(c->evaluated,0,sizeof(c->evaluated));
+    if(hr==OBS_H_INVALID || hr==OBS_H_CLOCK || hr==OBS_H_FULL || c->history.context_blocked) {
         /* Contradictory accepted evidence must not leave a public result
          * based on the previous history. Conservative global revocation. */
         (void)obs_coord_invalidate(c,in->current.session,generation,in->now_ms);
@@ -135,21 +142,42 @@ enum obs_reg_status obs_coord_evaluate(struct obs_coordinator *c,
     if(!v) return OBS_REG_INVALID;
     enum obs_reg_status rc=obs_coord_tick(c,v->current.session,v->generation,v->now_ms);
     if(rc!=OBS_REG_OK) return rc;
+    if(v->captured_ms<c->evaluation_floor_ms) return OBS_REG_INVALID;
     if(!context_valid(c,&v->current,v->generation,v->now_ms,&ctx) ||
        !same_ap(v->current.target,v->current.receiver) || v->scope_id!=ctx.scope_id ||
-       v->captured_ms<c->evaluation_floor_ms || v->count>OBS_CANDIDATE_MAX)
-        return OBS_REG_INVALID;
+       v->count>OBS_CANDIDATE_MAX || !v->ttl_ms ||
+       v->captured_ms>v->now_ms || v->now_ms-v->captured_ms>=v->ttl_ms) goto invalid;
     for(unsigned int i=0;i<v->count;++i)
-        if(!target_in_scope(c,v->rows[i].ap,ctx.scope_id)) return OBS_REG_INVALID;
+        if(!target_in_scope(c,v->rows[i].ap,ctx.scope_id)) goto invalid;
     struct obs_decision_state *s=NULL;
     for(unsigned int i=0;i<OBS_REG_CLIENT_MAX;++i) {
         struct obs_decision_state *x=&c->decisions[i];
         if(x->bound && x->context.client==v->current.client) { s=x; break; }
         if(!x->bound && !s) s=x;
     }
-    if(!s) return OBS_REG_OVERFLOW;
+    if(!s) goto invalid;
     *out=obs_decide(s,&c->history,v,true);
+    uint32_t candidate_freq=0;
+    if(out->candidate_id) {
+        for(unsigned int i=0;i<v->count;++i)
+            if(v->rows[i].ap.id==out->candidate_id) candidate_freq=v->rows[i].ap.frequency_mhz;
+        if(!candidate_freq) goto invalid;
+    }
+    uint64_t ttl=v->ttl_ms-(v->now_ms-v->captured_ms);
+    if(ttl>ctx.validity_ms) ttl=ctx.validity_ms;
+    if(ttl>OBS_SNAPSHOT_TTL_MS) ttl=OBS_SNAPSHOT_TTL_MS;
+    /* Offline comparison is valid only in this exact millisecond batch
+     * until the complete RF/capacity dependency TTL contract is audited. */
+    if(out->candidate_id && ttl>1) ttl=1;
+    c->evaluated[(unsigned int)(s-c->decisions)]=(struct obs_publish_row){
+        .association_key=ctx.context.lifecycle,.context_generation=v->generation,
+        .evaluation_ms=v->now_ms,.validity_ms=ttl,.decision=*out,
+        .current_frequency=ctx.context.receiver.frequency_mhz,.candidate_frequency=candidate_freq};
     return OBS_REG_OK;
+invalid:
+    *out=(struct obs_decision){.status=OBS_DEC_INSUFFICIENT,.reason=OBS_DEC_R_CONTEXT};
+    (void)obs_coord_invalidate(c,v->current.session,v->generation,v->now_ms);
+    return OBS_REG_INVALID;
 }
 static enum obs_snapshot_status snap_status(enum obs_reg_status rc)
 {
@@ -162,42 +190,42 @@ static enum obs_snapshot_status snap_status(enum obs_reg_status rc)
     default: return OBS_SNAP_INVALID;
     }
 }
-enum obs_snapshot_status obs_coord_publish(struct obs_coordinator *c,const struct obs_publish *p)
+enum obs_snapshot_status obs_coord_publish(struct obs_coordinator *c,
+    uint64_t session,uint64_t generation,uint64_t now)
 {
-    if(!c || !p) return OBS_SNAP_INVALID;
-    enum obs_reg_status rc=obs_coord_tick(c,c->registry.session,p->context_generation,p->now_ms);
+    enum obs_reg_status rc=obs_coord_tick(c,session,generation,now);
     if(rc!=OBS_REG_OK) return snap_status(rc);
     uint64_t ttl;
-    if(obs_registry_check(&c->registry,c->registry.session,p->context_generation,p->now_ms,&ttl)!=OBS_REG_OK)
+    if(obs_registry_check(&c->registry,session,generation,now,&ttl)!=OBS_REG_OK)
         return OBS_SNAP_UNAVAILABLE;
-    if(!p->complete || p->count!=c->registry.active.client_count) goto invalid;
-    /* Strictly current one-row-per-entry. Clamp output lifetime to the
-     * original census's remaining validity, never extend it at read. */
-    struct obs_publish bounded=*p;
-    for(unsigned int i=0;i<p->count;++i) {
-        struct obs_publish_row *row=&bounded.rows[i];
-        bool found=false;
-        if(row->evaluation_ms<c->evaluation_floor_ms || row->evaluation_ms>p->now_ms) goto invalid;
-        for(unsigned int j=0;j<c->registry.active.client_count;++j) {
-            const struct obs_census_client *cl=&c->registry.active.clients[j];
-            if(row->association_key==cl->entry_lifetime &&
-               row->current_frequency==cl->receiver.frequency_mhz) found=true;
-        }
-        if(!found) goto invalid;
-        uint64_t age=p->now_ms-row->evaluation_ms;
-        uint64_t max=age>UINT64_MAX-ttl?UINT64_MAX:age+ttl;
-        if(row->validity_ms>max) row->validity_ms=max;
+    if(c->snapshot.snapshot.ready &&
+       c->snapshot.snapshot.context_generation==generation &&
+       c->snapshot.snapshot.published_ms==now) return OBS_SNAP_RETRY;
+    struct obs_publish p={.context_generation=generation,.now_ms=now,
+        .complete=true,.count=c->registry.active.client_count};
+    for(unsigned int i=0;i<p.count;++i) {
+        const struct obs_census_client *cl=&c->registry.active.clients[i];
+        const struct obs_publish_row *row=NULL;
+        for(unsigned int j=0;j<OBS_REG_CLIENT_MAX;++j)
+            if(c->evaluated[j].association_key==cl->entry_lifetime) {
+                row=&c->evaluated[j]; break;
+            }
+        if(!row || row->context_generation!=generation ||
+           row->evaluation_ms!=now || row->evaluation_ms<c->evaluation_floor_ms ||
+           row->current_frequency!=cl->receiver.frequency_mhz)
+            return OBS_SNAP_UNAVAILABLE;
+        p.rows[i]=*row;
+        if(p.rows[i].validity_ms>ttl) p.rows[i].validity_ms=ttl;
     }
-    enum obs_snapshot_status sr=obs_snapshot_publish(&c->snapshot,&bounded);
-    if(sr==OBS_SNAP_OVERFLOW && c->snapshot.generation==UINT64_MAX)
-        (void)stop(c,OBS_REG_OVERFLOW);
-    /* Empty publication has no row TTL; keep its original registry cap. */
+    enum obs_snapshot_status sr=obs_snapshot_publish(&c->snapshot,&p);
+    if(sr!=OBS_SNAP_OK) {
+        if(sr==OBS_SNAP_OVERFLOW && c->snapshot.generation==UINT64_MAX)
+            (void)stop(c,OBS_REG_OVERFLOW);
+        else (void)obs_coord_invalidate(c,session,generation,now);
+    }
     if(sr==OBS_SNAP_OK && c->snapshot.snapshot.validity_ms>ttl)
         c->snapshot.snapshot.validity_ms=ttl;
     return sr;
-invalid:
-    (void)obs_coord_invalidate(c,c->registry.session,p->context_generation,p->now_ms);
-    return OBS_SNAP_INVALID;
 }
 enum obs_snapshot_status obs_coord_read(const struct obs_coordinator *c,
     const struct obs_page_request *q,uint64_t now,bool authorized,struct obs_page *out)

@@ -7,7 +7,7 @@
 static struct obs_coordinator c,before;
 static struct obs_census census;
 static struct obs_inventory v;
-static struct obs_publish p,old;
+static uint64_t old_generation,old_now;
 static struct obs_page page;
 static struct obs_page_request q,cursor;
 static struct obs_decision decision;
@@ -57,18 +57,20 @@ static void point(struct obs_ap target,uint64_t now,uint64_t id,uint16_t rcpi)
 }
 static void publish(uint64_t now)
 {
-    p=(struct obs_publish){.context_generation=c.registry.generation,.now_ms=now,
-        .complete=true,.count=census.client_count};
-    for(unsigned int i=0;i<p.count;++i)
-        p.rows[i]=(struct obs_publish_row){
-            .association_key=census.clients[i].entry_lifetime,
-            .context_generation=p.context_generation,.evaluation_ms=now,.validity_ms=5000,
-            .current_frequency=census.clients[i].receiver.frequency_mhz,
-            .decision={.status=OBS_DEC_INSUFFICIENT,.reason=OBS_DEC_R_CONTEXT}};
-    if(p.count && decision.candidate_id) {
-        p.rows[0].decision=decision; p.rows[0].candidate_frequency=5745;
+    for(unsigned int i=0;i<census.client_count;++i) {
+        struct obs_inventory inv=v;
+        const struct obs_census_client *cl=&census.clients[i];
+        inv.current=(struct obs_context){.session=71,.client=cl->client,
+            .lifecycle=cl->entry_lifetime,.epoch=cl->epoch,.receiver=cl->receiver,
+            .target=cl->receiver,.settled=true,.associated=true,.local_scope=true};
+        inv.generation=c.registry.generation;
+        inv.now_ms=inv.captured_ms=inv.rows[0].capacity.observed_ms=now;
+        inv.rows[0].capacity.generation=inv.generation;
+        struct obs_decision actual;
+        assert(obs_coord_evaluate(&c,&inv,&actual)==OBS_REG_OK);
+        if(!i) decision=actual;
     }
-    assert(obs_coord_publish(&c,&p)==OBS_SNAP_OK);
+    assert(obs_coord_publish(&c,71,c.registry.generation,now)==OBS_SNAP_OK);
 }
 static void seeded(void)
 {
@@ -79,7 +81,6 @@ static void seeded(void)
         point(v.current.receiver,now,id,60);
         point(v.rows[0].ap,now,id,76);
         v.now_ms=v.captured_ms=v.rows[0].capacity.observed_ms=now;
-        assert(obs_coord_evaluate(&c,&v,&decision)==OBS_REG_OK);
         publish(now);
     }
     assert(decision.status==OBS_DEC_WOULD_CONSIDER && c.history.used==2 &&
@@ -88,14 +89,16 @@ static void seeded(void)
     assert(obs_coord_read(&c,&q,10000,true,&page)==OBS_SNAP_OK && page.more);
     cursor=(struct obs_page_request){.cursor_present=true,.instance=page.instance,
         .generation=page.generation,.offset=page.next_offset};
-    old=p;
+    old_generation=c.registry.generation; old_now=10000;
 }
 static void erased(void)
 {
     static const struct obs_decision_state zero[OBS_REG_CLIENT_MAX]={0};
     static const struct obs_history_slot empty[OBS_HISTORY_SLOTS]={0};
+    static const struct obs_publish_row rows[OBS_REG_CLIENT_MAX]={0};
     assert(!c.history.used && !memcmp(c.history.slots,empty,sizeof(empty)) &&
-        !memcmp(c.decisions,zero,sizeof(zero)) && !c.snapshot.snapshot.ready);
+        !memcmp(c.decisions,zero,sizeof(zero)) &&
+        !memcmp(c.evaluated,rows,sizeof(rows)) && !c.snapshot.snapshot.ready);
 }
 static void no_page(uint64_t now)
 {
@@ -106,33 +109,30 @@ static void no_page(uint64_t now)
 static void changed(void)
 {
     seeded(); before=c;
-    assert(obs_coord_read(&c,&q,10001,true,&page)==OBS_SNAP_OK);
+    assert(obs_coord_read(&c,&q,10000,true,&page)==OBS_SNAP_OK);
     assert(!memcmp(&c,&before,sizeof(c)));
     fresh(11000); census.clients[0].epoch++;
     assert(obs_coord_commit(&c,&census)==OBS_REG_CHANGED && c.registry.generation==3);
     erased(); no_page(11000);
     assert(obs_coord_read(&c,&cursor,11000,true,&page)==OBS_SNAP_RETRY);
     before=c;
-    assert(obs_coord_publish(&c,&old)==OBS_SNAP_RETRY);
+    assert(obs_coord_publish(&c,71,old_generation,old_now)==OBS_SNAP_RETRY);
     assert(obs_coord_evaluate(&c,&v,&decision)==OBS_REG_RETRY);
     assert(!memcmp(&c,&before,sizeof(c)));
-    /* New generation may publish a genuinely new evaluation, not old
-     * rows re-labelled with a new generation. */
-    old.context_generation=3; old.now_ms=11000;
-    for(unsigned int i=0;i<old.count;++i) old.rows[i].context_generation=3;
-    assert(obs_coord_publish(&c,&old)==OBS_SNAP_INVALID);
+    assert(obs_coord_publish(&c,71,3,11000)==OBS_SNAP_UNAVAILABLE);
+    struct obs_inventory stale=v; stale.generation=3; stale.now_ms=11000;
+    assert(obs_coord_evaluate(&c,&stale,&decision)==OBS_REG_INVALID);
     erased(); no_page(11000);
-    fresh(12000); assert(obs_coord_commit(&c,&census)==OBS_REG_CHANGED);
-    decision=(struct obs_decision){0}; publish(12000);
-    assert(obs_coord_read(&c,&q,12000,true,&page)==OBS_SNAP_OK);
-    assert(obs_coord_read(&c,&cursor,12000,true,&page)==OBS_SNAP_RETRY);
+    publish(11000);
+    assert(obs_coord_read(&c,&q,11000,true,&page)==OBS_SNAP_OK);
+    assert(obs_coord_read(&c,&cursor,11000,true,&page)==OBS_SNAP_RETRY);
 }
 static void invalidated(void)
 {
     seeded();
     assert(obs_coord_invalidate(&c,71,2,11000)==OBS_REG_CHANGED);
     erased(); no_page(11000);
-    assert(obs_coord_publish(&c,&old)==OBS_SNAP_RETRY);
+    assert(obs_coord_publish(&c,71,old_generation,old_now)==OBS_SNAP_RETRY);
     assert(obs_coord_commit(&c,&census)==OBS_REG_RETRY);
     fresh(12000); assert(obs_coord_commit(&c,&census)==OBS_REG_CHANGED);
     decision=(struct obs_decision){0}; publish(12000);
@@ -159,9 +159,7 @@ static void expired(void)
     assert(obs_coord_read(&c,&cursor,16000,true,&page)==OBS_SNAP_RETRY);
     setup(); fresh(2000); census.ap_count=census.client_count=0;
     assert(obs_coord_commit(&c,&census)==OBS_REG_CHANGED);
-    decision=(struct obs_decision){0}; p=(struct obs_publish){.context_generation=c.registry.generation,
-        .now_ms=6999,.complete=true};
-    assert(obs_coord_publish(&c,&p)==OBS_SNAP_OK);
+    assert(obs_coord_publish(&c,71,c.registry.generation,6999)==OBS_SNAP_OK);
     assert(obs_coord_read(&c,&q,6999,true,&page)==OBS_SNAP_OK && !page.count && page.validity_ms==1);
     assert(obs_coord_tick(&c,71,c.registry.generation,7000)==OBS_REG_EXPIRED);
     erased(); no_page(7000);
@@ -181,6 +179,24 @@ static void terminals(void)
     assert(obs_coord_invalidate(&c,71,2,11000)==OBS_REG_OVERFLOW && c.stopped);
     erased(); no_page(11000);
 }
+static void evaluated_only(void)
+{
+    seeded(); before=c;
+    assert(obs_coord_publish(&c,71,2,10000)==OBS_SNAP_RETRY);
+    assert(!memcmp(&c,&before,sizeof(c)));
+    assert(obs_coord_publish(&c,71,2,10001)==OBS_SNAP_UNAVAILABLE);
+    assert(obs_coord_read(&c,&q,10001,true,&page)==OBS_SNAP_EXPIRED);
+    fresh(11000); assert(obs_coord_commit(&c,&census)==OBS_REG_OK);
+    point(v.current.receiver,11000,6,60);
+    assert(obs_coord_publish(&c,71,2,11000)==OBS_SNAP_UNAVAILABLE);
+    publish(11000);
+    assert(obs_coord_read(&c,&q,11000,true,&page)==OBS_SNAP_OK);
+    struct obs_input bad={.current=v.current,.collected_ms=11000,.now_ms=11000,
+        .collection_time_present=true};
+    bad.current.epoch++;
+    assert(obs_coord_ingest(&c,2,7,&bad)==OBS_H_INVALID);
+    erased(); no_page(11000);
+}
 int main(void)
 {
     changed(); puts("PASS coordinator changed census clears actual history/qualified decision/snapshot and fences stale writers/cursors");
@@ -188,6 +204,7 @@ int main(void)
     malformed(); puts("PASS coordinator invalid/incomplete current census revokes all dependent evidence");
     expired(); puts("PASS coordinator expiry read is immutable; writer revokes populated and empty census at exact TTL");
     terminals(); puts("PASS coordinator stale clock writer isolated; current rollback and counter exhaustion terminally erase all stores");
+    evaluated_only(); puts("PASS coordinator publishes only actual same-batch evaluations; no caller relabel or repeated renewal");
     printf("PASS offline coordinator bytes=%zu\n",sizeof(c));
     return 0;
 }
