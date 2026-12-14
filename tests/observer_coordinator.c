@@ -367,6 +367,66 @@ static void near_max_clock(void)
         page.validity_ms==4001);
     assert(!memcmp(&c,&before,sizeof(c)));
 }
+static void collection_and_conflict(void)
+{
+    seeded();
+    struct obs_input x={.observed=v.current,.current=v.current,.source=OBS_DOWNLINK_BEACON,
+        .now_ms=10100,.collected_ms=10100,.collection_ttl_ms=600,
+        .rf_ms=10100,.rf_ttl_ms=30000,.rf_id=6,.present=true,.collection_time_present=true,
+        .replay_verified=true,.rf_time_present=true,.rcpi=60,.rsni=40,
+        .rcpi_present=true,.rsni_present=true,.compatible_report=true};
+    assert(obs_coord_ingest(&c,2,6,&x)==OBS_H_OK);
+    struct obs_input ref=x;
+    x.current.target=x.observed.target=v.rows[0].ap; x.rcpi=76; x.collection_ttl_ms=30000;
+    assert(obs_coord_ingest(&c,2,6,&x)==OBS_H_OK);
+    publish(10100);
+    assert(c.snapshot.snapshot.validity_ms==600);
+    assert(obs_coord_read(&c,&q,10699,true,&page)==OBS_SNAP_OK);
+    assert(obs_coord_read(&c,&q,10700,true,&page)==OBS_SNAP_EXPIRED);
+    /* Same capture, same original time, changed value: contradiction,
+     * not a replacement or new independent RF observation. */
+    ref.now_ms=10101; ref.rcpi=61;
+    assert(obs_coord_ingest(&c,2,6,&ref)==OBS_H_INVALID);
+    erased(); no_page(10101);
+}
+static void history_capacity(void)
+{
+    setup(); fresh(2000);
+    census.client_count=OBS_REG_CLIENT_MAX;
+    census.aps[0].associated=OBS_REG_CLIENT_MAX;
+    for(unsigned int i=0;i<census.client_count;++i)
+        census.clients[i]=(struct obs_census_client){.client=100u+i,
+            .entry_lifetime=200u+i,.epoch=1,.receiver=census.aps[0].ap};
+    assert(obs_coord_commit(&c,&census)==OBS_REG_CHANGED);
+    uint64_t gen=c.registry.generation;
+    struct obs_input x={0};
+    for(unsigned int i=0;i<census.client_count;++i) {
+        const struct obs_census_client *cl=&census.clients[i];
+        x=(struct obs_input){.current={.session=71,.client=cl->client,
+            .lifecycle=cl->entry_lifetime,.epoch=cl->epoch,.receiver=cl->receiver,
+            .target=cl->receiver,.settled=true,.associated=true,.local_scope=true},
+            .now_ms=2000,.collected_ms=2000,.collection_ttl_ms=5000,
+            .present=true,.collection_time_present=true,.signal_present=true,.uplink_dbm=-65};
+        x.observed=x.current;
+        x.source=OBS_UPLINK_EVENT;
+        assert(obs_coord_ingest(&c,gen,1,&x)==OBS_H_COLLECTION_ONLY);
+        x.source=OBS_UPLINK_AVG;
+        assert(obs_coord_ingest(&c,gen,1,&x)==OBS_H_COLLECTION_ONLY);
+        x.signal_present=false; x.rcpi=60; x.rsni=40;
+        x.rcpi_present=x.rsni_present=x.compatible_report=true;
+        x.source=OBS_DOWNLINK_BEACON;
+        assert(obs_coord_ingest(&c,gen,1,&x)==OBS_H_COLLECTION_ONLY);
+        x.source=OBS_DOWNLINK_LINK;
+        assert(obs_coord_ingest(&c,gen,1,&x)==OBS_H_COLLECTION_ONLY);
+    }
+    assert(c.history.used==OBS_HISTORY_SLOTS);
+    publish(2000);
+    assert(obs_coord_read(&c,&q,2000,true,&page)==OBS_SNAP_OK);
+    x.source=OBS_DOWNLINK_BEACON;
+    x.current.target=x.observed.target=census.aps[1].ap;
+    assert(obs_coord_ingest(&c,gen,1,&x)==OBS_H_FULL);
+    erased(); no_page(2000);
+}
 int main(void)
 {
     changed(); puts("PASS coordinator changed census clears actual history/qualified decision/snapshot and fences stale writers/cursors");
@@ -381,6 +441,8 @@ int main(void)
     multi_candidate_horizon(); puts("PASS nonwinning comparable and excluded capacity bound same-ms replacement and old cursor");
     sticky_domain(); puts("PASS expired dependency horizon cannot erase sticky same-generation comparison domain fence");
     near_max_clock(); puts("PASS coordinator near UINT64_MAX freshness uses subtraction without overflow");
+    collection_and_conflict(); puts("PASS coordinator original collection TTL independently bounds RF and conflicting capture revokes all");
+    history_capacity(); puts("PASS coordinator 128 occupied history streams and overflow revoke qualified publication state");
     printf("PASS offline coordinator bytes=%zu\n",sizeof(c));
     return 0;
 }
