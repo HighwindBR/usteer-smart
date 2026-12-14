@@ -29,6 +29,9 @@
 #include "config_safety.h"
 #include "node.h"
 #include "event.h"
+#ifdef USTEER_OBSERVER_LAB
+#include "observer/daemon_lifetime.h"
+#endif
 
 static struct blob_buf b;
 static KVLIST(host_info, kvlist_blob_len);
@@ -405,6 +408,9 @@ usteer_config_apply(struct blob_attr *msg, bool full, bool validate_only)
 	 * Invalidation is generation-based, not a reentrant list free.
 	 * Even an accepted no-op conservatively invalidates in-flight decisions. */
 	usteer_policy_config_generation++;
+#ifdef USTEER_OBSERVER_LAB
+	obs_daemon_scope_boundary();
+#endif
 	if (!was_btm_suppressed && config.suppress_btm_query_replies)
 		usteer_local_node_invalidate_btm_queries();
 	if (was_roam_enabled && !config.roam_scan_snr && !config.roam_trigger_snr)

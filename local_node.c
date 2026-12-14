@@ -52,6 +52,13 @@ bool obs_daemon_scope_configure(const char *text)
 	if (obs_daemon_ready()) return false;
 	return obs_scope_parse(&observer_expected,text);
 }
+void obs_daemon_scope_boundary(void)
+{
+	/* Startup may legitimately advance the gap before initial mapping.
+	 * Never rebind a previously mapped scope on a later observation. */
+	if (observer_mapping.bound)
+		obs_scope_revoke(&observer_mapping);
+}
 static void observer_discovery_lost(void)
 {
 	obs_discovery_invalidate(&observer_discovery);

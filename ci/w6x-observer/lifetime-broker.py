@@ -40,7 +40,9 @@ with log.open("w") as output:
                                          ("topology-server", "capture-client"),
                                          ("topology-server", "scope-extra"),
                                          ("topology-server", "scope-missing"),
-                                         ("topology-server", "scope-disabled")):
+                                         ("topology-server", "scope-disabled"),
+                                         ("server", "scope-startup-context"),
+                                         ("server", "scope-config-boundary")):
             with (work / (server_mode + ".log")).open("w+") as server_log:
                 server = subprocess.Popen([async_exe, server_mode, str(sock)],
                                           stdout=server_log, stderr=subprocess.STDOUT, env=env)

@@ -14,8 +14,10 @@ bool obs_daemon_ready(void)
 }
 void obs_daemon_fault(void)
 {
-    if (enabled)
+    if (enabled) {
         life.blocked = true;
+        obs_daemon_scope_boundary();
+    }
 }
 static void advance(void)
 {
@@ -40,6 +42,7 @@ void obs_daemon_stop(void)
 {
     enabled = false;
     terminated = true;
+    obs_daemon_scope_boundary();
     life.blocked = true;
     memset(life.aps, 0, sizeof(life.aps));
     memset(life.clients, 0, sizeof(life.clients));
@@ -62,6 +65,7 @@ void obs_daemon_gap(void)
 {
     if (!obs_daemon_ready())
         return;
+    obs_daemon_scope_boundary();
     /* Unknown continuity: never carry an epoch across a coverage gap.
      * Global conservative fence, bounded by fixed ledger capacity. */
     for (unsigned int i = 0; i < OBS_LIFE_ENTRY_MAX; ++i)

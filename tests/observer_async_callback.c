@@ -312,7 +312,24 @@ static void capture_both(void)
     usteer_free_node(ubus_ctx,bnode);
     assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));
 }
-static bool transport_loss_seen;
+static bool transport_loss_seen, pending_flush_seen;
+static uint64_t before_flush_serial;
+static void pending_flush(struct ubus_request *req,int ret)
+{
+    /* Observe the actual pinned libubus error callback before its
+     * connection_lost hook. Never change the callback's return/status. */
+    assert(ret!=0 && !transport_loss_seen && obs_daemon_ready());
+    struct usteer_local_node *ln=container_of(req,struct usteer_local_node,req);
+    assert(ln->req_state==REQ_CLIENTS);
+    usteer_local_node_req_cb(req,ret);
+    struct obs_completed_ap cap;
+    assert(!completed(ln,&cap) && !epoch(ln));
+    assert(observer_completed.serial==before_flush_serial);
+    assert(!obs_req_cancel(&observer_requests,ln->node.observer_id));
+    assert(observer_mapping.blocked && !observer_mapping.bound && !obs_daemon_scope_mapped());
+    pending_flush_seen=true;
+    puts("PASS actual pending EOF flush error revokes mapping and epoch without minting capture before loss callback");
+}
 static void previous_loss(struct ubus_context *ctx)
 {
     (void)ctx;
@@ -329,6 +346,7 @@ static void previous_loss(struct ubus_context *ctx)
         assert(!observer_completed.slots[i].valid);
     }
     assert(!obs_daemon_start(72));
+    assert(pending_flush_seen && observer_mapping.blocked && !observer_mapping.bound);
     transport_loss_seen=true;
     uloop_end(); /* fixture's original legacy-equivalent loss callback */
 }
@@ -339,20 +357,54 @@ static void transport_fixture(void)
     assert(!obs_daemon_transport_attach(ubus_ctx)); /* no double chain */
     usteer_local_nodes_init(ubus_ctx);
     struct usteer_local_node *ln=avl_find_element(&local_nodes,obj.name,ln,node.avl);
-    assert(ln);
+    assert(ln && obs_daemon_scope_mapped());
     uloop_timeout_cancel(&ln->update);
+    /* Isolate the pending-EOF boundary from startup frequency discovery.
+     * Test-only context setup; separate startup test uses real first DATA. */
     ln->node.freq=2462;
-    usteer_telemetry_context_changed(&ln->node);
     begin(ln); call(ln->obj_id,"data"); call(ln->obj_id,"finish_ok");
     struct obs_completed_ap cap;
-    assert(completed(ln,&cap) && cap.count==1 && epoch(ln));
-    uloop_timeout_cancel(&ln->req_timer);
+    assert(completed(ln,&cap) && cap.count==1 && epoch(ln) && obs_daemon_scope_mapped());
+    before_flush_serial=observer_completed.serial;
+    begin(ln); call(ln->obj_id,"data");
+    assert(!completed(ln,&cap) && epoch(ln) && obs_daemon_scope_mapped());
+    ln->req.complete_cb=pending_flush;
     puts("LOSS_READY");
     uloop_run_timeout(5000);
-    assert(transport_loss_seen && !completed(ln,&cap));
+    assert(transport_loss_seen && pending_flush_seen && !completed(ln,&cap));
     /* The broker is gone. Local objects are still allocated in the fixture,
      * do not attempt a new RPC for teardown; normal process exit follows. */
     puts("PASS actual broker EOF revokes completed evidence/session before delegating existing loss callback");
+}
+static void scope_boundary_fixture(const char *mode)
+{
+    usteer_local_nodes_init(ubus_ctx);
+    struct usteer_local_node *ln=avl_find_element(&local_nodes,obj.name,ln,node.avl);
+    assert(ln && obs_daemon_scope_mapped());
+    uloop_timeout_cancel(&ln->update);
+    uint64_t old_gap=obs_daemon_gap_token(), old_config=usteer_policy_config_generation;
+    if(!strcmp(mode,"scope-startup-context")) {
+        assert(!ln->node.freq);
+        begin(ln); call(ln->obj_id,"data"); call(ln->obj_id,"finish_ok");
+        assert(ln->node.freq==2462 && ln->node.n_assoc==1 && obs_daemon_gap_token()>old_gap);
+        assert(!epoch(ln));
+        struct obs_completed_ap cap;
+        assert(!completed(ln,&cap));
+        puts("PASS actual first get_clients frequency learning invalidates initial mapping and refuses unsettled capture");
+    } else {
+        assert(!strcmp(mode,"scope-config-boundary"));
+        /* A real accepted no-op config in this isolated fixture; no UCI. */
+        assert(!usteer_config_apply(NULL,false,true));
+        assert(obs_daemon_scope_mapped() && usteer_policy_config_generation==old_config);
+        assert(!usteer_config_apply(NULL,false,false));
+        assert(usteer_policy_config_generation==old_config+1);
+        puts("PASS actual accepted config revokes scope while validate-only leaves mapping intact");
+    }
+    assert(observer_mapping.blocked && !observer_mapping.bound && !obs_daemon_scope_mapped());
+    observer_scope_bind();
+    assert(observer_mapping.blocked && !observer_mapping.bound);
+    assert(observer_discovery.valid); /* original historical discovery not rewritten */
+    usteer_free_node(ubus_ctx,ln);
 }
 static void scope_disable_node(struct usteer_node *node)
 {
@@ -411,12 +463,19 @@ int main(int argc, char **argv)
     }
     if(!strcmp(argv[1],"topology-client") || !strcmp(argv[1],"scope-disabled"))
         assert(obs_daemon_scope_configure("hostapd.synthetic-async,hostapd.synthetic-topology-extra"));
+    if(!strcmp(argv[1],"transport-client") || !strcmp(argv[1],"scope-startup-context") ||
+        !strcmp(argv[1],"scope-config-boundary"))
+        assert(obs_daemon_scope_configure("hostapd.synthetic-async"));
     if(!strcmp(argv[1],"scope-extra"))
         assert(obs_daemon_scope_configure("hostapd.synthetic-async"));
     if(!strcmp(argv[1],"scope-missing"))
         assert(obs_daemon_scope_configure("hostapd.synthetic-async,hostapd.synthetic-missing"));
     assert(obs_daemon_start(71));
     obs_daemon_coverage_set(true);
+    if (!strcmp(argv[1],"scope-startup-context") || !strcmp(argv[1],"scope-config-boundary")) {
+        scope_boundary_fixture(argv[1]);
+        goto cleanup;
+    }
     if (!strncmp(argv[1],"scope-",6)) {
         scope_negative(argv[1]);
         goto cleanup;
