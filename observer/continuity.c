@@ -64,7 +64,7 @@ static bool current_ok(const struct obs_continuity *s,const struct obs_discovery
         if(f.ap!=m->ap || f.peer!=m->peer || x->scope_id!=m->scope_id ||
             f.session!=c->session || f.config!=c->config || f.gap!=c->gap ||
             f.revision!=c->revision || !f.context || f.context==UINT64_MAX ||
-            f.frequency<=0 || !obs_frequency_supported(f.frequency)) return false;
+            f.frequency<=0 || !obs_frequency_supported((uint32_t)f.frequency)) return false;
     }
     return true;
 }

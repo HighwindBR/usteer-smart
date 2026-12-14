@@ -43,4 +43,9 @@ enum obs_reg_status obs_lease_gate_stop(struct obs_lease_gate *g,
 enum obs_reg_status obs_lease_gate_read(const struct obs_lease_gate *g,
     uint64_t session,uint64_t generation,uint64_t now,const struct obs_lease_sources *src,
     struct obs_leased_census *out,uint64_t *validity_ms);
+/* Context lookup for the synthetic evaluator only. No context is
+ * returned without revalidating the exact currently committed proof. */
+enum obs_reg_status obs_lease_gate_lookup(const struct obs_lease_gate *g,
+    uint64_t session,uint64_t generation,uint64_t client,uint64_t now,
+    const struct obs_lease_sources *src,struct obs_registered_context *out);
 #endif

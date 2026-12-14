@@ -134,6 +134,7 @@ static enum obs_reg_status assemble(const struct obs_lease_gate *g,
            c->members[i].fence.peer!=g->authority.members[i].peer ||
            c->members[i].scope_id!=g->authority.members[i].scope_id)
             return OBS_REG_INVALID;
+    if(src->pool->blocked) return OBS_REG_INVALID;
     if(now<s->last_ms || now<src->pool->last_ms) return OBS_REG_CLOCK;
     if(s->ready && now>=s->active.validated_ms &&
        now-s->active.validated_ms>=OBS_REG_TTL_MS) return OBS_REG_EXPIRED;
@@ -235,4 +236,33 @@ enum obs_reg_status obs_lease_gate_stop(struct obs_lease_gate *g,uint64_t sessio
 {
     enum obs_reg_status rc=writer(g,session,generation,now);
     return rc==OBS_REG_OK?stop(g,OBS_REG_UNAVAILABLE):rc;
+}
+
+enum obs_reg_status obs_lease_gate_lookup(const struct obs_lease_gate *g,
+    uint64_t session,uint64_t generation,uint64_t client,uint64_t now,
+    const struct obs_lease_sources *src,struct obs_registered_context *out)
+{
+    if(!out) return OBS_REG_INVALID;
+    memset(out,0,sizeof(*out));
+    if(!client) return OBS_REG_INVALID;
+    struct obs_leased_census verified;
+    uint64_t ttl;
+    enum obs_reg_status rc=obs_lease_gate_read(g,session,generation,now,src,&verified,&ttl);
+    if(rc!=OBS_REG_OK) return rc;
+    const struct obs_census *c=&verified.census;
+    for(unsigned int i=0;i<c->client_count;++i) {
+        const struct obs_census_client *cl=&c->clients[i];
+        if(cl->client!=client) continue;
+        for(unsigned int j=0;j<c->ap_count;++j) {
+            const struct obs_census_ap *ap=&c->aps[j];
+            if(!same_ap(ap->ap,cl->receiver)) continue;
+            out->context=(struct obs_context){.session=session,.client=client,
+                .lifecycle=cl->entry_lifetime,.epoch=cl->epoch,.receiver=cl->receiver,
+                .target=cl->receiver,.settled=true,.associated=true,.local_scope=true};
+            out->generation=generation; out->scope_id=ap->scope_id; out->validity_ms=ttl;
+            return OBS_REG_OK;
+        }
+        return OBS_REG_INVALID;
+    }
+    return OBS_REG_NOT_FOUND;
 }

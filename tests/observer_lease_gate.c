@@ -128,12 +128,35 @@ static void terminal(void)
     unavailable(); assert(commit(302)==OBS_REG_UNAVAILABLE);
     assert(obs_lease_gate_init(&g,&s,&d,302)==OBS_REG_INVALID);
 }
+static void lookup(void)
+{
+    first();
+    struct obs_registered_context x;
+    saved=g;
+    assert(obs_lease_gate_lookup(&g,71,2,300,500,&src,&x)==OBS_REG_OK &&
+        x.context.client==300 && x.context.lifecycle==200 && x.context.epoch==400 &&
+        x.context.receiver.id==1 && x.context.receiver.generation==100 &&
+        x.context.local_scope && x.generation==2 && x.scope_id==42 && x.validity_ms==4700);
+    assert(!memcmp(&g,&saved,sizeof(g)));
+    assert(obs_lease_gate_lookup(&g,71,2,999,500,&src,&x)==OBS_REG_NOT_FOUND && !x.context.client);
+    assert(obs_lease_gate_lookup(&g,71,1,300,500,&src,&x)==OBS_REG_RETRY && !x.context.client);
+    assert(obs_lease_gate_lookup(&g,71,2,300,500,NULL,&x)==OBS_REG_UNAVAILABLE && !x.context.client);
+    assert(obs_lease_gate_tick(&g,71,2,500,NULL)==OBS_REG_UNAVAILABLE && g.generation==3);
+    unavailable();
+    assert(commit(501)==OBS_REG_RETRY);
+    record(0,600); record(1,700);
+    assert(commit(701)==OBS_REG_CHANGED && g.generation==4);
+    assert(obs_lease_gate_lookup(&g,71,4,300,701,&src,&x)==OBS_REG_OK && x.generation==4);
+    obs_completed_clear(&p);
+    assert(tick(701)==OBS_REG_INVALID && g.stopped); unavailable();
+}
 int main(void)
 {
     renewal(); puts("PASS lease gate revalidates original proof beyond discovery TTL without weakening strict Registry or renewing reads");
     pending(); puts("PASS lease gate pending boundary fences old lease and stale writers; new captures recover in new generation");
     contradiction(); puts("PASS lease gate same-token row contradiction, peer gap and authority revocation terminally fail closed");
     terminal(); puts("PASS lease gate clock rollback exhaustion and explicit stop erase active rows without reuse");
+    lookup(); puts("PASS lease gate context lookup revalidates proof; missing source and terminal pool loss revoke");
     printf("PASS offline lease gate bytes=%zu\n",sizeof(g));
     return 0;
 }

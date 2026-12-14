@@ -64,7 +64,7 @@ static enum obs_assembly_status assemble_rows(const struct obs_discovery *origin
         if(c.captured_ms>latest) latest=c.captured_ms;
         if(latest-earliest>OBS_REG_SKEW_MS)
             return fail(out,OBS_ASSEMBLY_SKEW);
-        struct obs_ap ap={.id=f.ap,.generation=f.context,.frequency_mhz=f.frequency};
+        struct obs_ap ap={.id=f.ap,.generation=f.context,.frequency_mhz=(uint32_t)f.frequency};
         out->aps[i]=(struct obs_census_ap){.ap=ap,.scope_id=m->scope_id,
             .captured_ms=c.captured_ms,.capture_id=c.capture_id,.associated=c.count,
             .settled=true,.complete=true};

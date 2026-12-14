@@ -16,6 +16,8 @@ on:
       - 'tests/observer_coordinator.c'
       - 'tests/observer_scope.c'
       - 'observer/continuity.*'
+      - 'observer/lease_gate.*'
+      - 'tests/observer_lease_gate.c'
       - 'observer/assembly.*'
       - 'tests/observer_continuity.c'
       - 'tests/observer_assembly.c'
