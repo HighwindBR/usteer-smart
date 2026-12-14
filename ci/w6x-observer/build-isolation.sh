@@ -60,7 +60,7 @@ flags=(-std=gnu99 -O1 -g -Wall -Werror -fno-pie -fno-omit-frame-pointer
     -fsanitize=address,undefined -fno-sanitize-recover=all -I"$prefix/include"
     -DUSTEER_OBSERVER_LAB=1)
 cc "${flags[@]}" -Dmain=usteer_unused_daemon_main -c "$repo/main.c" -o "$work/coverage-main.o"
-sources=(node.c sta.c policy.c ubus.c remote.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c diagnostics.c correlation.c quality.c observer/coverage.c observer/lifetime.c observer/daemon_lifetime.c observer/session.c observer/request.c observer/discovery.c observer/completed.c observer/scope.c)
+sources=(node.c sta.c policy.c ubus.c remote.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c diagnostics.c correlation.c quality.c observer/coverage.c observer/lifetime.c observer/daemon_lifetime.c observer/session.c observer/request.c observer/discovery.c observer/completed.c observer/scope.c observer/r24_input.c observer/normalize.c)
 for i in "${!sources[@]}"; do sources[$i]="$repo/${sources[$i]}"; done
 cc "${flags[@]}" -no-pie "$repo/tests/observer_capture_callback.c" "$work/coverage-main.o" "${sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--wrap=calloc -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-capture-callback"
@@ -102,7 +102,7 @@ cc "${flags[@]}" -no-pie "$repo/tests/observer_scope.c" "$repo/observer/scope.c"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-scope"
 # Real asynchronous get_clients fixture (same private broker).
 cc "${flags[@]}" -no-pie "$repo/tests/observer_async_callback.c" "$work/coverage-main.o" "${sources[@]}" \
-    "$repo/observer/continuity.c" "$repo/observer/normalize.c" \
+    "$repo/observer/continuity.c" "$repo/observer/history.c" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-async-callback"
 # Reuse the established private-broker pattern: root only in ephemeral CI.
 # A single supervisor owns both child processes and reports startup errors.

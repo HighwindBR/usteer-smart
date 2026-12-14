@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include "../observer/discovery.h"
 #include "../observer/continuity.h"
+#include "../observer/r24_input.h"
+#include "../observer/history.h"
 #include <unistd.h>
 static bool lease_record(struct obs_completed_pool *, const struct obs_req_stage *,
     struct obs_completed_fence, uint64_t, const struct obs_life_entry *);
@@ -231,11 +233,40 @@ static void report_fixture(void)
     assert(obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&next) &&
         next.capture_id==link.capture_id && next.received_ms==link.received_ms);
     puts("PASS actual private ubus link notification binds original receipt; missing required field cannot renew");
+    struct obs_r24_observation ob;
+    struct obs_normalized norm;
+    static struct obs_history history;
+    assert(obs_history_begin(&history,71,1,observer_now())==OBS_H_OK);
+    assert(obs_daemon_downlink_observation(lr,MEAS_SOURCE_LINK,observer_now(),&ob));
+    norm=obs_normalize(&ob.input);
+    assert(ob.capture_id==link.capture_id && ob.input.collected_ms==link.received_ms &&
+        ob.input.observed.epoch==link.epoch && ob.input.current.epoch==link.epoch &&
+        !ob.input.observed.local_scope && !ob.input.current.local_scope &&
+        !ob.input.replay_verified && !ob.input.rf_time_present && !ob.input.rf_id &&
+        !norm.descriptive && !norm.independent_rf && (norm.reasons&OBS_CONTEXT) &&
+        (norm.report_quality_flags&QUALITY_CORRELATION));
+    assert(obs_history_ingest(&history,1,ob.capture_id,&ob.input)==OBS_H_INVALID);
+    usteer_update_time(); usteer_sta_info_update(si,-65,true);
+    struct obs_uplink_capture up;
+    assert(obs_daemon_uplink_read(si,observer_now(),&up) &&
+        obs_daemon_uplink_observation(si,observer_now(),&ob));
+    norm=obs_normalize(&ob.input);
+    assert(ob.capture_id==up.capture_id && ob.input.collected_ms==up.collected_ms &&
+        ob.input.observed.epoch==up.epoch && !ob.input.observed.local_scope &&
+        !ob.input.current.local_scope && !ob.input.replay_verified &&
+        !ob.input.rf_time_present && !ob.input.rf_id && !norm.descriptive &&
+        !norm.independent_rf && (norm.reasons&OBS_CONTEXT));
+    assert(obs_history_ingest(&history,1,ob.capture_id,&ob.input)==OBS_H_INVALID);
+    puts("PASS actual private collection bridge preserves identity and quality without scope/RF or history credit");
     begin(ln); call(peer,"data");
     assert(epoch(ln)==link.epoch && si->connected==STA_CONNECTED);
     send_report(peer,"link_second");
     assert(lr->samples[MEAS_SOURCE_LINK].metadata.value[REPORT_DIALOG_TOKEN]==2 &&
         !obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&next));
+    assert(!obs_daemon_downlink_observation(lr,MEAS_SOURCE_LINK,observer_now(),&ob) &&
+        !ob.capture_id && !ob.input.present);
+    assert(!obs_daemon_uplink_observation(si,observer_now(),&ob) &&
+        !ob.capture_id && !ob.input.present);
     call(peer,"finish_ok");
     assert(!obs_daemon_downlink_read(lr,MEAS_SOURCE_LINK,observer_now(),&next));
     send_report(peer,"link_first");

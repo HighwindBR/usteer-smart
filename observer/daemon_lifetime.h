@@ -79,4 +79,12 @@ bool obs_daemon_downlink_bound(const struct usteer_measurement_report *mr,
     struct obs_downlink_capture *out);
 bool obs_daemon_downlink_read(struct usteer_measurement_report *mr,
     unsigned int source, uint64_t now, struct obs_downlink_capture *out);
+
+/* Internal, unscoped adapter outputs. True is binding availability only.
+ * No scope grant; never use as an operational publication or action input. */
+struct obs_r24_observation;
+bool obs_daemon_uplink_observation(const struct sta_info *si,uint64_t now,
+    struct obs_r24_observation *out);
+bool obs_daemon_downlink_observation(struct usteer_measurement_report *mr,
+    unsigned int source,uint64_t now,struct obs_r24_observation *out);
 #endif

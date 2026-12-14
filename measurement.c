@@ -1,5 +1,6 @@
 #ifdef USTEER_OBSERVER_LAB
 #include "observer/daemon_lifetime.h"
+#include "observer/r24_input.h"
 #endif
 /*
  *   This program is free software; you can redistribute it and/or modify
@@ -400,17 +401,90 @@ static uint32_t telemetry_quality(struct usteer_measurement_report *mr,
 }
 
 #ifdef USTEER_OBSERVER_LAB
-bool obs_daemon_downlink_read(struct usteer_measurement_report *mr,
-    unsigned int source,uint64_t now,struct obs_downlink_capture *out)
+static bool downlink_resolve(struct usteer_measurement_report *mr,
+    unsigned int source,uint64_t now,struct obs_downlink_capture *out,
+    struct sta_info **receiver)
 {
     if(!out) return false;
     memset(out,0,sizeof(*out));
-    if(!mr || source>=MEAS_SOURCE_COUNT || !mr->sta) return false;
+    if(receiver) *receiver=NULL;
+    if(!obs_daemon_ready() || !mr || source>=MEAS_SOURCE_COUNT || !mr->sta) return false;
     struct sta_info *si=telemetry_receiver(mr->sta,mr->samples[source].receiver_bssid);
     if(!obs_daemon_downlink_bound(mr,si,source,now,out)) return false;
     /* Preserve original capture identity even if repeat/quality is limited.
      * A caller must NOT treat provenance success as quality or scope. */
     out->quality_flags=telemetry_quality(mr,(enum usteer_measurement_source)source,now);
+    if(receiver) *receiver=si;
+    return true;
+}
+bool obs_daemon_downlink_read(struct usteer_measurement_report *mr,
+    unsigned int source,uint64_t now,struct obs_downlink_capture *out)
+{
+    return downlink_resolve(mr,source,now,out,NULL);
+}
+static bool current_collection_context(const struct sta_info *si,
+    const struct usteer_node *target,struct obs_context *out)
+{
+    struct obs_life_entry e;
+    uint64_t session=obs_daemon_session();
+    if(!si || !target || !obs_daemon_read(session,si->observer_id,&e) ||
+        !e.epoch || si->connected!=STA_CONNECTED ||
+        !obs_daemon_collection_ready(e.ap)) return false;
+    *out=(struct obs_context){
+        .session=session,.client=e.client,.lifecycle=e.id,.epoch=e.epoch,
+        .receiver={e.ap,si->node->telemetry_context,si->node->freq},
+        .target={target->observer_id,target->telemetry_context,target->freq},
+        .settled=true,.associated=true,.local_scope=false};
+    return true;
+}
+bool obs_daemon_uplink_observation(const struct sta_info *si,uint64_t now,
+    struct obs_r24_observation *out)
+{
+    if(!out) return false;
+    memset(out,0,sizeof(*out));
+    struct obs_uplink_capture x;
+    struct obs_r24_binding b={0};
+    if(!obs_daemon_uplink_read(si,now,&x) ||
+        !current_collection_context(si,si->node,&b.current)) return false;
+    b.captured=(struct obs_context){
+        .session=x.session,.client=x.client,.lifecycle=x.entry,.epoch=x.epoch,
+        .receiver={x.ap,x.context,x.frequency},.target={x.ap,x.context,x.frequency},
+        .settled=true,.associated=true,.local_scope=false};
+    b.captured_ms=x.collected_ms; b.capture_id=x.capture_id; b.capture_bound=true;
+    b.captured_legacy_epoch=x.legacy_epoch; b.current_legacy_epoch=si->association_epoch;
+    b.legacy_epochs_bound=true;
+    uint64_t ttl=(uint64_t)config.local_sta_update*3;
+    if(ttl>OBS_UPLINK_CAPTURE_TTL_MS) ttl=OBS_UPLINK_CAPTURE_TTL_MS;
+    *out=obs_r24_uplink_observation(&si->uplink,&b,now,ttl);
+    return true;
+}
+bool obs_daemon_downlink_observation(struct usteer_measurement_report *mr,
+    unsigned int source,uint64_t now,struct obs_r24_observation *out)
+{
+    if(!out) return false;
+    memset(out,0,sizeof(*out));
+    struct obs_downlink_capture x;
+    struct sta_info *si=NULL;
+    struct obs_r24_binding b={0};
+    if(!downlink_resolve(mr,source,now,&x,&si) ||
+        !current_collection_context(si,mr->node,&b.current)) return false;
+    b.captured=(struct obs_context){
+        .session=x.session,.client=x.client,.lifecycle=x.entry,.epoch=x.epoch,
+        .receiver={x.receiver,x.receiver_context,x.receiver_freq},
+        .target={x.target,x.target_context,x.target_freq},
+        .settled=true,.associated=true,.local_scope=false};
+    b.captured_ms=x.received_ms; b.capture_id=x.capture_id; b.capture_bound=true;
+    b.captured_legacy_epoch=x.legacy_epoch; b.current_legacy_epoch=si->association_epoch;
+    b.legacy_epochs_bound=true;
+    /* Original sample addresses were verified against live objects by
+     * downlink_resolve. Temporary only; never exported or retained here. */
+    const struct usteer_telemetry_sample *s=&mr->samples[source];
+    memcpy(b.receiver_bssid,s->receiver_bssid,6);
+    memcpy(b.target_bssid,s->target_bssid,6);
+    uint32_t ttl=config.measurement_report_timeout;
+    if(ttl>OBS_DOWNLINK_CAPTURE_TTL_MS) ttl=OBS_DOWNLINK_CAPTURE_TTL_MS;
+    *out=obs_r24_downlink_observation(s,(enum usteer_measurement_source)source,
+        &b,now,ttl,true,x.quality_flags);
     return true;
 }
 #endif
