@@ -390,13 +390,19 @@ static void boundary_fixture(void)
     assert(completed(ln,&pending_cap));
     uint64_t old_epoch=epoch(ln), old_revision=obs_daemon_revision();
     obs_test_lease_seed();
+    struct obs_runtime_state before_owner,after_owner;
+    assert(obs_daemon_owner_state(71,&before_owner));
     begin(ln);
+    assert(obs_daemon_owner_state(71,&after_owner) && after_owner.phase==OBS_RUNTIME_WAIT_AUTHORITY &&
+        after_owner.serial==before_owner.serial+1);
     assert(!completed(ln,&pending_cap) && epoch(ln)==old_epoch &&
         obs_daemon_revision()==old_revision);
     obs_test_lease_check(OBS_DAEMON_BOUNDARY_PENDING,ln->node.observer_id,false,true);
     puts("PASS actual get_clients pending drops prior capture and revokes both synthetic lease domains before DATA without epoch churn");
     call(peer,"data"); call(peer,"finish_ok");
     assert(epoch(ln)==old_epoch);
+    assert(obs_daemon_owner_state(71,&after_owner) && after_owner.phase==OBS_RUNTIME_WAIT_AUTHORITY);
+    puts("PASS real runtime owner observes pending before DATA and remains without authority after success");
     seed_boundary(ln,target);
     obs_test_lease_seed();
     unsigned int before=boundary_calls;
@@ -418,10 +424,14 @@ static void boundary_fixture(void)
     begin(ln); call(peer,"data"); call(peer,"finish_ok");
     seed_boundary(ln,target); before=boundary_calls;
     obs_test_lease_seed();
+    assert(obs_daemon_owner_state(71,&before_owner));
     assert(!usteer_config_apply(NULL,false,true));
+    assert(obs_daemon_owner_state(71,&after_owner) && !memcmp(&before_owner,&after_owner,sizeof(before_owner)));
     obs_test_lease_assert_live();
     assert(boundary_armed && boundary_calls==before && boundary_coord.core.snapshot.snapshot.ready);
     assert(!usteer_config_apply(NULL,false,false));
+    assert(obs_daemon_owner_state(71,&after_owner) && after_owner.serial>before_owner.serial && after_owner.phase==OBS_RUNTIME_WAIT_AUTHORITY);
+    puts("PASS real runtime owner validate-only unchanged and accepted config fenced");
     boundary_erased(before);
     obs_test_lease_check(OBS_DAEMON_BOUNDARY_REVOKE,0,false,true);
     puts("PASS actual validate-only preserves lease state; accepted configuration revokes both domains");
@@ -768,6 +778,9 @@ static void previous_loss(struct ubus_context *ctx)
         assert(!observer_completed.slots[i].valid);
     }
     assert(!obs_daemon_start(72));
+    struct obs_runtime_state runtime;
+    assert(obs_daemon_owner_state(71,&runtime) && runtime.phase==OBS_RUNTIME_TERMINAL);
+    puts("PASS real runtime owner terminal before delegated broker loss callback");
     assert(pending_flush_seen && observer_mapping.blocked && !observer_mapping.bound);
     boundary_erased(before_flush_boundary);
     obs_test_lease_check(OBS_DAEMON_BOUNDARY_PENDING,before_flush_ap,true,true);
@@ -901,6 +914,8 @@ int main(int argc, char **argv)
     if(!strcmp(argv[1],"scope-missing"))
         assert(obs_daemon_scope_configure("hostapd.synthetic-async,hostapd.synthetic-missing"));
     assert(obs_daemon_start(71));
+    struct obs_runtime_state runtime;
+    assert(obs_daemon_owner_state(71,&runtime) && runtime.phase==OBS_RUNTIME_WAIT_AUTHORITY && runtime.serial==1);
     obs_daemon_coverage_set(true);
     if (!strcmp(argv[1],"scope-startup-context") || !strcmp(argv[1],"scope-config-boundary")) {
         scope_boundary_fixture(argv[1]);

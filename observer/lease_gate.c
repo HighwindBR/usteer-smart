@@ -287,11 +287,13 @@ enum obs_reg_status obs_lease_gate_commit(struct obs_lease_gate *g,uint64_t sess
 {
     return commit(g,session,generation,now,src,false);
 }
+#ifndef USTEER_OBSERVER_RUNTIME_ONLY
 enum obs_reg_status obs_lease_gate_commit_synthetic_uninterrupted(struct obs_lease_gate *g,
     uint64_t session,uint64_t generation,uint64_t now,const struct obs_lease_sources *src)
 {
     return commit(g,session,generation,now,src,true);
 }
+#endif
 enum obs_reg_status obs_lease_gate_read(const struct obs_lease_gate *g,uint64_t session,
     uint64_t generation,uint64_t now,const struct obs_lease_sources *src,
     struct obs_leased_census *out,uint64_t *ttl)

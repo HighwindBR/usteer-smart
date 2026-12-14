@@ -15,8 +15,10 @@ enum obs_reg_status obs_lease_coord_init(struct obs_lease_coordinator *c,
     const struct obs_continuity *state,const struct obs_discovery *d,uint64_t now);
 enum obs_reg_status obs_lease_coord_commit(struct obs_lease_coordinator *c,
     struct obs_lease_writer w,uint64_t now,const struct obs_lease_sources *src);
+#ifndef USTEER_OBSERVER_RUNTIME_ONLY
 enum obs_reg_status obs_lease_coord_commit_synthetic_uninterrupted(struct obs_lease_coordinator *c,
     struct obs_lease_writer w,uint64_t now,const struct obs_lease_sources *src);
+#endif
 enum obs_reg_status obs_lease_coord_tick(struct obs_lease_coordinator *c,
     struct obs_lease_writer w,uint64_t now,const struct obs_lease_sources *src);
 enum obs_reg_status obs_lease_coord_invalidate(struct obs_lease_coordinator *c,

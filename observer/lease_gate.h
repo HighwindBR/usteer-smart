@@ -39,8 +39,10 @@ enum obs_reg_status obs_lease_gate_commit(struct obs_lease_gate *g,
  * daemon captures cannot establish this. Even then retain evaluation
  * only for an adjacent lease, before old expiry, exact stable context and
  * revision. New proof ALWAYS fences old publications and writers. */
+#ifndef USTEER_OBSERVER_RUNTIME_ONLY
 enum obs_reg_status obs_lease_gate_commit_synthetic_uninterrupted(struct obs_lease_gate *g,
     uint64_t session,uint64_t generation,uint64_t now,const struct obs_lease_sources *src);
+#endif
 enum obs_reg_status obs_lease_gate_tick(struct obs_lease_gate *g,
     uint64_t session,uint64_t generation,uint64_t now,const struct obs_lease_sources *src);
 enum obs_reg_status obs_lease_gate_invalidate(struct obs_lease_gate *g,

@@ -18,13 +18,26 @@ extern void obs_fixture_lease_boundary(enum obs_daemon_boundary_kind kind,uint64
 #define LEASE_BOUNDARY(kind,ap) ((void)(ap))
 #endif
 
+static struct obs_lifetime life;
+static struct obs_runtime_owner runtime_owner;
+static uint64_t receipt_clock(void);
+static void owner_boundary(enum obs_daemon_boundary_kind kind,uint64_t ap)
+{
+    /* Single event-loop writer; no user callbacks or RPC in the owner.
+     * Update the real owner BEFORE the optional independent test sink. */
+    (void)obs_runtime_owner_boundary(&runtime_owner,life.session,kind,ap,receipt_clock());
+    LEASE_BOUNDARY(kind,ap);
+}
+bool obs_daemon_owner_state(uint64_t session,struct obs_runtime_state *out)
+{
+    return obs_runtime_owner_state(&runtime_owner,session,out);
+}
 void obs_daemon_capture_pending(uint64_t ap)
 {
     if (obs_daemon_ready())
-        LEASE_BOUNDARY(OBS_DAEMON_BOUNDARY_PENDING,ap);
+        owner_boundary(OBS_DAEMON_BOUNDARY_PENDING,ap);
 }
 
-static struct obs_lifetime life;
 static uint64_t revision, gap_token;
 static bool enabled, terminated;
 /* Indexed by the bounded lifetime table, not per arbitrary legacy object.
@@ -68,7 +81,7 @@ void obs_daemon_fault(void)
         memset(uplink,0,sizeof(uplink));
         memset(downlink,0,sizeof(downlink));
         obs_daemon_scope_boundary();
-        LEASE_BOUNDARY(OBS_DAEMON_BOUNDARY_TERMINAL,0);
+        owner_boundary(OBS_DAEMON_BOUNDARY_TERMINAL,0);
         FIXTURE_BOUNDARY();
     }
 }
@@ -78,7 +91,7 @@ void obs_daemon_config_changed(void)
     obs_daemon_scope_boundary();
     memset(uplink,0,sizeof(uplink));
     memset(downlink,0,sizeof(downlink));
-    LEASE_BOUNDARY(OBS_DAEMON_BOUNDARY_REVOKE,0);
+    owner_boundary(OBS_DAEMON_BOUNDARY_REVOKE,0);
     FIXTURE_BOUNDARY();
 }
 static void advance(void)
@@ -92,7 +105,7 @@ static void advance(void)
         /* Every previous downlink record is revision-fenced anyway.
          * Erase synchronously; do not retain stale report identifiers. */
         memset(downlink,0,sizeof(downlink));
-        LEASE_BOUNDARY(OBS_DAEMON_BOUNDARY_REVOKE,0);
+        owner_boundary(OBS_DAEMON_BOUNDARY_REVOKE,0);
         FIXTURE_BOUNDARY();
     }
 }
@@ -102,6 +115,11 @@ bool obs_daemon_start(uint64_t session)
     if (terminated || !avl_is_empty(&stations) || !avl_is_empty(&local_nodes) ||
         obs_life_init(&life, session) != OBS_LIFE_OK)
         return false;
+    if (!obs_runtime_owner_start(&runtime_owner,session,receipt_clock())) {
+        life.blocked = true;
+        terminated = true;
+        return false;
+    }
     revision = gap_token = 1;
     enabled = true;
     return true;
@@ -117,7 +135,7 @@ void obs_daemon_stop(void)
     memset(life.entries, 0, sizeof(life.entries));
     memset(uplink,0,sizeof(uplink));
     memset(downlink,0,sizeof(downlink));
-    LEASE_BOUNDARY(OBS_DAEMON_BOUNDARY_TERMINAL,0);
+    owner_boundary(OBS_DAEMON_BOUNDARY_TERMINAL,0);
     FIXTURE_BOUNDARY();
     /* Keep session and high watermark; this process cannot re-enable. */
 }

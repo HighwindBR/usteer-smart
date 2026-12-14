@@ -2,6 +2,7 @@
 #ifndef USTEER_OBSERVER_DAEMON_LIFETIME_H
 #define USTEER_OBSERVER_DAEMON_LIFETIME_H
 #include "lifetime.h"
+#include "runtime_owner.h"
 
 /* Lab-only hooks. No exported RPC. A trusted laboratory process or fixture
  * starts once before objects exist. Never retain legacy pointers: callers
@@ -23,11 +24,8 @@ void obs_daemon_scope_boundary(void);
  * PENDING is emitted immediately after dropping the prior completed AP
  * capture, before invoking the existing get_clients request. Unlike a
  * global gap it must not alter existing epoch/revision or legacy outcome.
- * The current lease owner is wired only in the independent test sink. */
-enum obs_daemon_boundary_kind {
-    OBS_DAEMON_BOUNDARY_PENDING, OBS_DAEMON_BOUNDARY_REVOKE,
-    OBS_DAEMON_BOUNDARY_TERMINAL
-};
+ * The lab runtime owns a dormant coordinator; no authority is granted. */
+bool obs_daemon_owner_state(uint64_t session,struct obs_runtime_state *out);
 void obs_daemon_capture_pending(uint64_t ap);
 /* Accepted configuration generation boundary, not validate-only. */
 void obs_daemon_config_changed(void);

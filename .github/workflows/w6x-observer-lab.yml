@@ -40,6 +40,8 @@ on:
       - 'observer/r24_input.*'
       - 'tests/observer_r24_input.c'
       - 'observer/daemon_lifetime.*'
+      - 'observer/runtime_owner.*'
+      - 'tests/observer_runtime_owner.c'
       - 'tests/observer_*callback.c'
       - 'ci/w6x-observer/**'
       - '.github/workflows/w6x-observer-lab.yml'

@@ -44,6 +44,7 @@ enum obs_reg_status obs_lease_coord_commit(struct obs_lease_coordinator *c,
     if(rc!=OBS_REG_OK) return rc;
     return sync(c,obs_lease_gate_commit(&c->gate,w.session,w.proof,now,src));
 }
+#ifndef USTEER_OBSERVER_RUNTIME_ONLY
 enum obs_reg_status obs_lease_coord_commit_synthetic_uninterrupted(struct obs_lease_coordinator *c,
     struct obs_lease_writer w,uint64_t now,const struct obs_lease_sources *src)
 {
@@ -51,6 +52,7 @@ enum obs_reg_status obs_lease_coord_commit_synthetic_uninterrupted(struct obs_le
     if(rc!=OBS_REG_OK) return rc;
     return sync(c,obs_lease_gate_commit_synthetic_uninterrupted(&c->gate,w.session,w.proof,now,src));
 }
+#endif
 enum obs_reg_status obs_lease_coord_tick(struct obs_lease_coordinator *c,
     struct obs_lease_writer w,uint64_t now,const struct obs_lease_sources *src)
 {

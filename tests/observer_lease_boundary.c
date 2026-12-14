@@ -31,6 +31,10 @@ void obs_test_lease_assert_live(void)
 }
 void obs_fixture_lease_boundary(enum obs_daemon_boundary_kind kind,uint64_t ap)
 {
+    struct obs_runtime_state state;
+    /* Actual daemon state is updated before this independent fixture sink. */
+    if(obs_daemon_owner_state(71,&state))
+        assert(state.phase==(kind==OBS_DAEMON_BOUNDARY_TERMINAL?OBS_RUNTIME_TERMINAL:OBS_RUNTIME_WAIT_AUTHORITY));
     if(!armed) return;
     if(!calls) { first_kind=kind; first_ap=ap; }
     ++calls;

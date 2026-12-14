@@ -46,11 +46,11 @@ cmp "$work/default-usteerd" "$build/usteerd"
 echo 'PASS opt-in does not build lab in ALL or change legacy binary'
 cmake --build "$build" --target usteerd-observer-lab -j2
 nm --defined-only "$build/usteerd-observer-lab" > "$work/lab-symbols"
-for sym in obs_normalize obs_history_begin obs_decide obs_snapshot_init obs_registry_init; do
+for sym in obs_normalize obs_history_begin obs_decide obs_snapshot_init obs_registry_init obs_runtime_owner_start obs_lease_coord_tick; do
     grep -Eq "[[:space:]]$sym$" "$work/lab-symbols"
 done
 cmp "$work/default-usteerd" "$build/usteerd"
-if grep -Eq '[[:space:]](obs_fixture_boundary|obs_coord_[[:alnum:]_]+)$' "$work/lab-symbols"; then exit 1; fi
+if grep -Eq '[[:space:]](obs_fixture_[[:alnum:]_]+|obs_(lease_gate|lease_coord)_commit_synthetic_uninterrupted)$' "$work/lab-symbols"; then exit 1; fi
 if grep -Fq usteerd-observer-lab "$build/cmake_install.cmake"; then exit 1; fi
 echo 'PASS distinct lab links Observer core and has no install rule'
 sha256sum "$build/usteerd" "$build/usteerd-observer-lab"
@@ -61,7 +61,7 @@ flags=(-std=gnu99 -O1 -g -Wall -Werror -fno-pie -fno-omit-frame-pointer
     -fsanitize=address,undefined -fno-sanitize-recover=all -I"$prefix/include"
     -DUSTEER_OBSERVER_LAB=1)
 cc "${flags[@]}" -Dmain=usteer_unused_daemon_main -c "$repo/main.c" -o "$work/coverage-main.o"
-sources=(node.c sta.c policy.c ubus.c remote.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c diagnostics.c correlation.c quality.c observer/coverage.c observer/lifetime.c observer/daemon_lifetime.c observer/session.c observer/request.c observer/discovery.c observer/completed.c observer/scope.c observer/r24_input.c observer/normalize.c)
+sources=(node.c sta.c policy.c ubus.c remote.c parse.c netifd.c timeout.c event.c measurement.c band_steering.c diagnostics.c correlation.c quality.c observer/coverage.c observer/lifetime.c observer/daemon_lifetime.c observer/session.c observer/request.c observer/discovery.c observer/completed.c observer/scope.c observer/r24_input.c observer/normalize.c observer/runtime_owner.c observer/continuity.c observer/history.c observer/coordinator.c observer/assembly.c observer/lease_gate.c observer/lease_coordinator.c observer/registry.c observer/candidates.c observer/decision.c observer/snapshot.c)
 for i in "${!sources[@]}"; do sources[$i]="$repo/${sources[$i]}"; done
 cc "${flags[@]}" -no-pie "$repo/tests/observer_capture_callback.c" "$work/coverage-main.o" "${sources[@]}" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--wrap=calloc -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-capture-callback"
@@ -103,11 +103,15 @@ cc "${flags[@]}" -no-pie "$repo/tests/observer_scope.c" "$repo/observer/scope.c"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-scope"
 # Real asynchronous get_clients fixture (same private broker).
 cc "${flags[@]}" -DUSTEER_OBSERVER_BOUNDARY_FIXTURE=1 -no-pie "$repo/tests/observer_async_callback.c" "$repo/tests/observer_lease_boundary.c" "$work/coverage-main.o" "${sources[@]}" \
-    "$repo/observer/continuity.c" "$repo/observer/history.c" "$repo/observer/coordinator.c" \
-    "$repo/observer/assembly.c" "$repo/observer/lease_gate.c" "$repo/observer/lease_coordinator.c" \
-    "$repo/observer/registry.c" "$repo/observer/candidates.c" "$repo/observer/decision.c" \
-    "$repo/observer/snapshot.c" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -ljson-c -o "$work/observer-async-callback"
+# Pure runtime owner lifecycle, including denied/stale/terminal paths.
+cc "${flags[@]}" -DUSTEER_OBSERVER_RUNTIME_ONLY=1 -no-pie "$repo/tests/observer_runtime_owner.c" \
+    "$repo/observer/runtime_owner.c" "$repo/observer/lease_coordinator.c" "$repo/observer/lease_gate.c" \
+    "$repo/observer/coordinator.c" "$repo/observer/continuity.c" "$repo/observer/assembly.c" \
+    "$repo/observer/discovery.c" "$repo/observer/completed.c" "$repo/observer/registry.c" \
+    "$repo/observer/history.c" "$repo/observer/candidates.c" "$repo/observer/decision.c" \
+    "$repo/observer/snapshot.c" "$repo/observer/normalize.c" -o "$work/observer-runtime-owner"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 "$work/observer-runtime-owner"
 # Reuse the established private-broker pattern: root only in ephemeral CI.
 # A single supervisor owns both child processes and reports startup errors.
 sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/lifetime-broker.py" "$work"
