@@ -1,0 +1,28 @@
+name: W6x Observer HTTP ingress laboratory
+on:
+  push:
+    branches: ['w6x/smart-steering-observer-0.3.0']
+    paths:
+      - 'ci/w6x-observer/http-lab.*'
+      - 'tests/observer_http_fixture.c'
+      - 'tests/observer_rpcd_session_fixture.c'
+      - 'observer/wire.*'
+      - '.github/workflows/w6x-observer-http-lab.yml'
+permissions:
+  contents: read
+jobs:
+  http-ingress:
+    if: github.repository == 'HighwindBR/usteer-smart'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libcrypt-dev libjson-c-dev git curl openssl
+      - name: Isolated release-matched HTTP session ingress
+        run: bash ci/w6x-observer/http-lab.sh
