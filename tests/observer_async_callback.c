@@ -31,21 +31,30 @@ static int fixture_lookup(struct ubus_context *ctx, const char *path,
 #undef obs_discovery_invalidate
 #include <assert.h>
 
-static struct ubus_request_data deferred;
-static bool held;
+/* Each synthetic AP has its own bounded deferred request. */
+static struct { struct ubus_request_data req; bool held; } deferred[3];
+static unsigned int server_slot(const struct ubus_object *obj)
+{
+    if(!strcmp(obj->name,"hostapd.synthetic-async")) return 0;
+    if(!strcmp(obj->name,"hostapd.synthetic-topology-extra")) return 1;
+    assert(!strcmp(obj->name,"hostapd.synthetic-topology-added"));
+    return 2;
+}
 static int hold(struct ubus_context *ctx, struct ubus_object *obj,
     struct ubus_request_data *req, const char *method, struct blob_attr *msg)
 {
-    assert(!held);
-    ubus_defer_request(ctx, req, &deferred);
-    held = true;
+    unsigned int slot=server_slot(obj);
+    assert(!deferred[slot].held);
+    ubus_defer_request(ctx,req,&deferred[slot].req);
+    deferred[slot].held=true;
     return 0;
 }
 static int send_data(struct ubus_context *ctx, struct ubus_object *obj,
     struct ubus_request_data *req, const char *method, struct blob_attr *msg)
 {
     struct blob_buf reply = {};
-    assert(held);
+    unsigned int slot=server_slot(obj);
+    assert(deferred[slot].held);
     assert(!blob_buf_init(&reply, 0));
     blobmsg_add_u32(&reply, "freq", 2462);
     if (strcmp(method, "bad_data")) {
@@ -58,17 +67,18 @@ static int send_data(struct ubus_context *ctx, struct ubus_object *obj,
         }
         blobmsg_close_table(&reply, clients);
     }
-    assert(!ubus_send_reply(ctx, &deferred, reply.head));
+    assert(!ubus_send_reply(ctx,&deferred[slot].req,reply.head));
     blob_buf_free(&reply);
     return 0;
 }
 static int finish(struct ubus_context *ctx, struct ubus_object *obj,
     struct ubus_request_data *req, const char *method, struct blob_attr *msg)
 {
-    assert(held);
-    ubus_complete_deferred_request(ctx, &deferred,
-        !strcmp(method, "finish_ok") ? 0 : UBUS_STATUS_UNKNOWN_ERROR);
-    held = false;
+    unsigned int slot=server_slot(obj);
+    assert(deferred[slot].held);
+    ubus_complete_deferred_request(ctx,&deferred[slot].req,
+        !strcmp(method,"finish_ok") ? 0 : UBUS_STATUS_UNKNOWN_ERROR);
+    deferred[slot].held=false;
     return 0;
 }
 static struct ubus_object extra, added;
@@ -512,6 +522,88 @@ static bool lease_record(struct obs_completed_pool *p,const struct obs_req_stage
     }
     return ok;
 }
+static const struct obs_req_stage *pending_stage(struct usteer_local_node *ln)
+{
+    for(unsigned int i=0;i<OBS_LIFE_AP_MAX;++i)
+        if(observer_requests.slots[i].ticket &&
+           observer_requests.slots[i].binding.ap==ln->node.observer_id)
+            return &observer_requests.slots[i];
+    return NULL;
+}
+static void collect_one(struct usteer_local_node *ln)
+{
+    begin(ln); call(ln->obj_id,"data"); call(ln->obj_id,"finish_ok");
+    uloop_timeout_cancel(&ln->req_timer);
+}
+static void overlap_fixture(void)
+{
+    usteer_local_nodes_init(ubus_ctx);
+    struct usteer_local_node *a=avl_find_element(&local_nodes,obj.name,a,node.avl);
+    struct usteer_local_node *bnode=avl_find_element(&local_nodes,extra.name,bnode,node.avl);
+    assert(a && bnode && a!=bnode);
+    uloop_timeout_cancel(&a->update); uloop_timeout_cancel(&bnode->update);
+    a->node.freq=bnode->node.freq=2462;
+    usteer_telemetry_context_changed(&a->node);
+    usteer_telemetry_context_changed(&bnode->node);
+    struct obs_completed_ap ca,cb;
+    /* Cold overlap: a new entry on B advances global revision after A DATA.
+     * Neither terminal may authorize a census across that revision/gap. */
+    begin(a); begin(bnode);
+    assert(pending_stage(a) && pending_stage(bnode) &&
+        pending_stage(a)->ticket!=pending_stage(bnode)->ticket);
+    call(a->obj_id,"data");
+    uint64_t staged_a=pending_stage(a)->revision;
+    assert(staged_a && pending_stage(a)->staged);
+    call(bnode->obj_id,"data");
+    assert(pending_stage(bnode)->staged && obs_daemon_revision()>staged_a);
+    uint64_t serial=observer_completed.serial;
+    call(a->obj_id,"finish_ok"); call(bnode->obj_id,"finish_ok");
+    assert(!pending_stage(a) && !pending_stage(bnode));
+    assert(!completed(a,&ca) && !completed(bnode,&cb) &&
+        observer_completed.serial==serial && a->node.n_assoc==1 && bnode->node.n_assoc==1);
+    puts("PASS overlapping cold DATA revision change refuses both terminal captures without legacy count loss");
+    collect_one(a); collect_one(bnode); collect_one(a);
+    assert(completed(a,&ca) && completed(bnode,&cb));
+    uint64_t a_epoch=ca.rows[0].epoch,b_epoch=cb.rows[0].epoch;
+    uint64_t a_id=ca.capture_id,b_id=cb.capture_id,rev=obs_daemon_revision();
+    /* Stable overlap: terminal completion order is independent of DATA order. */
+    begin(a); begin(bnode);
+    assert(!completed(a,&ca) && !completed(bnode,&cb));
+    call(a->obj_id,"data"); call(bnode->obj_id,"data");
+    assert(pending_stage(a)->staged && pending_stage(bnode)->staged);
+    uint64_t at=pending_stage(a)->captured_ms,bt=pending_stage(bnode)->captured_ms;
+    assert(at && bt && !obs_daemon_collection_ready(a->node.observer_id) &&
+        !obs_daemon_collection_ready(bnode->node.observer_id));
+    call(bnode->obj_id,"finish_ok");
+    assert(completed(bnode,&cb) && cb.capture_id>b_id && cb.captured_ms==bt &&
+        cb.rows[0].epoch==b_epoch && !completed(a,&ca) &&
+        obs_daemon_collection_ready(bnode->node.observer_id) &&
+        !obs_daemon_collection_ready(a->node.observer_id));
+    b_id=cb.capture_id;
+    call(a->obj_id,"finish_ok");
+    assert(completed(a,&ca) && ca.capture_id>a_id && ca.captured_ms==at &&
+        ca.rows[0].epoch==a_epoch && completed(bnode,&cb) && cb.capture_id==b_id &&
+        obs_daemon_revision()==rev);
+    puts("PASS overlapping stable AP requests complete out of order with original receipts and independent readiness");
+    /* An abort is a global continuity gap, not a proof of an unaffected
+     * association. The other pending stage must not survive that gap. */
+    begin(a); begin(bnode);
+    call(a->obj_id,"data"); call(bnode->obj_id,"data");
+    serial=observer_completed.serial;
+    uint64_t gap=obs_daemon_gap_token();
+    usteer_local_node_state_reset(a);
+    assert(obs_daemon_gap_token()>gap && !pending_stage(a));
+    call(a->obj_id,"data"); call(a->obj_id,"finish_ok");
+    call(bnode->obj_id,"finish_ok");
+    assert(!pending_stage(bnode) && !completed(a,&ca) && !completed(bnode,&cb) &&
+        observer_completed.serial==serial);
+    collect_one(a); collect_one(bnode); collect_one(a);
+    assert(completed(a,&ca) && completed(bnode,&cb) &&
+        ca.rows[0].epoch>a_epoch && cb.rows[0].epoch>b_epoch);
+    puts("PASS overlapping abort and late wire response fence other staged AP; fresh rounds recover with new epochs");
+    usteer_free_node(ubus_ctx,bnode); usteer_free_node(ubus_ctx,a);
+    assert(avl_is_empty(&local_nodes) && avl_is_empty(&stations));
+}
 static void capture_both(void)
 {
     usteer_local_nodes_init(ubus_ctx);
@@ -763,6 +855,10 @@ int main(int argc, char **argv)
     }
     if (!strcmp(argv[1], "report-client")) {
         report_fixture();
+        goto cleanup;
+    }
+    if (!strcmp(argv[1], "overlap-client")) {
+        overlap_fixture();
         goto cleanup;
     }
     if (!strcmp(argv[1], "capture-client")) {

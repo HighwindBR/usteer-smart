@@ -38,6 +38,7 @@ with log.open("w") as output:
         for server_mode, client_mode in (("server", "client"),
                                          ("topology-server", "topology-client"),
                                          ("topology-server", "capture-client"),
+                                         ("topology-server", "overlap-client"),
                                          ("topology-server", "report-client"),
                                          ("topology-server", "boundary-client"),
                                          ("topology-server", "scope-extra"),
