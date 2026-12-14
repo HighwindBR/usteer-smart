@@ -141,6 +141,74 @@ static void downlink_fixture(struct ubus_context *ctx)
     printf("PASS downlink fixed ledger budget: record bytes=%zu table bytes=%zu\n",
         sizeof(a),sizeof(a)*OBS_DOWNLINK_CAPTURE_MAX);
 }
+/* Actual legacy report objects and actual acceptance hooks, synthetic data.
+ * Fill all ledger slots with 32 clients x two independent report sources,
+ * then prove that an extra valid report remains legacy-visible, not evicted. */
+static void downlink_capacity_fixture(struct ubus_context *ctx)
+{
+    assert(obs_daemon_start(71));
+    obs_daemon_coverage_set(true);
+    struct usteer_local_node *ln=usteer_get_node(ctx,"hostapd.synthetic-down-capacity");
+    assert(ln);
+    const uint8_t bssid[6]={2,0,0,0,1,3};
+    memcpy(ln->node.bssid,bssid,6); ln->node.freq=2462;
+    usteer_telemetry_context_changed(&ln->node);
+    run_rows(ln,33,false,false,true);
+    assert(ln->node.n_assoc==33 && obs_daemon_ready());
+    struct usteer_measurement_report *rows[33];
+    struct obs_downlink_capture cap;
+    uint64_t first_id=0;
+    struct usteer_report_metadata bm=beacon_meta(11), lm={.present=1u<<REPORT_DIALOG_TOKEN};
+    lm.value[REPORT_DIALOG_TOKEN]=1;
+    for(unsigned int i=0;i<33;++i) {
+        const uint8_t addr[6]={2,0,0,0,0,i+1};
+        struct sta *sta=usteer_sta_get(addr,false);
+        assert(sta);
+        usteer_update_time();
+        rows[i]=usteer_telemetry_add(sta,&ln->node,&ln->node,MEAS_SOURCE_BEACON,100,40,current_time,&bm);
+        assert(rows[i]);
+        assert(usteer_telemetry_add(sta,&ln->node,&ln->node,MEAS_SOURCE_LINK,99,40,current_time,&lm)==rows[i]);
+        for(unsigned int j=0;j<MEAS_SOURCE_COUNT;++j) {
+            assert(rows[i]->samples[j].present);
+            assert(obs_daemon_downlink_read(rows[i],j,observer_now(),&cap)==(i<32));
+            if(!i && !j) first_id=cap.capture_id;
+        }
+    }
+    assert(first_id && obs_daemon_ready() &&
+        obs_daemon_downlink_read(rows[0],MEAS_SOURCE_BEACON,observer_now(),&cap) &&
+        cap.capture_id==first_id);
+    usteer_measurement_report_del(rows[0]);
+    assert(!obs_daemon_downlink_read(rows[32],MEAS_SOURCE_LINK,observer_now(),&cap)); /* no retry at read */
+    usteer_update_time(); lm.value[REPORT_DIALOG_TOKEN]++;
+    assert(usteer_telemetry_add(rows[32]->sta,&ln->node,&ln->node,MEAS_SOURCE_LINK,98,40,current_time,&lm)==rows[32]);
+    assert(obs_daemon_downlink_read(rows[32],MEAS_SOURCE_LINK,observer_now(),&cap) &&
+        cap.capture_id>first_id);
+    puts("PASS actual 64 downlink slots retain valid provenance, overflow refuses only Observer and deletion permits new receipt");
+    struct sta_info *si=usteer_sta_info_get(rows[32]->sta,&ln->node,NULL);
+    assert(si); usteer_update_time(); usteer_sta_info_update(si,-65,true);
+    struct obs_uplink_capture up;
+    assert(obs_daemon_uplink_read(si,observer_now(),&up));
+    assert(!usteer_config_apply(NULL,false,true));
+    assert(obs_daemon_downlink_read(rows[32],MEAS_SOURCE_LINK,observer_now(),&cap) &&
+        obs_daemon_uplink_read(si,observer_now(),&up));
+    assert(!usteer_config_apply(NULL,false,false));
+    assert(!obs_daemon_downlink_read(rows[32],MEAS_SOURCE_LINK,observer_now(),&cap) &&
+        !obs_daemon_uplink_read(si,observer_now(),&up));
+    /* Fill freed slots using new reports only, with no time advance beyond
+     * the old records' TTL. */
+    for(unsigned int i=1;i<33;++i) {
+        struct sta *sta=rows[i]->sta;
+        usteer_update_time(); bm.value[REPORT_START_TIME]++;
+        assert(usteer_telemetry_add(sta,&ln->node,&ln->node,MEAS_SOURCE_BEACON,102,40,current_time,&bm)==rows[i]);
+        assert(usteer_telemetry_add(sta,&ln->node,&ln->node,MEAS_SOURCE_LINK,101,40,current_time,&lm)==rows[i]);
+        assert(obs_daemon_downlink_read(rows[i],MEAS_SOURCE_BEACON,observer_now(),&cap) &&
+            obs_daemon_downlink_read(rows[i],MEAS_SOURCE_LINK,observer_now(),&cap));
+    }
+    puts("PASS actual accepted config clears private collection ledgers; validate-only retains and fresh captures refill capacity");
+    usteer_free_node(ctx,ln);
+    assert(avl_is_empty(&stations) && avl_is_empty(&local_nodes));
+    obs_daemon_coverage_set(false); obs_daemon_stop();
+}
 /* Independent one-shot domains. Private broker, no real hostapd objects. */
 static void ap_fault_case(struct ubus_context *ctx, const char *mode)
 {
@@ -213,6 +281,7 @@ int main(int argc, char **argv)
     ubus_ctx = ctx;
     if (argc == 3) {
         if(!strcmp(argv[2],"downlink")) downlink_fixture(ctx);
+        else if(!strcmp(argv[2],"downlink-capacity")) downlink_capacity_fixture(ctx);
         else ap_fault_case(ctx, argv[2]);
         ubus_free(ctx);
         ubus_ctx = NULL;

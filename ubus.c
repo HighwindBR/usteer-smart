@@ -409,7 +409,7 @@ usteer_config_apply(struct blob_attr *msg, bool full, bool validate_only)
 	 * Even an accepted no-op conservatively invalidates in-flight decisions. */
 	usteer_policy_config_generation++;
 #ifdef USTEER_OBSERVER_LAB
-	obs_daemon_scope_boundary();
+	obs_daemon_config_changed();
 #endif
 	if (!was_btm_suppressed && config.suppress_btm_query_replies)
 		usteer_local_node_invalidate_btm_queries();

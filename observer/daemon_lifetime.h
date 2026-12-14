@@ -19,6 +19,8 @@ bool obs_daemon_scope_mapped(void);
 bool obs_daemon_collection_ready(uint64_t ap);
 /* Synchronous local revocation after a known boundary; never grants trust. */
 void obs_daemon_scope_boundary(void);
+/* Accepted configuration generation boundary, not validate-only. */
+void obs_daemon_config_changed(void);
 struct ubus_context;
 /* Chain the existing connection-lost callback, never reconnect or add RPCs. */
 bool obs_daemon_transport_attach(struct ubus_context *ctx);

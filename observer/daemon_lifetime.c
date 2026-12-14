@@ -51,6 +51,13 @@ void obs_daemon_fault(void)
         obs_daemon_scope_boundary();
     }
 }
+void obs_daemon_config_changed(void)
+{
+    if (!obs_daemon_ready()) return;
+    obs_daemon_scope_boundary();
+    memset(uplink,0,sizeof(uplink));
+    memset(downlink,0,sizeof(downlink));
+}
 static void advance(void)
 {
     if (!obs_daemon_ready())
