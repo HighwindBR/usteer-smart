@@ -150,6 +150,38 @@ static void lookup(void)
     obs_completed_clear(&p);
     assert(tick(701)==OBS_REG_INVALID && g.stopped); unavailable();
 }
+static void malformed_proof(void)
+{
+    setup(); record(0,200); record(1,300);
+    s.active.session++;
+    assert(commit(301)==OBS_REG_INVALID && g.stopped); unavailable();
+    setup(); record(0,200); record(1,300);
+    s.active.lease_id++;
+    assert(commit(301)==OBS_REG_INVALID && g.stopped); unavailable();
+    setup(); record(0,200); record(1,300);
+    s.active.validated_ms++;
+    assert(commit(301)==OBS_REG_INVALID && g.stopped); unavailable();
+    setup(); record(0,200); record(1,300);
+    s.active.completed_ms--;
+    assert(commit(301)==OBS_REG_INVALID && g.stopped); unavailable();
+    first(); record(0,400); record(1,500);
+    p.slots[0].rows[0].epoch--; /* source regression under a new proof */
+    assert(commit(501)==OBS_REG_INVALID && g.stopped); unavailable();
+}
+static void boundary_floor(void)
+{
+    first();
+    record(0,1000);
+    assert(tick(1001)==OBS_REG_UNAVAILABLE && g.generation==3);
+    record(1,1100);
+    assert(commit(1101)==OBS_REG_RETRY && !g.ready && g.high.lease_id==1);
+    /* First capture predates the revocation boundary. A fully new round
+     * after the boundary is required, even though lease 2 was valid. */
+    record(0,1200); record(1,1300);
+    assert(commit(1301)==OBS_REG_CHANGED && g.high.lease_id==3 &&
+        g.generation==4 && g.active.proof.validated_ms==1200);
+    assert(read_at(1301)==OBS_REG_OK && ttl==4899);
+}
 int main(void)
 {
     renewal(); puts("PASS lease gate revalidates original proof beyond discovery TTL without weakening strict Registry or renewing reads");
@@ -157,6 +189,8 @@ int main(void)
     contradiction(); puts("PASS lease gate same-token row contradiction, peer gap and authority revocation terminally fail closed");
     terminal(); puts("PASS lease gate clock rollback exhaustion and explicit stop erase active rows without reuse");
     lookup(); puts("PASS lease gate context lookup revalidates proof; missing source and terminal pool loss revoke");
+    malformed_proof(); puts("PASS lease gate independently cross-checks proof identity timestamps and forward association lifetime");
+    boundary_floor(); puts("PASS lease gate revocation floor refuses a valid lease spanning the observed unavailable boundary");
     printf("PASS offline lease gate bytes=%zu\n",sizeof(g));
     return 0;
 }

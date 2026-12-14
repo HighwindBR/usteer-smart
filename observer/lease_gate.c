@@ -112,6 +112,45 @@ enum obs_reg_status obs_lease_gate_init(struct obs_lease_gate *g,
     g->generation=1; g->last_now=g->floor_ms=now;
     return OBS_REG_OK;
 }
+/* Independently cross-check the redundant proof fields against pinned
+ * identity, current producer state, and exact assembled capture rows.
+ * The continuity producer is trusted, but a contradictory envelope
+ * is not a valid consumer input. No synthesized timestamp. */
+static bool envelope_valid(const struct obs_lease_gate *g,
+    const struct obs_lease_sources *src,uint64_t now,const struct obs_leased_census *x)
+{
+    const struct obs_continuity_record *p=&x->proof;
+    const struct obs_census *c=&x->census;
+    if(p->session!=g->authority.session || p->config!=g->authority.config ||
+       p->gap!=g->authority.gap || p->scope_token!=g->authority.scope_token ||
+       p->discovery_id!=g->discovery_id || p->discovery_ms!=g->discovery_ms ||
+       p->revision!=src->scope->revision || !p->lease_id ||
+       p->lease_id!=src->state->serial || !p->count || p->count!=g->authority.count ||
+       p->count>OBS_REG_AP_MAX || c->ap_count!=p->count ||
+       c->session!=p->session || c->topology_id!=p->discovery_id ||
+       c->topology_ms!=p->discovery_ms || c->generation!=g->generation ||
+       c->now_ms!=now || !c->topology_complete ||
+       p->completed_ms>src->state->last_ms || p->completed_ms>now)
+        return false;
+    uint64_t earliest=now,latest_terminal=0;
+    for(unsigned int i=0;i<p->count;++i) {
+        const struct obs_census_ap *ap=&c->aps[i];
+        struct obs_completed_ap original;
+        if(ap->ap.id!=g->authority.members[i].ap ||
+           ap->scope_id!=g->authority.members[i].scope_id ||
+           ap->capture_id!=p->capture_ids[i] ||
+           ap->captured_ms!=p->capture_ms[i] ||
+           !p->capture_ids[i] || p->capture_ids[i]>src->pool->serial ||
+           !obs_completed_read(src->pool,src->scope->members[i].fence,now,&original))
+            return false;
+        if(original.capture_id!=ap->capture_id || original.captured_ms!=ap->captured_ms)
+            return false;
+        if(ap->captured_ms<earliest) earliest=ap->captured_ms;
+        if(original.completed_ms>latest_terminal) latest_terminal=original.completed_ms;
+    }
+    return p->validated_ms==earliest && p->completed_ms==latest_terminal &&
+        p->completed_ms>=p->validated_ms;
+}
 static enum obs_reg_status assemble(const struct obs_lease_gate *g,
     const struct obs_lease_sources *src,uint64_t now,struct obs_leased_census *out)
 {
@@ -140,7 +179,8 @@ static enum obs_reg_status assemble(const struct obs_lease_gate *g,
        now-s->active.validated_ms>=OBS_REG_TTL_MS) return OBS_REG_EXPIRED;
     enum obs_assembly_status rc=obs_assemble_leased(s,d,src->pool,c,
         g->authority.scope_token,g->generation,now,out);
-    if(rc==OBS_ASSEMBLY_OK) return OBS_REG_OK;
+    if(rc==OBS_ASSEMBLY_OK)
+        return envelope_valid(g,src,now,out)?OBS_REG_OK:OBS_REG_INVALID;
     if(rc==OBS_ASSEMBLY_OVERFLOW) return OBS_REG_OVERFLOW;
     if(rc==OBS_ASSEMBLY_AMBIGUOUS || rc==OBS_ASSEMBLY_INVALID || rc==OBS_ASSEMBLY_SCOPE)
         return OBS_REG_INVALID;
@@ -151,6 +191,27 @@ static enum obs_reg_status reject(struct obs_lease_gate *g,uint64_t now,enum obs
     if(rc==OBS_REG_INVALID || rc==OBS_REG_CLOCK || rc==OBS_REG_OVERFLOW)
         return stop(g,rc);
     return revoke(g,now,rc);
+}
+/* While the previous census is retained, apply the same fundamental
+ * lifetime fences as the strict Registry. After revocation only proof
+ * watermarks remain; no historical client rows are retained. */
+static bool forward_context(const struct obs_census *old,const struct obs_census *next)
+{
+    for(unsigned int i=0;i<next->ap_count;++i)
+        for(unsigned int j=0;j<old->ap_count;++j) {
+            struct obs_ap a=old->aps[j].ap,b=next->aps[i].ap;
+            if(a.id==b.id && (b.generation<a.generation ||
+               (b.generation==a.generation && b.frequency_mhz!=a.frequency_mhz)))
+                return false;
+        }
+    for(unsigned int i=0;i<next->client_count;++i)
+        for(unsigned int j=0;j<old->client_count;++j) {
+            const struct obs_census_client *a=&old->clients[j],*b=&next->clients[i];
+            if(a->entry_lifetime==b->entry_lifetime &&
+               (a->client!=b->client || a->receiver.id!=b->receiver.id || b->epoch<a->epoch))
+                return false;
+        }
+    return true;
 }
 enum obs_reg_status obs_lease_gate_commit(struct obs_lease_gate *g,uint64_t session,
     uint64_t generation,uint64_t now,const struct obs_lease_sources *src)
@@ -175,6 +236,8 @@ enum obs_reg_status obs_lease_gate_commit(struct obs_lease_gate *g,uint64_t sess
             if(p->capture_ids[i]<=high->capture_ids[i] ||
                p->capture_ms[i]<high->capture_ms[i]) return stop(g,OBS_REG_INVALID);
     }
+    if(g->ready && !forward_context(&g->active.census,&next.census))
+        return stop(g,OBS_REG_INVALID);
     if(p->validated_ms<g->floor_ms) return revoke(g,now,OBS_REG_RETRY);
     if(!advance(g)) return OBS_REG_OVERFLOW;
     next.census.generation=g->generation;
