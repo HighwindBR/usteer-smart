@@ -67,7 +67,10 @@ static void capture(unsigned int i,uint64_t now,uint64_t client)
 static void context(unsigned int i,int frequency,uint64_t now)
 {
     ++view.gap; ++view.revision;
-    view.members[i].context+=10;
+    uint64_t high=0;
+    for(unsigned int j=0;j<view.count;++j)
+        if(view.members[j].context>high) high=view.members[j].context;
+    view.members[i].context=high+1;
     view.members[i].frequency=frequency;
     assert(obs_startup_transition(&startup,OBS_STARTUP_CONTEXT,view.members[i].ap,
         &d,&view,&requests,&completed,now));
@@ -128,7 +131,7 @@ int main(void)
     assert(!obs_startup_revoke(&startup,72) && !memcmp(&before,&startup,sizeof(before)));
     --view.session; --view.revision;
     puts("PASS startup strict skew duplicate association and stale session rejection");
-    for(unsigned int i=0;i<10;++i) {
+    for(unsigned int i=0;i<12;++i) {
         setup(false); begin(); ++view.gap; ++view.revision;
         view.members[0].context+=10; view.members[0].frequency=5745;
         uint64_t now=120;
@@ -143,17 +146,19 @@ int main(void)
         case 7: obs_discovery_invalidate(&d); break;
         case 8: now=109; break;
         case 9: view.members[0].frequency=1; break;
+        case 10: view.members[0].context=view.members[1].context; break;
+        case 11: view.members[0].context=101; view.members[1].context=120; break;
         }
         assert(!obs_startup_transition(&startup,OBS_STARTUP_CONTEXT,2,&d,&view,&requests,&completed,now));
         assert(startup.blocked && !startup.started);
     }
     puts("PASS startup ambiguous gap revision peer membership config invalid discovery clock and frequency fail terminally");
-    setup(true); begin(); capture(0,200,10); capture(1,201,20);
-    assert(check(202)==OBS_STARTUP_CANDIDATE);
-    ++d.completed_ms; assert(check(202)==OBS_STARTUP_INVALID); --d.completed_ms;
-    ++view.members[0].context; assert(check(202)==OBS_STARTUP_INVALID); --view.members[0].context;
-    requests.blocked=true; assert(check(202)==OBS_STARTUP_INVALID);
-    requests.blocked=false; completed.serial=UINT64_MAX; assert(check(202)==OBS_STARTUP_INVALID);
+    setup(true); begin(); capture(0,200,10); capture(1,202,20);
+    assert(check(203)==OBS_STARTUP_CANDIDATE);
+    ++d.completed_ms; assert(check(203)==OBS_STARTUP_INVALID); --d.completed_ms;
+    ++view.members[0].context; assert(check(203)==OBS_STARTUP_INVALID); --view.members[0].context;
+    requests.blocked=true; assert(check(203)==OBS_STARTUP_INVALID);
+    requests.blocked=false; completed.serial=UINT64_MAX; assert(check(203)==OBS_STARTUP_INVALID);
     puts("PASS startup source mutation and exhausted producer cannot retain candidate");
     setup(false); obs_scope_revoke(&mapping);
     assert(!obs_startup_begin(&startup,&mapping,&d,&view,&requests,&completed,110) && startup.blocked);

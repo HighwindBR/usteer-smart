@@ -23,7 +23,8 @@ static bool valid_view(const struct obs_startup_view *v)
            (m->frequency && !obs_frequency_supported((uint32_t)m->frequency)))
             return false;
         for(unsigned int j=0;j<i;++j)
-            if(m->ap==v->members[j].ap || m->peer==v->members[j].peer) return false;
+            if(m->ap==v->members[j].ap || m->peer==v->members[j].peer ||
+               m->context==v->members[j].context) return false;
     }
     return true;
 }
@@ -111,7 +112,11 @@ bool obs_startup_transition(struct obs_startup_scope *s,enum obs_startup_boundar
     for(unsigned int i=0;i<v->count;++i) {
         const struct obs_startup_member *a=&old->members[i],*b=&v->members[i];
         if(kind==OBS_STARTUP_CONTEXT && a->ap==ap) {
-            if(b->context<=a->context || (a->frequency && !b->frequency)) return block(s);
+            /* Actual telemetry_context is issued by a global monotonic
+             * counter; a new context must be newer than every retained AP. */
+            for(unsigned int j=0;j<old->count;++j)
+                if(b->context<=old->members[j].context) return block(s);
+            if(a->frequency && !b->frequency) return block(s);
             found=true;
         } else if(!same_context(a,b)) return block(s);
     }
