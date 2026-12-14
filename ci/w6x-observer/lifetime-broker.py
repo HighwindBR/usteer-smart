@@ -167,6 +167,8 @@ with log.open("w") as output:
                 assert p.returncode == 0, (p.returncode, stdout, stderr)
                 assert ("observer-lab: session started" in stderr) == enabled, stderr
                 assert ("observer-lab: session stopped" in stderr) == enabled, stderr
+                assert ("observer-lab: coordinator unavailable (no independent authority)" in stderr) == enabled, stderr
+                assert ("observer-lab: coordinator terminal" in stderr) == enabled, stderr
                 assert "runtime error:" not in stderr, stderr
                 if scoped:
                     assert "expected scope unavailable (no continuity authority)" in stderr, stderr

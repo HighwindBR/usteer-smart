@@ -373,15 +373,26 @@ int main(int argc, char **argv)
 	if (lab_scope)
 		fprintf(stderr, "observer-lab: expected scope %s (no continuity authority)\n",
 			obs_daemon_scope_mapped() ? "mapped" : "unavailable");
-	if (lab_observer)
+	if (lab_observer) {
+		struct obs_runtime_state owner_state;
 		fprintf(stderr, "observer-lab: session %s\n",
 			obs_daemon_ready() ? "started" : "blocked during startup");
+		/* Lab stderr only; no identifiers, public RPC or authority. */
+		fprintf(stderr, "observer-lab: coordinator %s\n",
+			obs_daemon_owner_state(lab_session,&owner_state) &&
+			owner_state.phase==OBS_RUNTIME_WAIT_AUTHORITY ?
+			"unavailable (no independent authority)" : "blocked");
+	}
 #endif
 	uloop_run();
 #ifdef USTEER_OBSERVER_LAB
 	if (lab_observer) {
 		obs_daemon_coverage_set(false);
 		obs_daemon_stop();
+		struct obs_runtime_state owner_state;
+		if (obs_daemon_owner_state(lab_session,&owner_state) &&
+		    owner_state.phase==OBS_RUNTIME_TERMINAL)
+			fprintf(stderr, "observer-lab: coordinator terminal\n");
 		fprintf(stderr, "observer-lab: session stopped\n");
 	}
 	if (lab_socket) {

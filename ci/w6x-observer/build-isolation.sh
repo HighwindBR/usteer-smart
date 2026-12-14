@@ -50,7 +50,7 @@ for sym in obs_normalize obs_history_begin obs_decide obs_snapshot_init obs_regi
     grep -Eq "[[:space:]]$sym$" "$work/lab-symbols"
 done
 cmp "$work/default-usteerd" "$build/usteerd"
-if grep -Eq '[[:space:]](obs_fixture_[[:alnum:]_]+|obs_(lease_gate|lease_coord)_commit_synthetic_uninterrupted)$' "$work/lab-symbols"; then exit 1; fi
+if grep -Eq '[[:space:]](obs_(fixture|test)_[[:alnum:]_]+|obs_(lease_gate|lease_coord)_commit_synthetic_uninterrupted)$' "$work/lab-symbols"; then exit 1; fi
 if grep -Fq usteerd-observer-lab "$build/cmake_install.cmake"; then exit 1; fi
 echo 'PASS distinct lab links Observer core and has no install rule'
 sha256sum "$build/usteerd" "$build/usteerd-observer-lab"
