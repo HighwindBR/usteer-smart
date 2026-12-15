@@ -185,10 +185,12 @@ int main(int argc,char **argv)
     if(!large) { ++x.current.epoch; x.observed.epoch=x.current.epoch; }
     assert(obs_lease_coord_ingest(&owner,writer(),128,&x,&src)==(large?OBS_H_FULL:OBS_H_INVALID));
     cleared();
-    struct obs_page page,empty={0};
+    struct obs_page page;
+    static const struct obs_page empty={0};
     const struct obs_page_request q={0};
+    saved=owner;
     assert(obs_lease_coord_read(&owner,writer(),&q,now,&src,true,&page)==OBS_SNAP_UNAVAILABLE);
-    assert(!memcmp(&page,&empty,sizeof(page)));
+    assert(!memcmp(&page,&empty,sizeof(page)) && !memcmp(&owner,&saved,sizeof(owner)));
     printf("PASS qualified synthetic %s: %u clients, %u streams, 120 post-dwell rounds, fail-closed negative\n",
         argv[1],clients,clients*streams);
     return 0;
