@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import time
@@ -98,7 +99,21 @@ def run(label, exe, mode, positive=False):
                 print("TRACE EVIDENCE",label,json.dumps({"calls":calls,"api":trace},sort_keys=True),flush=True)
                 return calls,trace
     finally:
-        for p in (daemon,ap,broker): stop(p)
+        # These directories are created by the root-only disposable supervisor.
+        # Stop every child even when one cleanup raises. Remove only our own
+        # freshly created per-run directory, preserving failure evidence in CI.
+        failures=[]
+        for proc in (daemon,ap,broker):
+            try: stop(proc)
+            except Exception as exc: failures.append(exc)
+        if sys.exc_info()[0] is not None or failures:
+            for name in ("broker.log","ap.log","daemon.log"):
+                f=root/name
+                if f.is_file(): print("FAILURE LOG",label,name,f.read_text(),flush=True)
+        if any(proc is not None and proc.poll() is None for proc in (daemon,ap,broker)):
+            raise RuntimeError("private trace child still running; refusing cleanup")
+        shutil.rmtree(root)
+        if failures: raise RuntimeError("private trace process cleanup failed") from failures[0]
 
 frozen=work/"r24-build/usteerd"
 legacy=work/"build/usteerd"
