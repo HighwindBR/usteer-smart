@@ -8,6 +8,8 @@
 #include <libubus.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <errno.h>
+#include <sys/socket.h>
 #define REAL(name) __typeof__(&name) real = dlsym(RTLD_NEXT,#name); if (!real) _exit(91)
 #define TRACE(...) do { fprintf(stderr,"TRACE "); fprintf(stderr,__VA_ARGS__); fputc('\n',stderr); fflush(stderr); } while(0)
 struct ubus_context *ubus_connect(const char *path)
@@ -53,4 +55,37 @@ int ubus_invoke_async_fd(struct ubus_context *ctx,uint32_t obj,const char *metho
     struct blob_attr *msg,struct ubus_request *req,int fd)
 {
     REAL(ubus_invoke_async_fd); TRACE("async %u %s",obj,method); return real(ctx,obj,method,msg,req,fd);
+}
+
+/* Remote transport in pinned r24 uses sendmsg (IPv4) and sendto (IPv6).
+ * Preserve AF_UNIX traffic, fail closed before any IP datagram can leave
+ * this isolated test process. Trace attempts, not successful sends.
+ * No claim about arbitrary direct syscalls or other unwrapped APIs. */
+static bool ip_attempt(int fd,const struct sockaddr *addr,socklen_t len)
+{
+    struct sockaddr_storage local;
+    socklen_t size=sizeof(local);
+    int saved=errno;
+    bool ip=addr && len>=sizeof(addr->sa_family) &&
+        (addr->sa_family==AF_INET || addr->sa_family==AF_INET6);
+    if (!ip && !getsockname(fd,(struct sockaddr *)&local,&size))
+        ip=local.ss_family==AF_INET || local.ss_family==AF_INET6;
+    errno=saved;
+    return ip;
+}
+ssize_t sendmsg(int fd,const struct msghdr *msg,int flags)
+{
+    REAL(sendmsg);
+    if (ip_attempt(fd,msg?msg->msg_name:NULL,msg?msg->msg_namelen:0)) {
+        TRACE("IP-SEND sendmsg"); errno=EPERM; return -1;
+    }
+    return real(fd,msg,flags);
+}
+ssize_t sendto(int fd,const void *buf,size_t len,int flags,const struct sockaddr *addr,socklen_t size)
+{
+    REAL(sendto);
+    if (ip_attempt(fd,addr,size)) {
+        TRACE("IP-SEND sendto"); errno=EPERM; return -1;
+    }
+    return real(fd,buf,len,flags,addr,size);
 }

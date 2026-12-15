@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """First bounded actual-main differential; no real hostapd or RF."""
+import copy
 import json
 import os
 import pathlib
@@ -72,19 +73,25 @@ def run(label, exe, mode, positive=False):
                     assert daemon.returncode==0,daemon_log.read_text()
                 lines=ap_log.read_text().splitlines()
                 calls=[]
+                blobs=[]
                 for line in lines:
                     if line.startswith("CALL "):
                         _,method,payload=line.split(" ",2)
                         calls.append((method,json.loads(payload)))
+                    elif line.startswith("BLOB "):
+                        _,method,payload=line.split(" ",2)
+                        blobs.append((method,bytes.fromhex(payload).hex()))
                 assert lines[-1]=="BARRIER",lines
                 expected=["notify_response","bss_mgmt_enable","get_clients","get_status",
                           "rrm_nr_set","rrm_nr_get_own"]
                 expected+= (["link_measurement_req"] if positive else [])
                 expected+=["get_clients","get_status","rrm_nr_set","rrm_nr_get_own","get_clients"]
                 assert [m for m,_ in calls]==expected,(label,calls,expected)
+                assert [m for m,_ in blobs]==expected,(label,blobs,expected)
                 trace=[]
                 dlog=daemon_log.read_text()
                 assert "runtime error:" not in dlog,dlog
+                assert "TRACE IP-SEND" not in dlog,dlog
                 for line in dlog.splitlines():
                     if not line.startswith("TRACE "): continue
                     words=line.split()
@@ -96,8 +103,9 @@ def run(label, exe, mode, positive=False):
                 assert trace.count("TRACE event-handler ubus.object.add")==1,trace
                 assert trace.count("TRACE subscribe AP")==1,trace
                 assert ("observer-lab: coordinator unavailable (no independent authority)" in dlog)==(mode in ("on","scoped")),dlog
-                print("TRACE EVIDENCE",label,json.dumps({"calls":calls,"api":trace},sort_keys=True),flush=True)
-                return calls,trace
+                result={"calls":calls,"blobs":blobs,"api":trace}
+                print("TRACE EVIDENCE",label,json.dumps(result,sort_keys=True),flush=True)
+                return result
     finally:
         # These directories are created by the root-only disposable supervisor.
         # Stop every child even when one cleanup raises. Remove only our own
@@ -115,6 +123,35 @@ def run(label, exe, mode, positive=False):
         shutil.rmtree(root)
         if failures: raise RuntimeError("private trace process cleanup failed") from failures[0]
 
+def equal(expected, actual):
+    assert expected==actual,(expected,actual)
+
+def reject_mutation(expected, mutate):
+    changed=copy.deepcopy(expected)
+    mutate(changed)
+    try: equal(expected,changed)
+    except AssertionError: return
+    raise AssertionError("differential comparator accepted altered trace")
+
+# Independent guards: actual libc calls from a separate harmless test
+# process, blocked before sending IP traffic. Verify Unix traffic still
+# works in every subsequent actual daemon run.
+guardenv=dict(env,LD_PRELOAD=str(work/"observer-trace-shim.so"))
+guard=subprocess.run([str(work/"observer-trace-network-control")],
+    env=guardenv,capture_output=True,text=True,check=True,timeout=5)
+assert guard.stderr.splitlines()==["TRACE IP-SEND sendmsg","TRACE IP-SEND sendto"],guard.stderr
+assert guard.stdout.strip()=="NETWORK CONTROL OK",guard.stdout
+print("PASS differential guard detects and blocks real IPv4 sendmsg and IPv6 sendto attempts",flush=True)
+
+# Same shared computational core, separately built, no ubus authority or
+# production socket. Qualification is synthetic; it is not a live grant.
+compute=subprocess.run([str(work/"observer-trace-compute")],
+    env=guardenv,capture_output=True,text=True,check=True,timeout=10)
+assert not compute.stderr,compute.stderr
+assert "PASS lease coordinator synthetic direct renewal qualifies actual shared evaluation" in compute.stdout,compute.stdout
+print("COMPUTE EVIDENCE",compute.stdout,flush=True)
+print("PASS differential independent qualified synthetic computation makes no traced action calls",flush=True)
+
 frozen=work/"r24-build/usteerd"
 legacy=work/"build/usteerd"
 lab=work/"build/usteerd-observer-lab"
@@ -123,10 +160,15 @@ for positive in (False,True):
     baseline=run("r24-"+suffix,frozen,"legacy",positive)
     for label,exe,mode in (("default",legacy,"legacy"),("off",lab,"off"),("on",lab,"on"),("scoped",lab,"scoped")):
         actual=run(label+"-"+suffix,exe,mode,positive)
-        assert actual==baseline,(label,actual,baseline)
+        equal(baseline,actual)
     if positive:
         assert baseline!=passive
         print("PASS differential actual legacy link measurement positive control; all five traces match",flush=True)
     else:
         passive=baseline
+        reject_mutation(baseline,lambda t:t["calls"].append(("del_client",{})))
+        reject_mutation(baseline,lambda t:t["blobs"].__setitem__(0,("notify_response","00")))
+        reject_mutation(baseline,lambda t:t["calls"].reverse())
+        reject_mutation(baseline,lambda t:t["api"].append("TRACE subscribe AP"))
+        print("PASS differential comparator rejects additional action, typed payload mutation, reordered calls and extra subscription",flush=True)
         print("PASS differential actual frozen r24 and four current variants: two AP cycles and held third request",flush=True)

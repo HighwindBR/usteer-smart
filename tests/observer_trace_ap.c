@@ -13,7 +13,15 @@ static int ap_call(struct ubus_context *ctx, struct ubus_object *obj,
 {
     struct blob_buf b = {};
     char *json = msg ? blobmsg_format_json(msg, true) : NULL;
+    /* Exact received DATA children, excluding the transport root header.
+     * JSON is for inspection only; equality also checks the typed bytes. */
     printf("CALL %s %s\n", method, json ? json : "{}");
+    printf("BLOB %s ",method);
+    if (msg) {
+        const unsigned char *bytes=blob_data(msg);
+        for (unsigned i=0;i<blob_len(msg);i++) printf("%02x",bytes[i]);
+    }
+    puts("");
     free(json);
     fflush(stdout);
     assert(!blob_buf_init(&b,0));

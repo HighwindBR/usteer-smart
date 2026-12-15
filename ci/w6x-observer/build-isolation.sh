@@ -69,6 +69,20 @@ cc -std=gnu99 -Wall -Werror -I"$prefix/include" "$repo/tests/observer_trace_ap.c
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -o "$work/observer-trace-ap"
 cc -std=gnu99 -Wall -Werror -fPIC -shared -I"$prefix/include" "$repo/tests/observer_trace_shim.c" \
     -ldl -o "$work/observer-trace-shim.so"
+cc -std=gnu99 -Wall -Werror "$repo/tests/observer_trace_network_control.c" -o "$work/observer-trace-network-control"
+# Reuse the already reviewed independent computational fixture, compiled
+# without libubus or the live daemon. UBSan here; ASan in offline CI.
+(
+    cd "$repo"
+    cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g \
+        -fsanitize=undefined -fno-sanitize-recover=all \
+        observer/normalize.c observer/discovery.c observer/completed.c observer/continuity.c observer/assembly.c \
+        observer/registry.c observer/lease_gate.c observer/history.c observer/candidates.c observer/decision.c \
+        observer/snapshot.c observer/coordinator.c observer/lease_coordinator.c tests/observer_lease_coordinator.c \
+        -o "$work/observer-trace-compute"
+)
+nm -u "$work/observer-trace-compute" > "$work/trace-compute-imports"
+if grep -Eq '[[:space:]](ubus_[[:alnum:]_]+|socket|sendmsg|sendto|send|system|execve)(@|$)' "$work/trace-compute-imports"; then exit 1; fi
 sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/action-trace.py" "$work"
 
 # Real private callback fixture; main is linked under another name, never run.
