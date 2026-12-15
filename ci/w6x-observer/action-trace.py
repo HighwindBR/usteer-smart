@@ -36,6 +36,46 @@ def wait_text(path, predicate, procs):
         time.sleep(.02)
     raise AssertionError((str(path),path.read_text()))
 
+def read_ledger(sock, positive, started_ms):
+    # Read only the existing legacy telemetry API, on this private broker.
+    # Keep absolute process-specific times out of cross-process equality,
+    # but assert their range and same-process immutability before projection.
+    def query():
+        p = subprocess.run([str(prefix/"bin/ubus"), "-s", str(sock),
+                            "-t", "1", "call", "usteer", "get_telemetry"],
+                           capture_output=True, text=True, env=env, check=True,
+                           timeout=2)
+        return json.loads(p.stdout)
+    first, second = query(), query()
+    assert first["schema_version"] == second["schema_version"] == 1
+    history = first["request_history"]
+    assert history == second["request_history"], (first, second)
+    assert history["capacity"] == 128
+    assert history["overwritten"] == history["evicted_until_ms"] == 0
+    rows = history["requests"]
+    assert len(rows) == int(positive), (positive, history)
+    if positive:
+        row = rows[0]
+        assert started_ms <= row["sent_ms"] <= first["monotonic_ms"] <= time.monotonic_ns() // 1000000
+        assert second["monotonic_ms"] >= first["monotonic_ms"]
+        # Explicit golden expectations, not merely equality with r24.
+        assert row["id"] == 1 and row["source"] == "link_request", row
+        assert row["mac"] == "02:00:00:00:00:01", row
+        assert row["rpc_complete"] is True and row["rpc_status"] == 0, row
+        assert row["pending_reports"] == 0, row
+        assert row["association_invalidated"] is False, row
+        assert row["ap_context_invalidated"] is False, row
+        # Verify receiver against the independently read legacy AP state.
+        p = subprocess.run([str(prefix/"bin/ubus"), "-s", str(sock),
+                            "-t", "1", "call", "usteer", "local_info"],
+                           capture_output=True, text=True, env=env, check=True,
+                           timeout=2)
+        ap = json.loads(p.stdout)["hostapd.synthetic"]
+        assert row["receiver_bssid"] == ap["bssid"], (row, ap)
+    print("LEDGER EVIDENCE", json.dumps(history, sort_keys=True), flush=True)
+    return dict(history, requests=[{k:v for k,v in row.items() if k != "sent_ms"}
+                                  for row in rows])
+
 def run(label, exe, mode, positive=False):
     root=work/("trace-"+label)
     root.mkdir()
@@ -66,9 +106,11 @@ def run(label, exe, mode, positive=False):
                 args+=["-c",json.dumps(config)]
                 daemon_log=root/"daemon.log"
                 with daemon_log.open("w") as outd:
+                    started_ms=time.monotonic_ns()//1000000
                     daemon=subprocess.Popen(args,stdout=outd,stderr=subprocess.STDOUT,
                         env=dict(env,LD_PRELOAD=str(work/"observer-trace-shim.so"),OBSERVER_TRACE_SOCKET=str(sock)))
                     wait_text(ap_log,lambda s:"BARRIER\n" in s,[broker,ap,daemon])
+                    ledger=read_ledger(sock,positive,started_ms)
                     stop(daemon)
                     assert daemon.returncode==0,daemon_log.read_text()
                 lines=ap_log.read_text().splitlines()
@@ -103,7 +145,7 @@ def run(label, exe, mode, positive=False):
                 assert trace.count("TRACE event-handler ubus.object.add")==1,trace
                 assert trace.count("TRACE subscribe AP")==1,trace
                 assert ("observer-lab: coordinator unavailable (no independent authority)" in dlog)==(mode in ("on","scoped")),dlog
-                result={"calls":calls,"blobs":blobs,"api":trace}
+                result={"calls":calls,"blobs":blobs,"api":trace,"ledger":ledger}
                 print("TRACE EVIDENCE",label,json.dumps(result,sort_keys=True),flush=True)
                 return result
     finally:
@@ -164,11 +206,13 @@ for positive in (False,True):
     if positive:
         assert baseline!=passive
         print("PASS differential actual legacy link measurement positive control; all five traces match",flush=True)
+        print("PASS differential nonempty legacy link request ledger, golden RPC completion and immutable reads; all five variants match",flush=True)
     else:
         passive=baseline
         reject_mutation(baseline,lambda t:t["calls"].append(("del_client",{})))
         reject_mutation(baseline,lambda t:t["blobs"].__setitem__(0,("notify_response","00")))
         reject_mutation(baseline,lambda t:t["calls"].reverse())
         reject_mutation(baseline,lambda t:t["api"].append("TRACE subscribe AP"))
+        reject_mutation(baseline,lambda t:t["ledger"]["requests"].append({"id":1}))
         print("PASS differential comparator rejects additional action, typed payload mutation, reordered calls and extra subscription",flush=True)
         print("PASS differential actual frozen r24 and four current variants: two AP cycles and held third request",flush=True)
