@@ -111,6 +111,18 @@ jobs:
           set -eu
           cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/discovery.c observer/completed.c observer/continuity.c observer/assembly.c observer/registry.c observer/lease_gate.c observer/history.c observer/candidates.c observer/decision.c observer/snapshot.c observer/coordinator.c observer/lease_coordinator.c tests/observer_replay_tape.c -o "$RUNNER_TEMP/observer-replay-tape"
           ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$RUNNER_TEMP/observer-replay-tape"
+      - name: Test cross-process synthetic incarnation fences with sanitizers
+        run: |
+          set -eu
+          cc -std=c99 -Wall -Wextra -Werror -Wconversion -Wshadow -pedantic -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all observer/normalize.c observer/discovery.c observer/completed.c observer/continuity.c observer/assembly.c observer/registry.c observer/lease_gate.c observer/history.c observer/candidates.c observer/decision.c observer/snapshot.c observer/coordinator.c observer/lease_coordinator.c tests/observer_replay_incarnation.c -o "$RUNNER_TEMP/observer-replay-incarnation"
+          export ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1
+          tokens="$(mktemp "$RUNNER_TEMP/observer-incarnation.XXXXXX")"
+          trap 'rm -f "$tokens"' EXIT
+          # Separate exec invocations, not forked copies or reset in one process.
+          "$RUNNER_TEMP/observer-replay-incarnation" export > "$tokens"
+          cat "$tokens"
+          "$RUNNER_TEMP/observer-replay-incarnation" verify < "$tokens"
+          echo 'PASS separate process exit and fresh execution with scalar-only synthetic token transfer'
       - name: Test provisional startup scope diagnostic with sanitizers
         run: |
           set -eu
