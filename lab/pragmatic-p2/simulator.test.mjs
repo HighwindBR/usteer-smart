@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import {policies,decideFactory,simulate,scenarios} from './simulator.mjs';
+function tests(emit){
+ let n=0;const check=(name,v)=>{if(!v)throw Error(name);n++;emit("Z PASS "+name)};
+ const all=scenarios(),res=all.flatMap(s=>policies.map(p=>simulate(s,p))),find=(s,p)=>res.find(x=>x.scenario===s&&x.policy===p),m=(s,p)=>find(s,p).metrics;
+ check("all policies and scenarios evaluated",res.length===60);
+ check("deterministic repeat",JSON.stringify(res)===JSON.stringify(all.flatMap(s=>policies.map(p=>simulate(s,p)))));
+ check("conservation all runs",res.every(({metrics:x})=>x.steps===x.abstain+x.hold+x.recommend&&x.eligible===x.hold+x.recommend&&x.recommend===x.accepted+x.refused&&x.eligibleMissedOpportunities<=x.eligibleOpportunities&&x.eligibleOpportunities<=x.opportunities));
+ check("zero authority and action",res.every(x=>!x.action&&!x.authority&&x.rows.every(y=>!y.decision.action&&!y.decision.authority)));
+ check("only accepted policy recommendation changes modeled band",res.every(x=>x.rows.every(y=>(y.before!==y.band)===(y.outcome==="modeled_accept"))));
+ check("jitter baseline oscillates",m("threshold_jitter_equal_utility","threshold").accepted===16&&m("threshold_jitter_equal_utility","threshold").roundtrips10s===15);
+ check("jitter smart avoids all switches",m("threshold_jitter_equal_utility","smart").accepted===0);
+ check("persistent benefit quantified",m("persistent_degradation","smart").accepted===1&&m("persistent_degradation","smart").regretUtilitySeconds===140&&m("persistent_degradation","threshold").regretUtilitySeconds===0);
+ check("moderate gain missed by baseline",m("moderate_proxy_gain","threshold").accepted===0&&m("moderate_proxy_gain","smart").accepted===1);
+ check("brief excursion withheld",m("brief_excursion","smart").accepted===0&&m("brief_excursion","threshold").accepted===2);
+ check("faults abstain across policies",policies.every(p=>m("missing_ambiguous_stale",p).abstain===16));
+ check("repeated samples reset persistence",m("repeated_sample","smart").accepted===0&&m("repeated_sample","smart").abstain===6);
+ check("refusal backoff reduces attempts",m("client_refuses","smart").recommend<m("client_refuses","persistence").recommend&&m("client_refuses","smart").accepted===0);
+ check("same observations different individual history",m("client_accepts","smart").accepted===1&&m("client_refuses","smart").refused>0);
+ check("asymmetric proxy failure reported",m("asymmetric_utility_negative_control","smart").regretUtilitySeconds>m("asymmetric_utility_negative_control","hold").regretUtilitySeconds&&m("asymmetric_utility_negative_control","smart").falsePositiveRecommendations===1);
+ check("both weak no fake improvement",m("both_weak","smart").recommend===0);
+ check("external change not attributed",m("restart_context_external","smart").externalMoves===1);
+ const s=all.find(x=>x.name==="persistent_degradation"),mut={...s,steps:s.steps.map(x=>({...x,utility:{2:x.utility[5],5:x.utility[2]}}))};
+ check("oracle utility mutation leaves decision path unchanged",policies.every(p=>JSON.stringify(simulate(s,p).rows)===JSON.stringify(simulate(mut,p).rows)));
+ const prefix={...s,steps:s.steps.slice(0,7)},future={...s,steps:s.steps.map((x,i)=>i<7?x:{...x,proxy:{2:-55,5:-90},utility:{2:100,5:0},accept:false})};
+ check("future mutation leaves prefix unchanged",policies.every(p=>JSON.stringify(simulate(prefix,p).rows)===JSON.stringify(simulate(future,p).rows.slice(0,7))));
+ const o=(tick,extra={})=>({kind:"synthetic_comparable_pair",client:"a",tick,session:1,context:1,epoch:1,band:2,complete:true,ambiguous:false,pairSession:1,pairContext:1,pairEpoch:1,sampleTick:tick,current:-80,target:-58,...extra});
+ let p=decideFactory("smart");check("persistence first two samples hold",p.decide(o(0)).kind==="hold"&&p.decide(o(1)).kind==="hold");
+ check("third sample qualifies",p.decide(o(2)).kind==="recommend");p.feedback(2,5,false);
+ check("backoff exact boundary starts new persistence",[3,4,5,6,7,8,9].every(t=>p.decide(o(t)).reason==="cooldown_or_backoff")&&p.decide(o(10)).reason==="persistence_not_met"&&p.decide(o(11)).kind==="hold"&&p.decide(o(12)).kind==="recommend");
+ p=decideFactory("smart");p.decide(o(0));p.decide(o(1));check("other client cannot inherit qualification",p.decide(o(2,{client:"b"})).kind==="abstain"&&p.decide(o(3)).kind==="hold");
+ p=decideFactory("smart");p.decide(o(0));p.decide(o(1));check("session change resets qualification",p.decide(o(2,{session:2,pairSession:2})).kind==="hold");
+ p=decideFactory("smart");p.decide(o(0));p.decide(o(1));check("context change resets qualification",p.decide(o(2,{context:2,pairContext:2})).kind==="hold");
+ p=decideFactory("smart");p.decide(o(0));p.decide(o(1));check("association epoch resets qualification",p.decide(o(2,{epoch:2,pairEpoch:2})).kind==="hold");
+ check("P1 uncalibrated even with two values",decideFactory("threshold").decide(o(0,{kind:"p1_uncalibrated"})).kind==="abstain");
+ check("future or stale sample",decideFactory("threshold").decide(o(0,{sampleTick:1})).kind==="abstain"&&decideFactory("threshold").decide(o(4,{sampleTick:1})).kind==="abstain");
+ check("partial and wrong provenance",decideFactory("threshold").decide(o(0,{complete:false})).kind==="abstain"&&decideFactory("threshold").decide(o(0,{pairContext:2})).kind==="abstain");
+ p=decideFactory("smart");p.decide(o(0));p.decide(o(1));check("nonconsecutive samples reset persistence",p.decide(o(4)).kind==="hold");
+ p=decideFactory("threshold");p.decide(o(1));check("clock reversal rejected",p.decide(o(0)).kind==="abstain");
+ check("invalid proxy",decideFactory("threshold").decide(o(0,{target:NaN})).kind==="abstain");
+ let caught=false;try{simulate({...s,steps:Array(121).fill(s.steps[0])},"smart")}catch{caught=true}check("scenario size bounded",caught);
+ return {count:n,res};
+}
+const {count,res}=tests(console.log);
+if(count!==33)throw Error('test count');
+for(const x of res)console.log('P2 RESULT '+JSON.stringify({scenario:x.scenario,policy:x.policy,metrics:x.metrics}));

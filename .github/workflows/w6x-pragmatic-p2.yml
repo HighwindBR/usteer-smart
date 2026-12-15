@@ -1,0 +1,37 @@
+name: W6x pragmatic Observer offline P2
+on:
+  push:
+    branches: ['w6x/smart-steering-observer-0.3.0']
+    paths:
+      - 'lab/pragmatic-p2/**'
+      - '.github/workflows/w6x-pragmatic-p2.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'HighwindBR/usteer-smart'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify frozen and P1 ancestry, unchanged strict and P1 sources
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor 368f3a2e4755fc94a1fe2d34838ea271af1bc040 HEAD
+          git merge-base --is-ancestor 35c9543293e2bd028c979664d9f889d96fbff8b8 HEAD
+          test "$(git rev-parse 35c9543293e2bd028c979664d9f889d96fbff8b8^{tree})" = 58de7a95cef47fbdf462126e2bf5476fa66c1ee8
+          git diff --exit-code 368f3a2e4755fc94a1fe2d34838ea271af1bc040 HEAD -- observer CMakeLists.txt '*.c' '*.h' lab/pragmatic-rf
+          node --version
+      - name: Retain existing P0 and P1 regression coverage
+        run: |
+          set -eu
+          node lab/pragmatic-rf/semantic-model.mjs
+          node lab/pragmatic-rf/adapter.test.mjs
+          node lab/pragmatic-rf/diagnostics.test.mjs
+          node lab/pragmatic-rf/report.test.mjs
+      - name: Compare bounded synthetic counterfactual policies
+        run: node lab/pragmatic-p2/simulator.test.mjs
