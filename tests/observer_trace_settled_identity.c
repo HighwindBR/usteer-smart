@@ -76,7 +76,10 @@ int __wrap_usteer_ubus_bss_transition_request(BTM_ARGS)
 {
     const char *mode=getenv("OBSERVER_DAEMON_REENTRY");
     assert(mode && (!strcmp(mode,"ok") || !strcmp(mode,"error")));
-    bool ok=!strcmp(mode,"ok"), first=token==9;
+    bool first=token==9;
+#ifdef USTEER_OBSERVER_LAB
+    bool ok=!strcmp(mode,"ok");
+#endif
     assert((first && seen==0) || (token==10 && seen==1));
     ++seen;
     assert(!disassoc && !timer && abridged && !target);
