@@ -40,7 +40,7 @@ def run(label,exe,mode):
             for p in (broker,server,daemon):
                 if p is not None: assert p.poll() is None,(label,p.args,p.returncode)
             value=check()
-            if value is not None and value is not False: return value
+            if value: return value  # empty list is not a delivered report
             time.sleep(.02)
         raise AssertionError((label,"phase deadline"))
     def start(args,log,childenv=env):
