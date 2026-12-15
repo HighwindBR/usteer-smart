@@ -1,0 +1,180 @@
+{
+  "contract": "pragmatic_observer_experiment_evidence_v1",
+  "scope": "synthetic_experiments_not_client_data",
+  "source": {
+    "commit": "e5d00af7e46949d4ddae21d809601cfb641e6279",
+    "run": 49601707350,
+    "job": 152746513617
+  },
+  "p21": {
+    "runs": 60,
+    "scenarios": 12,
+    "policies": 5
+  },
+  "p22": {
+    "runs": 1162,
+    "scenarios": 14,
+    "configsIncludingBaselines": 83,
+    "ticks": 55776,
+    "paretoCount": 17,
+    "reference": [
+      {
+        "id": "hold",
+        "runs": 14,
+        "regretUtilitySeconds": 26596,
+        "accepted": 0,
+        "refused": 0,
+        "roundtrips10s": 0,
+        "abstain": 40,
+        "falsePositiveRecommendations": 0,
+        "badIntervals": 399,
+        "eligibleOpportunities": 363,
+        "eligibleMissedOpportunities": 363,
+        "worstRegret": 3360
+      },
+      {
+        "id": "threshold",
+        "runs": 14,
+        "regretUtilitySeconds": 6176,
+        "accepted": 64,
+        "refused": 24,
+        "roundtrips10s": 44,
+        "abstain": 40,
+        "falsePositiveRecommendations": 36,
+        "badIntervals": 88,
+        "eligibleOpportunities": 113,
+        "eligibleMissedOpportunities": 62,
+        "worstRegret": 2240
+      },
+      {
+        "id": "8-3-5-8",
+        "runs": 14,
+        "regretUtilitySeconds": 16243,
+        "accepted": 19,
+        "refused": 2,
+        "roundtrips10s": 2,
+        "abstain": 40,
+        "falsePositiveRecommendations": 5,
+        "badIntervals": 244,
+        "eligibleOpportunities": 216,
+        "eligibleMissedOpportunities": 200,
+        "worstRegret": 3120
+      }
+    ]
+  },
+  "p23": {
+    "scenarios": 14,
+    "policyRuns": 28,
+    "opportunities": 672,
+    "lastValue": {
+      "issued": 632,
+      "abstained": 40,
+      "censored": 60,
+      "scored": 572,
+      "currentAE": 2059,
+      "targetAE": 1978,
+      "gapAE": 3769,
+      "tp": 268,
+      "fp": 63,
+      "tn": 191,
+      "fn": 50
+    },
+    "trend": {
+      "issued": 340,
+      "abstained": 332,
+      "censored": 42,
+      "scored": 298,
+      "currentAE": 1312,
+      "targetAE": 1318,
+      "gapAE": 2428,
+      "tp": 200,
+      "fp": 18,
+      "tn": 60,
+      "fn": 20
+    },
+    "pairedBaseline": {
+      "issued": 340,
+      "abstained": 332,
+      "censored": 42,
+      "scored": 298,
+      "currentAE": 1241,
+      "targetAE": 1175,
+      "gapAE": 2338,
+      "tp": 187,
+      "fp": 18,
+      "tn": 60,
+      "fn": 33
+    },
+    "policy": {
+      "smart": {
+        "regretUtilitySeconds": 10725,
+        "accepted": 32,
+        "refused": 0,
+        "roundtrips10s": 16,
+        "falsePositiveRecommendations": 4,
+        "eligibleMissedOpportunities": 167,
+        "vetoes": 0
+      },
+      "trendVeto": {
+        "regretUtilitySeconds": 10725,
+        "accepted": 32,
+        "refused": 0,
+        "roundtrips10s": 16,
+        "falsePositiveRecommendations": 4,
+        "eligibleMissedOpportunities": 167,
+        "vetoes": 0
+      }
+    },
+    "supplementalControl": {
+      "reference": {
+        "steps": 7,
+        "eligible": 7,
+        "abstain": 0,
+        "hold": 6,
+        "recommend": 1,
+        "accepted": 1,
+        "refused": 0,
+        "externalMoves": 0,
+        "roundtrips10s": 0,
+        "regretUtilitySeconds": 80,
+        "badIntervals": 0,
+        "suboptimalIntervals": 4,
+        "falsePositiveRecommendations": 1,
+        "opportunities": 3,
+        "eligibleOpportunities": 3,
+        "eligibleMissedOpportunities": 3,
+        "recommendationAdvantageSum": -20
+      },
+      "variant": {
+        "steps": 7,
+        "eligible": 7,
+        "abstain": 0,
+        "hold": 7,
+        "recommend": 0,
+        "accepted": 0,
+        "refused": 0,
+        "externalMoves": 0,
+        "roundtrips10s": 0,
+        "regretUtilitySeconds": 0,
+        "badIntervals": 0,
+        "suboptimalIntervals": 0,
+        "falsePositiveRecommendations": 0,
+        "opportunities": 0,
+        "eligibleOpportunities": 0,
+        "eligibleMissedOpportunities": 0,
+        "recommendationAdvantageSum": 0,
+        "vetoes": 1
+      }
+    },
+    "disposition": "experimental_not_promoted"
+  },
+  "limitations": [
+    "synthetic_proxy_not_actual_rf",
+    "no_calibrated_probability",
+    "no_physical_or_operational_qualification",
+    "no_demonstrated_policy_benefit",
+    "no_independent_review"
+  ],
+  "action": false,
+  "authority": false
+}

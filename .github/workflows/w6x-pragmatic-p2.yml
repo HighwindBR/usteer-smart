@@ -35,8 +35,11 @@ jobs:
           node lab/pragmatic-rf/report.test.mjs
       - name: Compare bounded synthetic counterfactual policies
         run: |
-          set -eu
-          node lab/pragmatic-p2/simulator.test.mjs
+          set -euo pipefail
+          log="$RUNNER_TEMP/p2-experiment.log"
+          node lab/pragmatic-p2/simulator.test.mjs | tee "$log"
           node lab/pragmatic-p2/p1-boundary.test.mjs
-          node lab/pragmatic-p2/sensitivity.test.mjs
-          node lab/pragmatic-p2/trend.test.mjs
+          node lab/pragmatic-p2/sensitivity.test.mjs | tee -a "$log"
+          node lab/pragmatic-p2/trend.test.mjs | tee -a "$log"
+          node lab/pragmatic-p2/observer-output.test.mjs
+          node lab/pragmatic-p2/observer-evidence.test.mjs "$log"
