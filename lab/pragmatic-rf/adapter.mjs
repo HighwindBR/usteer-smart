@@ -4,6 +4,9 @@ function uint(x){return Number.isSafeInteger(x)&&x>=0}
 
 function mac(x){return typeof x==="string"&&/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(x)}
 
+// Zero and group addresses cannot bind a receiver/target RF identity.
+function bssidIdentity(x){return mac(x)&&x.toLowerCase()!=="00:00:00:00:00:00"&&(parseInt(x.slice(0,2),16)&1)===0}
+
 function band(f){return Number.isInteger(f)&&((f>=2412&&f<=2472&&(f-2412)%5===0)||f===2484)?2:Number.isInteger(f)&&f>=5180&&f<=5885&&f%5===0?5:null}
 
 function pageShape(p,q){
@@ -35,7 +38,7 @@ function adaptPage(p,q={scope:"unknown"}){
   const time=d.receive_time_valid===true&&d.fresh===true&&uint(d.received_ms)&&d.received_ms<=now&&d.receive_age_ms===now-d.received_ms&&now-d.received_ms<p.report_ttl_ms&&now-d.received_ms<5000&&uint(d.last_received_ms)&&d.last_received_ms===d.received_ms&&d.last_receive_age_ms===d.receive_age_ms;
   const quality=d.quality?.status==="reference_candidate"&&Array.isArray(d.quality.limitations)&&!d.quality.limitations.length&&d.quality.calibration==="uncalibrated"&&d.quality.rf_sample_age==="unknown"&&d.quality.association_context_matches===true&&d.quality.association_invalidated===false&&d.quality.receiver_connected_at_receive===true&&d.quality.receiver_connected_now===true;
   const bound=whole&&u&&u.bssid===receiver&&u.context===d.receiver_context_at_receive&&u.context===d.receiver_context_current&&u.epoch===d.association_epoch_at_receive&&u.epoch===d.association_epoch_current&&u.freq===d.receiver_freq_at_receive_mhz&&u.freq===d.receiver_freq_current_mhz&&uint(d.target_context_at_receive)&&d.target_context_at_receive>0&&d.target_context_at_receive===d.target_context_current&&d.target_freq_at_receive_mhz===d.target_freq_current_mhz;
-  const targetOk=d.source==="beacon_report"&&target!==receiver&&band(d.target_freq_current_mhz)!==null&&u&&band(d.target_freq_current_mhz)!==u.band&&d.report_frequency_status==="matches_ap_at_receive"&&d.report_primary_freq_mhz===d.target_freq_current_mhz&&d.metadata_status==="partial_or_present"&&d.report_metadata?.["rep-mode"]===0&&d.report_late===false&&d.report_incapable===false&&d.report_refused===false;
+  const targetOk=d.source==="beacon_report"&&bssidIdentity(receiver)&&bssidIdentity(target)&&target!==receiver&&band(d.target_freq_current_mhz)!==null&&u&&band(d.target_freq_current_mhz)!==u.band&&d.report_frequency_status==="matches_ap_at_receive"&&d.report_primary_freq_mhz===d.target_freq_current_mhz&&d.metadata_status==="partial_or_present"&&d.report_metadata?.["rep-mode"]===0&&d.report_late===false&&d.report_incapable===false&&d.report_refused===false;
   const usable=Boolean(num&&time&&quality&&bound&&targetOk&&d.possible_repeat===false&&d.possible_repeat_count===0&&d.correlation==="unverified"&&d.correlation_verified===false);
   reports.push({id,receiver,target,source:d.source,rcpiRaw:uint(d.rcpi_raw)&&d.rcpi_raw<=255?d.rcpi_raw:null,rsniRaw:uint(d.rsni_raw)&&d.rsni_raw<=255?d.rsni_raw:null,quality:d.quality?.status==="reference_candidate"?"reference_candidate":"limited_or_unknown",targetEvidence:usable?"recent_report_unverified":"unknown",targetDbm:usable?(d.rcpi_raw-220)/2:null,rfAge:"unknown"});
  }
@@ -47,10 +50,10 @@ function roster(expected,nodes){
  const seen=new Set(),channels=[];
  for(const [name,n] of Object.entries(nodes)){
   if(!n||!mac(n.bssid)||!band(n.freq))return {status:"unknown",channels:[],authority:false};
-  const id=n.bssid.toLowerCase(),validIdentity=id!=="00:00:00:00:00:00"&&!seen.has(id);seen.add(id);
+  const id=n.bssid.toLowerCase(),validIdentity=bssidIdentity(id)&&!seen.has(id);seen.add(id);
   channels.push({name,bssid:id,freq:n.freq,validIdentity,load:uint(n.load)&&n.load<=100?n.load:null,noise:Number.isInteger(n.noise)&&n.noise>=-127&&n.noise<0?n.noise:null,age:"unknown",validity:"legacy_unverified"});
  }
- if(channels.some(x=>!x.validIdentity)||expected.some(x=>!x||typeof x.name!=="string"||!mac(x.bssid)||x.bssid==="00:00:00:00:00:00"||!band(x.freq))||new Set(expected.map(x=>x.bssid.toLowerCase())).size!==expected.length||new Set(expected.map(x=>x.name)).size!==expected.length)return {status:"unknown",channels,authority:false};
+ if(channels.some(x=>!x.validIdentity)||expected.some(x=>!x||typeof x.name!=="string"||!bssidIdentity(x.bssid)||!band(x.freq))||new Set(expected.map(x=>x.bssid.toLowerCase())).size!==expected.length||new Set(expected.map(x=>x.name)).size!==expected.length)return {status:"unknown",channels,authority:false};
  const match=expected.length===channels.length&&expected.every(e=>channels.some(c=>e.name===c.name&&e.bssid.toLowerCase()===c.bssid&&e.freq===c.freq));
  return {status:match?"match_observed":"mismatch_observed",channels,authority:false};
 }

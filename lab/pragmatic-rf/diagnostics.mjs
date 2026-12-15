@@ -77,7 +77,7 @@ function describe(adapterResult,clientId,history){
  const signal=sig&&Number.isInteger(sig.dbm)&&sig.dbm>=-127&&sig.dbm<0?metric(sig.dbm,"dBm","client_to_ap",sig.source,sig.ageAtReadMs,"collection_at_page_read"):unknown("no_unique_recent_collection","dBm","client_to_ap");
  const reports=u?adapterResult.reports.filter(x=>x.id===clientId&&x.targetEvidence==="recent_report_unverified"):[];
  // No identifiers, BSSIDs, absolute timestamps, SSID or raw reports in diagnostic export.
- return {bandGHz:u?.band??null,signal,stability:{pattern:history?.pattern==="band_roundtrip_observed"?"band_roundtrip_observed":history?.pattern==="no_roundtrip_observed"?"no_roundtrip_observed":"unknown",observedChanges:safe(history?.changes)&&history.changes<=31?history.changes:null,continuity:"not_proven"},alternative:{status:reports.length===1?"recent_unverified_report":"unknown",rcpiDbm:reports.length===1?reports[0].targetDbm:null,rfAge:"unknown",direction:"ap_to_client",reason:"not_current_target_signal"},action:false,authority:false};
+ return {bandGHz:u?.band??null,signal,stability:{pattern:history?.pattern==="band_roundtrip_observed"?"band_roundtrip_observed":history?.pattern==="no_roundtrip_observed"?"no_roundtrip_observed":"unknown",observedChanges:["band_roundtrip_observed","no_roundtrip_observed"].includes(history?.pattern)&&safe(history?.changes)&&history.changes<=31?history.changes:null,continuity:"not_proven"},alternative:{status:reports.length===1?"recent_unverified_report":"unknown",rcpiDbm:reports.length===1?reports[0].targetDbm:null,rfAge:"unknown",direction:"ap_to_client",reason:"not_current_target_signal"},action:false,authority:false};
 }
 
 function boundedFrames(frames){

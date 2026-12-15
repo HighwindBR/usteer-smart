@@ -37,6 +37,10 @@ function tests(pages,nodes,emit){
  const report=x=>adaptPage({...a,downlink:[x],pagination:{...a.pagination,downlink:{offset:0,returned:1,has_more:false}}},Q).reports[0];
  check("synthetic beacon unverified target",report(d).targetEvidence==="recent_report_unverified"&&report(d).targetDbm===-41);
  check("link report never target",report({...d,source:"link_report"}).targetDbm===null);
+ check("zero target BSSID not RF identity",report({...d,target_bssid:"00:00:00:00:00:00"}).targetDbm===null);
+ check("group target BSSID not RF identity",report({...d,target_bssid:"01:00:00:00:00:02"}).targetDbm===null);
+ const zeroReceiver=adaptPage({...a,uplink:[{...a.uplink[0],bssid:"00:00:00:00:00:00"}],downlink:[{...d,receiver_bssid:"00:00:00:00:00:00"}],pagination:{...a.pagination,downlink:{offset:0,returned:1,has_more:false}}},Q);
+ check("zero receiver BSSID not RF identity",zeroReceiver.valid&&zeroReceiver.reports[0].targetDbm===null);
  check("repeat not new RF",report({...d,possible_repeat:true}).targetDbm===null);
  check("target context mismatch",report({...d,target_context_current:4}).targetDbm===null);
  check("missing quality",report({...d,quality:undefined}).targetDbm===null);
@@ -46,6 +50,7 @@ function tests(pages,nodes,emit){
  check("actual zero BSSID not authority",roster(exp,nodes).status==="unknown"&&roster(exp,nodes).authority===false);
  check("B-Light observed match only",roster(exp,ns).status==="match_observed"&&roster(exp,ns).authority===false);
  check("B-Light missing AP mismatch",roster(exp,{A:ns.A}).status==="mismatch_observed");
+ check("group address roster invalid",roster(exp,{A:{...ns.A,bssid:"01:00:00:00:00:01"},B:ns.B}).status==="unknown");
  check("load age unknown zero noise unavailable",roster(exp,ns).channels[1].noise===null&&roster(exp,ns).channels[0].age==="unknown");
  check("BTM response not transfer",capabilities({"bss-transition-management":true,"bss-transition-response":{"status-code":0,age:3}}).btmResponse.transfer==="unknown");
  check("BTM zero age unknown",capabilities({"bss-transition-response":{"status-code":0,age:0}}).btmResponse===null);
@@ -54,4 +59,4 @@ function tests(pages,nodes,emit){
  return count;
 }
 const e=JSON.parse(readFileSync(new URL('./r24-serializer-fixtures.json',import.meta.url),'utf8'));
-if(tests(e.pages,e.nodes,console.log)!==38) throw Error('test count');
+if(tests(e.pages,e.nodes,console.log)!==42) throw Error('test count');

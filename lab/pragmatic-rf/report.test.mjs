@@ -19,6 +19,7 @@ check('r24 unexposed extra attributes unknown',r.link.txPhy.value===null&&r.link
 check('history gaps and recovery no inherited changes',report(f,id).current.stability.observedChanges===0);
 check('native partial page not unique',report(f.filter(x=>x.epoch===4&&x.label==='partial-first'),id).pageView==='partial_or_filtered');
 check('native empty gap not stable claim',report(f.filter(x=>x.epoch<=3),id).current.stability.pattern==='unknown');
+check('unknown history count is null',report(f.filter(x=>x.epoch<=3),id).current.stability.observedChanges===null);
 const frame=(page,segment='lab')=>({page,segment,query:{scope:'unfiltered'}});
 const a=report([frame(old.pages[0])],'00:00:00:00:00:00');
 check('historical duplicate association not current RSSI',a.current.signal.value===null&&a.current.bandGHz===null);
@@ -38,5 +39,5 @@ check('no authority or action',!r.action&&!r.authority&&!r.current.action&&!r.cu
 const duplicated={...m,clients:{a:{[id]:{}},b:{[id]:{}}}};
 check('ambiguous metadata capability unknown',report(f.filter(x=>x.epoch<=2),id,duplicated).metadata.capabilities===null);
 check('input unchanged by report',JSON.stringify(e)===JSON.stringify(load('./r24-native-report-fixtures.json')));
-if(count!==22)throw Error('test count '+count);
+if(count!==23)throw Error('test count '+count);
 console.log('P1 REPORT EXAMPLE '+JSON.stringify(r));
