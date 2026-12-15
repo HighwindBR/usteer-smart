@@ -87,7 +87,7 @@ sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/action-tra
 cc -std=gnu99 -Wall -Werror -I"$prefix/include" "$repo/tests/observer_trace_pair_ap.c" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -o "$work/observer-trace-pair-ap"
 sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/action-trace-pair.py" "$work"
-# A separate kernel network namespace, with only loopback, is mandatory.
+# A separate kernel network namespace with loopback and an internal veth pair is mandatory.
 # The Python supervisor checks the namespace and interfaces before sending.
 # No fallback to runner networking; retain the IP-send interposer as well.
 cc -std=gnu99 -Wall -Werror -I"$prefix/include" "$repo/tests/observer_trace_remote_packet.c" \

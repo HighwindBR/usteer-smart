@@ -41,14 +41,27 @@ def isolated():
     assert {name for _,name in socket.if_nameindex()}=={"lo","obs-lab0","obs-lab1"}
     links=json.loads(subprocess.check_output(["ip","-j","-d","link","show"],text=True))
     by={l["ifname"]:l for l in links}
+    assert set(by)=={"lo","obs-lab0","obs-lab1"},by
     for a,b in (("obs-lab0","obs-lab1"),("obs-lab1","obs-lab0")):
-        assert by[a]["linkinfo"]["info_kind"]=="veth",by[a]
-        assert by[a]["link_index"]==by[b]["ifindex"],by
-        assert "link_netnsid" not in by[a],by[a]
+        row=by[a]
+        assert row["linkinfo"]["info_kind"]=="veth",row
+        assert "link_netnsid" not in row,row
+        assert row["ifindex"]==socket.if_nametoindex(a),row
+        # iproute2 may emit a resolved local peer name ("link") instead
+        # of the numeric "link_index". Require at least one; if both
+        # are present, both must agree. Never accept an absent peer.
+        assert "link" in row or "link_index" in row,by
+        if "link" in row:
+            assert row["link"]==b,by
+            assert socket.if_nametoindex(row["link"])==by[b]["ifindex"],by
+        if "link_index" in row:
+            assert row["link_index"]==by[b]["ifindex"],by
     for family in ("-4","-6"):
         routes=subprocess.check_output(["ip",family,"route","show","default"],text=True)
         assert not routes.strip(),routes
-isolated()
+    return {a:{k:by[a][k] for k in ("ifindex","link","link_index") if k in by[a]}
+            for a in ("obs-lab0","obs-lab1")}
+print("REMOTE PEERS",json.dumps(isolated(),sort_keys=True),flush=True)
 after=wildcard()
 assert any(row[4]==("0.0.0.0",16720) for row in after),after
 with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as preflight:
