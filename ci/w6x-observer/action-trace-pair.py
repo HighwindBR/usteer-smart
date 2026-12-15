@@ -70,6 +70,8 @@ def run(label,exe,mode):
                 "down":[{k:x[k] for k in ("mac","source","target_node","rcpi_raw","rsni_raw",
                         "correlation_status","correlation_verified","possible_repeat")} for x in t["downlink"]],
                 "requests":t["request_history"]["requests"]}
+    def client_info(): return cli("usteer","get_client_info",{"address":macs[0]})
+    def probes(): return client_info()["nodes"][names[0]]["stats"]["probe"]["requests"]
     def signal():
         clients=query("get_clients")
         return int(clients[macs[0]][names[0]]["signal"])&0xffffffff
@@ -102,7 +104,8 @@ def run(label,exe,mode):
         assert [initial[n]["freq"] for n in names]==[2462,5180],initial
         ctrl("query_suppressed")
         ctrl("probe_one")
-        wait(lambda:signal()==(-62&0xffffffff))
+        wait(lambda:probes()==1)
+        assert signal()==(-62&0xffffffff)
         ctrl("link_report")
         wait(lambda:telemetry()["down"])
         t=telemetry()
@@ -115,9 +118,12 @@ def run(label,exe,mode):
         ctrl("query_allowed")
         wait(lambda:diag()["counters"]["query_replies"]==1)
         ctrl("probe_two")
-        wait(lambda:signal()==(-63&0xffffffff))
+        wait(lambda:probes()==2)
+        # Legacy connected-station policy ignores later probe RSSI once a
+        # signal exists. Use actual request counter as delivery barrier.
+        assert signal()==(-62&0xffffffff)
         state={"config_initial":before,"config_changed":changed,"nodes":initial,
-               "clients":query("get_clients"),"telemetry":telemetry(),"diag":diag()}
+               "clients":query("get_clients"),"client_info":client_info(),"telemetry":telemetry(),"diag":diag()}
         assert state["diag"]["counters"]["rpc_ok"]==1,state
         # Real legacy configuration mutation, only to private synthetic APs.
         cli("usteer","update_config",{"ssid_list":["excluded"]})
