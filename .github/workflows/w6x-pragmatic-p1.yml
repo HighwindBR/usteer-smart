@@ -1,0 +1,32 @@
+name: W6x pragmatic Observer offline P1
+on:
+  push:
+    branches: ['w6x/smart-steering-observer-0.3.0']
+    paths:
+      - 'lab/pragmatic-rf/**'
+      - '.github/workflows/w6x-pragmatic-p1.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'HighwindBR/usteer-smart'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify frozen ancestry and unchanged strict sources
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor 35c9543293e2bd028c979664d9f889d96fbff8b8 HEAD
+          test "$(git rev-parse 35c9543293e2bd028c979664d9f889d96fbff8b8^{tree})" = 58de7a95cef47fbdf462126e2bf5476fa66c1ee8
+          git diff --exit-code 92388b9c0abb4e66e2d27ae09b7c6a8c018bcdec HEAD -- observer CMakeLists.txt '*.c' '*.h'
+          node --version
+      - name: Run isolated semantic and serializer adapter tests
+        run: |
+          set -eu
+          node lab/pragmatic-rf/semantic-model.mjs
+          node lab/pragmatic-rf/adapter.test.mjs

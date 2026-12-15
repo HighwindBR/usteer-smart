@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import {readFileSync} from 'node:fs';
+import {adaptPage,roster,capabilities,track} from './adapter.mjs';
+function tests(pages,nodes,emit){
+ let count=0;const check=(name,v)=>{if(!v)throw Error(name);count++;emit("Z PASS "+name)};
+ const Q={scope:"unfiltered"},F={scope:"filtered"},id="02:00:00:00:00:01";
+ const orig=adaptPage(pages[0],Q);
+ check("actual three rows ambiguous",orig.valid&&orig.clients.length===1&&orig.clients[0].association==="ambiguous"&&orig.reports.every(x=>x.targetEvidence==="unknown"));
+ check("actual fresh stale missing distinct",orig.clients[0].links.filter(x=>x.signal).length===1&&orig.clients[0].links.find(x=>x.signal).signal.dbm===-53);
+ check("actual partial offsets not merged",adaptPage(pages[6],Q).view==="partial_or_filtered"&&adaptPage(pages[7],Q).view==="partial_or_filtered");
+ check("actual filtered not census",adaptPage(pages[8],F).clients[0].association==="partial_view");
+ check("actual empty tail not disconnect",adaptPage(pages[11],Q).view==="partial_or_filtered");
+ check("actual context invalidation",adaptPage(pages[3],Q).clients[0].links.every(x=>x.signal===null));
+ check("actual repeated beacon no target",adaptPage(pages[12],Q).reports.every(x=>x.targetEvidence==="unknown"));
+ check("all 13 producer snapshots accepted",pages.every((p,i)=>adaptPage(p,i===8||i===9?F:Q).valid));
+ const mk=(t,f=2462,context=2,epoch=0,source="nl80211_signal_avg")=>{
+  const u={...pages[0].uplink[2],mac:id,bssid:f===2462?"02:00:00:00:01:01":"02:00:00:00:01:02",freq_mhz:f,ap_context:context,association_epoch:epoch,collection_source:source,collected_ms:t-1,collection_age_ms:1};
+  return {...pages[0],monotonic_ms:t,uplink:[u],downlink:[],request_history:{...pages[0].request_history,requests:[]},pagination:{...pages[0].pagination,uplink:{offset:0,returned:1,has_more:false},downlink:{offset:0,returned:0,has_more:false},requests:{offset:0,returned:0,has_more:false}}};
+ };
+ const f=(page,segment="lab-a",query=Q)=>({page,segment,query}),a=mk(10000),b=mk(12000,5745,3),c=mk(14000);
+ check("single visible row current",adaptPage(a,Q).clients[0].links[0].signal.dbm===-53);
+ check("reread not refreshed",adaptPage({...a,monotonic_ms:13000},Q).clients[0].links[0].signal===null);
+ check("future collection rejected",adaptPage({...a,uplink:[{...a.uplink[0],collected_ms:10001}]},Q).clients[0].links[0].signal===null);
+ check("unknown source no RF inference",adaptPage(mk(10000,2462,2,0,"unknown"),Q).clients[0].links[0].signal===null);
+ check("invalid pagination rejected",!adaptPage({...a,pagination:{...a.pagination,uplink:{offset:0,returned:2,has_more:false}}},Q).valid);
+ check("unsafe integer rejected",!adaptPage({...a,monotonic_ms:9007199254740992},Q).valid);
+ check("observed roundtrip",track([f(a),f(b),f(c)],id).changes===2&&track([f(a),f(b),f(c)],id).pattern==="band_roundtrip_observed");
+ check("duplicate read no transition",track([f(a),f(a),f(b),f(b)],id).changes===1);
+ check("restart fences history",track([f(a),f(b),f(c,"lab-b")],id).changes===0);
+ check("clock regression fences history",track([f(b),f(a),f(c)],id).changes===0);
+ check("partial page breaks history",track([f(a),f(b,"lab-a",F),f(c)],id).changes===0);
+ check("same timestamp conflict",track([f(a),f(b),f({...c,monotonic_ms:12000})],id).pattern==="unknown");
+ check("same band context change",track([f(a),f(mk(12000,2462,8)),f(c)],id).changes===0);
+ check("long capture gap",track([f(a),f(mk(20000,5745,3))],id).changes===0);
+ check("missing provenance",track([{page:a,query:Q}],id).pattern==="unknown");
+ const d={...pages[0].downlink[0],mac:id,receiver_bssid:a.uplink[0].bssid,target_bssid:b.uplink[0].bssid,receiver_context_at_receive:2,receiver_context_current:2,target_context_at_receive:3,target_context_current:3,received_ms:9999,last_received_ms:9999,receive_age_ms:1,last_receive_age_ms:1,fresh:true,rsni_raw:40,rsni_status:"in_range",standard_rsni_db_x2:20,possible_repeat:false,possible_repeat_count:0,report_late:false,report_incapable:false,report_refused:false,report_metadata:{...pages[0].downlink[0].report_metadata,"rep-mode":0},quality:{...pages[0].downlink[1].quality}};
+ const report=x=>adaptPage({...a,downlink:[x],pagination:{...a.pagination,downlink:{offset:0,returned:1,has_more:false}}},Q).reports[0];
+ check("synthetic beacon unverified target",report(d).targetEvidence==="recent_report_unverified"&&report(d).targetDbm===-41);
+ check("link report never target",report({...d,source:"link_report"}).targetDbm===null);
+ check("repeat not new RF",report({...d,possible_repeat:true}).targetDbm===null);
+ check("target context mismatch",report({...d,target_context_current:4}).targetDbm===null);
+ check("missing quality",report({...d,quality:undefined}).targetDbm===null);
+ check("RSNI zero",report({...d,rsni_raw:0}).targetDbm===null);
+ check("inconsistent report flags",report({...d,report_late:true}).targetDbm===null);
+ const exp=[{name:"A",bssid:"02:00:00:00:01:01",freq:2462},{name:"B",bssid:"02:00:00:00:01:02",freq:5745}],ns={A:{...exp[0],load:78,noise:-95},B:{...exp[1],load:0,noise:0}};
+ check("actual zero BSSID not authority",roster(exp,nodes).status==="unknown"&&roster(exp,nodes).authority===false);
+ check("B-Light observed match only",roster(exp,ns).status==="match_observed"&&roster(exp,ns).authority===false);
+ check("B-Light missing AP mismatch",roster(exp,{A:ns.A}).status==="mismatch_observed");
+ check("load age unknown zero noise unavailable",roster(exp,ns).channels[1].noise===null&&roster(exp,ns).channels[0].age==="unknown");
+ check("BTM response not transfer",capabilities({"bss-transition-management":true,"bss-transition-response":{"status-code":0,age:3}}).btmResponse.transfer==="unknown");
+ check("BTM zero age unknown",capabilities({"bss-transition-response":{"status-code":0,age:0}}).btmResponse===null);
+ check("missing capabilities unknown",capabilities({}).btm===null&&capabilities({}).beaconModes===null);
+ check("no action or authority",pages.every(p=>adaptPage(p,Q).action===false&&adaptPage(p,Q).authority===false));
+ return count;
+}
+const e=JSON.parse(readFileSync(new URL('./r24-serializer-fixtures.json',import.meta.url),'utf8'));
+if(tests(e.pages,e.nodes,console.log)!==38) throw Error('test count');
