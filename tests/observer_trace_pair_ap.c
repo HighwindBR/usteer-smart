@@ -14,6 +14,33 @@ struct peer {
     unsigned freq, channel, op_class;
 };
 static struct peer peers[2];
+/* Only the churn supervisor enables periodic synthetic census replies.
+ * Epoch changes are input stimuli, not an Observer authority or RF token. */
+static unsigned churn_epoch;
+static void churn_census(struct ubus_context *ctx,struct peer *p,
+                         struct ubus_request_data *req)
+{
+    struct blob_buf b={};
+    unsigned phase=churn_epoch%6, side=p==&peers[1];
+    unsigned count=(phase==2 || phase==4)?0:phase==3?16:1;
+    assert(!blob_buf_init(&b,0));
+    blobmsg_add_u32(&b,"freq",p->freq);
+    void *clients=blobmsg_open_table(&b,"clients");
+    for(unsigned i=0;i<count;++i) {
+        char mac[18];
+        unsigned id=phase==3?16+16*side+i:1+(phase==1?1-side:side);
+        assert(snprintf(mac,sizeof(mac),"02:00:00:00:00:%02x",id)==17);
+        void *row=blobmsg_open_table(&b,mac);
+        blobmsg_add_u8(&b,"assoc",1);
+        void *rrm=blobmsg_open_array(&b,"rrm");
+        blobmsg_add_u32(&b,"",1);blobmsg_close_array(&b,rrm);
+        blobmsg_close_table(&b,row);
+    }
+    blobmsg_close_table(&b,clients);
+    assert(!ubus_send_reply(ctx,req,b.head));
+    blob_buf_free(&b);
+    printf("CHURN %u %s %u\n",churn_epoch,p->label,count);fflush(stdout);
+}
 /* Requests sent from the same broker connection before the token-9
  * synchronous RPC reply. Pinned libubus queues inbound INVOKEs while
  * stack_depth > 0 and drains them FIFO before returning to timers.
@@ -92,6 +119,7 @@ static int ap_call(struct ubus_context *ctx,struct ubus_object *obj,
     struct blob_buf b={};
     record_call(p,method,msg);
     if(!strcmp(method,"get_clients")) {
+        if(getenv("OBSERVER_CHURN_FIXTURE")) { churn_census(ctx,p,req);return 0; }
         assert(!p->held && !p->released);
         ubus_defer_request(ctx,req,&p->pending); p->held=true;
         printf("HELD %s\n",p->label);fflush(stdout);
@@ -164,7 +192,10 @@ static int control_call(struct ubus_context *ctx,struct ubus_object *obj,
     struct blob_buf b={};
     printf("MARK %s\n",method);fflush(stdout);
     assert(!blob_buf_init(&b,0));
-    if(!strcmp(method,"release_a") || !strcmp(method,"release_b")) {
+    if(!strcmp(method,"churn_next")) {
+        assert(getenv("OBSERVER_CHURN_FIXTURE") && churn_epoch<30);
+        ++churn_epoch;
+    } else if(!strcmp(method,"release_a") || !strcmp(method,"release_b")) {
         struct peer *p=&peers[!strcmp(method,"release_b")];
         assert(p->held && !p->released);
         blobmsg_add_u32(&b,"freq",p->freq);
@@ -258,6 +289,7 @@ static int control_call(struct ubus_context *ctx,struct ubus_object *obj,
     return 0;
 }
 static const struct ubus_method ctrl_methods[]={
+    UBUS_METHOD_NOARG("churn_next",control_call),
     UBUS_METHOD_NOARG("release_a",control_call),
     UBUS_METHOD_NOARG("release_b",control_call),
     UBUS_METHOD_NOARG("probe_one",control_call),

@@ -3,7 +3,8 @@ on:
   push:
     branches: ['w6x/smart-steering-observer-0.3.0']
     paths:
-      - 'ci/w6x-resources/**'
+      - 'ci/w6x-resources/measure.sh'
+      - 'ci/w6x-resources/measure.py'
       - '.github/workflows/w6x-observer-resources.yml'
 permissions:
   contents: read

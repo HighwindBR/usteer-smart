@@ -2,6 +2,8 @@
 # Disposable native measurement, not target execution or deployment.
 set -Eeuo pipefail
 repo="$(git rev-parse --show-toplevel)"
+mode="${1:-measure}"
+case "$mode" in measure|churn) ;; *) exit 2;; esac
 out="$repo/observer-resource-evidence"
 mkdir "$out"
 work="$(mktemp -d)"
@@ -55,4 +57,4 @@ cc -std=gnu99 -Wall -Werror -fPIC -shared -I"$prefix/include" "$repo/tests/obser
 # Namespace only, no default route, no real RF. Use the same shim in every variant.
 sudo env LD_LIBRARY_PATH="$prefix/lib" OBSERVER_HOST_NETNS="$(readlink /proc/self/ns/net)" \
     unshare --net -- sh -c 'ip link set lo up; exec python3 "$@"' sh \
-    "$repo/ci/w6x-resources/measure.py" "$work" | tee "$out/measurements.txt"
+    "$repo/ci/w6x-resources/$mode.py" "$work" | tee "$out/measurements.txt"
