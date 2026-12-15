@@ -2,7 +2,7 @@
 """Private broker, real frozen r24 daemon, synthetic AP census only.
 No new production queries, no RF, no authority. Fixed one outstanding CLI call.
 """
-import json, os, pathlib, subprocess, sys, time
+import json, os, pathlib, shutil, subprocess, sys, time
 work=pathlib.Path(sys.argv[1]).resolve()
 prefix=work/"prefix"
 assert os.readlink("/proc/self/ns/net")!=os.environ["OBSERVER_HOST_NETNS"]
@@ -120,4 +120,11 @@ except BaseException:
         if (root/name).exists(): print(name,(root/name).read_text(),file=sys.stderr)
     raise
 finally:
-    for p in reversed(processes): stop(p)
+    failures=[]
+    for p in reversed(processes):
+        try: stop(p)
+        except Exception as exc: failures.append(exc)
+    if any(p.poll() is None for p in processes):
+        raise RuntimeError("private child still alive")
+    shutil.rmtree(root)
+    if failures: raise RuntimeError("private cleanup failed") from failures[0]

@@ -49,4 +49,5 @@ cc -std=gnu99 -Wall -Werror -I"$prefix/include" "$work/pair.c" -L"$prefix/lib" -
 cc -std=gnu99 -Wall -Werror -fPIC -shared -I"$prefix/include" "$repo/tests/observer_trace_shim.c" -ldl -o "$work/shim.so"
 { git rev-parse HEAD HEAD^{tree} "$r24"; cc --version; node --version; sha256sum "$work/pair.c" "$work/r24-build/usteerd"; } > "$out/environment.txt"
 sudo env LD_LIBRARY_PATH="$prefix/lib" OBSERVER_HOST_NETNS="$(readlink /proc/self/ns/net)" unshare --net -- sh -c 'ip link set lo up; exec python3 "$@"' sh "$repo/lab/pragmatic-rf/native-capture.py" "$work" | tee "$out/capture.json"
+test ! -e "$work/p1"
 node "$repo/lab/pragmatic-rf/native-capture.test.mjs" "$out/capture.json" | tee "$out/results.txt"
