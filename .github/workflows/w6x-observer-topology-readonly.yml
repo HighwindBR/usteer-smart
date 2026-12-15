@@ -1,0 +1,33 @@
+name: Observer topology read-only private broker
+on:
+  push:
+    branches: ['w6x/smart-steering-observer-0.3.0']
+    paths:
+      - 'lab/topology-readonly/**'
+      - '.github/workflows/w6x-observer-topology-readonly.yml'
+permissions:
+  contents: read
+jobs:
+  topology:
+    if: github.repository == 'HighwindBR/usteer-smart'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install native prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libjson-c-dev git iproute2 python3
+      - name: Run isolated read-only topology experiment
+        run: bash lab/topology-readonly/run.sh
+      - name: Upload synthetic text evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: observer-topology-readonly-synthetic
+          path: topology-readonly-evidence/
+          if-no-files-found: error
+          retention-days: 30
