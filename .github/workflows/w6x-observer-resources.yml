@@ -1,0 +1,33 @@
+name: W6x Observer native resource laboratory
+on:
+  push:
+    branches: ['w6x/smart-steering-observer-0.3.0']
+    paths:
+      - 'ci/w6x-resources/**'
+      - '.github/workflows/w6x-observer-resources.yml'
+permissions:
+  contents: read
+jobs:
+  native-resources:
+    if: github.repository == 'HighwindBR/usteer-smart'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install native prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libjson-c-dev libpcap-dev git iproute2
+      - name: Measure isolated native workload
+        run: bash ci/w6x-resources/measure.sh
+      - name: Upload text-only resource evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: observer-native-resources-text-only
+          path: observer-resource-evidence/*.txt
+          if-no-files-found: error
+          retention-days: 30
