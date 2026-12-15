@@ -98,6 +98,13 @@ static void gate_complete(struct ubus_request *req,int ret)
     t->gate_done=true;
     uloop_end();
 }
+static bool deadline_expired;
+static void deadline_cb(struct uloop_timeout *timer)
+{
+    (void)timer;
+    deadline_expired=true;
+    uloop_end();
+}
 static void client(struct ubus_context *ctx,const char *mode)
 {
     struct trial t={.data_depth=-1,.status_depth=-1};
@@ -130,8 +137,17 @@ static void client(struct ubus_context *ctx,const char *mode)
         t.gate_req.priv=&t;
         t.gate_req.complete_cb=gate_complete;
         ubus_complete_request_async(ctx,&t.gate_req);
-        uloop_run_timeout(3000);
+        /* Pinned uloop_run_timeout(nonnegative) processes only one
+         * event-loop iteration, not a full wait until completion. */
+        struct uloop_timeout deadline={.cb=deadline_cb};
+        assert(!uloop_timeout_set(&deadline,3000));
+        uloop_run();
+        uloop_timeout_cancel(&deadline);
+        assert(!deadline_expired);
     }
+    if(!t.gate_done || t.status_count!=1 || t.data_count!=(unsigned)t.ok)
+        fprintf(stderr,"incomplete mode=%s gate=%d data=%u status=%u depth=%d\n",
+            mode,(int)t.gate_done,t.data_count,t.status_count,ctx->stack_depth);
     assert(t.gate_done && t.status_count==1 && t.data_count==(unsigned)t.ok);
     assert(!ctx->stack_depth && list_empty(&ctx->requests) && list_empty(&ctx->pending));
     assert(list_empty(&t.held_req.pending) && t.held_req.status_msg);
