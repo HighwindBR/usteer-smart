@@ -181,6 +181,18 @@ static int control_call(struct ubus_context *ctx,struct ubus_object *obj,
               !strcmp(method,"accept_probe")) {
         assert(peers[0].released && peers[1].released);
         policy_notify(ctx,&peers[0],&b,method);
+    } else if(!strcmp(method,"resource_probe")) {
+        struct ubus_notify_request request;
+        struct peer *p=&peers[0];
+        assert(getenv("OBSERVER_RESOURCE_FIXTURE") && p->released);
+        blobmsg_add_string(&b,"address",p->mac);
+        blobmsg_add_u32(&b,"freq",p->freq);
+        blobmsg_add_u32(&b,"signal",(uint32_t)-62);
+        notify_count=0;notify_status=-1;
+        assert(!ubus_notify_async(ctx,&p->obj,"probe",b.head,&request));
+        request.status_cb=capture_notify_status;
+        assert(!ubus_complete_request(ctx,&request.req,500));
+        assert(notify_count==1 && notify_status==0);
     } else if(!strcmp(method,"remote_probe_active") || !strcmp(method,"remote_probe_local") ||
               !strcmp(method,"remote_probe_recovered")) {
         struct ubus_notify_request request;
@@ -249,6 +261,7 @@ static const struct ubus_method ctrl_methods[]={
     UBUS_METHOD_NOARG("release_a",control_call),
     UBUS_METHOD_NOARG("release_b",control_call),
     UBUS_METHOD_NOARG("probe_one",control_call),
+    UBUS_METHOD_NOARG("resource_probe",control_call),
     UBUS_METHOD_NOARG("probe_two",control_call),
     UBUS_METHOD_NOARG("link_report",control_call),
     UBUS_METHOD_NOARG("beacon_good",control_call),

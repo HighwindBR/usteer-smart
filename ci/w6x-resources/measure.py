@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded actual-main native workload. No live authority or RF.
-Latency includes ubus CLI process creation, broker, fixture, daemon and
-return; CPU and memory sampled from daemon only. No performance PASS
+Latency includes ubus CLI process creation, broker, fixture, subscriber
+completion status and return; CPU and memory sampled from daemon only. No performance PASS
 threshold until a baseline is measured. Stack .su is separate evidence.
 """
 import json
@@ -32,7 +32,9 @@ def sample(pid):
     root=pathlib.Path("/proc")/str(pid)
     stat=(root/"stat").read_text().rsplit(")",1)[1].split()
     # After comm, index 0 is field 3 (state); fields 14,15 are CPU.
-    result={"cpu_ticks":int(stat[11])+int(stat[12])}
+    sched=(root/"schedstat").read_text().split()
+    assert len(sched)==3 and all(x.isdecimal() for x in sched),sched
+    result={"cpu_ticks":int(stat[11])+int(stat[12]),"sched_runtime_ns":int(sched[0])}
     for file,keys in (("status",("VmRSS","VmHWM","VmSize")),
                       ("smaps_rollup",("Rss","Pss","Private_Dirty","Private_Clean"))):
         rows={}
@@ -91,7 +93,8 @@ def run(label,exe,mode,rep):
     try:
         broker=start([str(prefix/"sbin/ubusd"),"-A",str(acl),"-s",str(sock)],"broker.log")
         wait(lambda:sock.is_socket())
-        server=start([str(work/"observer-trace-pair-ap"),str(sock)],"ap.log")
+        server=start([str(work/"observer-trace-pair-ap"),str(sock)],"ap.log",
+                     dict(os.environ,OBSERVER_RESOURCE_FIXTURE="1"))
         wait(lambda:read("ap.log").startswith("READY "))
         args=[str(exe)]
         if mode!="legacy":
@@ -107,29 +110,34 @@ def run(label,exe,mode,rep):
             wait(lambda:query("local_info")[names[i]].get("rrm_nr"))
         assert [query("local_info")[n]["n_assoc"] for n in names]==[1,1]
         assert count()["requests"]==0
-        for _ in range(32): ctrl("probe_one")
+        for _ in range(32): ctrl("resource_probe")
         assert count()=={"requests":32,"blocked_cur":0,"blocked_total":0}
         time.sleep(.15)
         phases=[]
         expected=32
-        for phase,n in (("steady",256),("config_churn",128)):
+        for phase,n in (("steady",2048),("config_churn",1024)):
             before=sample(daemon.pid)
             begin=time.monotonic_ns()
-            probe_ns=[];cfg_ns=[]
+            probe_ns=[];cfg_ns=[];checkpoints=[]
             for i in range(n):
                 if phase=="config_churn" and i%8==0:
                     t=time.monotonic_ns()
                     query("update_config",{"suppress_btm_query_replies":bool((i//8)%2)})
                     cfg_ns.append(time.monotonic_ns()-t)
                 t=time.monotonic_ns()
-                ctrl("probe_one")
+                ctrl("resource_probe")
                 probe_ns.append(time.monotonic_ns()-t)
+                if (i+1)%256==0:
+                    checkpoints.append({"probes":i+1,"memory":sample(daemon.pid)})
             expected+=n
             # Explicit delivery barrier: every legacy probe accepted exactly once.
             assert count()=={"requests":expected,"blocked_cur":0,"blocked_total":0}
             elapsed=time.monotonic_ns()-begin
             after=sample(daemon.pid)
-            phases.append({"phase":phase,"probes":n,"config_writes":len(cfg_ns),
+            runtime=after["sched_runtime_ns"]-before["sched_runtime_ns"]
+            assert 0<runtime<=elapsed,(label,phase,runtime,elapsed)
+            phases.append({"sched_runtime_ns":runtime,"sched_runtime_ns_per_operation":runtime/(n+len(cfg_ns)),
+                "checkpoints":checkpoints,"phase":phase,"probes":n,"config_writes":len(cfg_ns),
                 "elapsed_ms":round(elapsed/1e6,3),
                 "daemon_cpu_ticks":after["cpu_ticks"]-before["cpu_ticks"],
                 "daemon_cpu_ms":1000*(after["cpu_ticks"]-before["cpu_ticks"])/hz,
@@ -148,7 +156,7 @@ def run(label,exe,mode,rep):
         calls=[line.split(" ",3)[1:3] for line in read("ap.log").splitlines() if line.startswith("CALL ")]
         for peer in ("A","B"):
             assert [m for p,m in calls if p==peer]==["notify_response","bss_mgmt_enable","get_clients","get_status","rrm_nr_set","rrm_nr_get_own"],calls
-        print("RESOURCE EVIDENCE",json.dumps({"variant":label,"repeat":rep,"hz":hz,"phases":phases,
+        print("RESOURCE EVIDENCE",json.dumps({"schema":2,"variant":label,"repeat":rep,"hz":hz,"phases":phases,
             "accepted":expected,"calls":sorted(calls)},sort_keys=True),flush=True)
     finally:
         failures=[]
@@ -172,5 +180,5 @@ rng=random.Random(306)
 for rep in range(3):
     order=variants[:];rng.shuffle(order)
     for label,exe,mode in order: run(label,exe,mode,rep)
-print("PASS bounded native resource workload completed all 15 runs with exact legacy probe and action controls",flush=True)
-print("NOTICE CPU/RSS/latency descriptive only; config churn not association churn; no ARM runtime claim",flush=True)
+print("PASS acknowledged native workload completed all 15 runs with nonzero scheduler runtime and exact legacy controls",flush=True)
+print("NOTICE schedstat runtime is task scheduler execution time, not separate user/system; CPU/RSS/latency descriptive only; config churn not association churn; no ARM runtime claim",flush=True)
