@@ -9,7 +9,14 @@ function int(v,min,max){return Number.isInteger(v)&&v>=min&&v<=max}
 
 function proxy(v){return Number.isFinite(v)&&v>=-127&&v<0}
 
-function decideFactory(name){
+const reference=Object.freeze({margin:8,persistence:3,cooldown:5,backoff:8});
+function configFor(name,c){
+ if(c===undefined)return reference;
+ if(name!=="smart"||!c||typeof c!=="object"||Array.isArray(c)||Object.keys(c).length!==4||!int(c.margin,4,12)||!int(c.persistence,1,5)||!int(c.cooldown,0,10)||!int(c.backoff,0,16))throw Error("invalid config");
+ return {...c};
+}
+function decideFactory(name,config){
+ const cfg=configFor(name,config);
  if(!policies.includes(name))throw Error("policy");
  let session=null,context=null,epoch=null,lastTick=-1,lastSample=-1,streak=0,lastQualified=-1,until=-1,client=null,pending=null;
  const output=(kind,reason,target=null)=>({kind,reason,target,action:false,authority:false});
@@ -24,22 +31,22 @@ function decideFactory(name){
   if(o.session!==session){session=o.session;until=-1;lastSample=-1;clear()}
   if(o.context!==context||o.epoch!==epoch){context=o.context;epoch=o.epoch;clear();lastSample=-1}
   lastTick=o.tick;pending=null;
-  if(o.externalChange===true&&name==="smart")until=Math.max(until,o.tick+5);
+  if(o.externalChange===true&&name==="smart")until=Math.max(until,o.tick+cfg.cooldown);
   if(o.kind!=="synthetic_comparable_pair"||o.complete!==true||o.ambiguous!==false||o.pairSession!==session||o.pairContext!==context||o.pairEpoch!==epoch||!int(o.sampleTick,0,o.tick)||o.tick-o.sampleTick>1||o.sampleTick<=lastSample||!proxy(o.current)||!proxy(o.target)){clear();return output("abstain","missing_stale_repeated_or_noncomparable")}
   lastSample=o.sampleTick;
-  const gain=o.target-o.current,qualified=name==="threshold"?o.current<=-70&&o.target>=-67&&gain>0:o.target>=-67&&gain>=8;
+  const gain=o.target-o.current,qualified=name==="threshold"?o.current<=-70&&o.target>=-67&&gain>0:o.target>=-67&&gain>=(name==="smart"?cfg.margin:8);
   if(name==="hold"){clear();return output("hold","reference_hold")}
   if(!qualified){clear();return output("hold","threshold_or_margin_not_met")}
   if(o.sampleTick!==lastQualified+1)streak=0;
   lastQualified=o.sampleTick;streak++;
   if(name==="smart"&&o.tick<until){clear();return output("hold","cooldown_or_backoff")}
-  if((name==="persistence"||name==="smart")&&streak<3)return output("hold","persistence_not_met");
+  if((name==="persistence"||name==="smart")&&streak<(name==="smart"?cfg.persistence:3))return output("hold","persistence_not_met");
   pending={tick:o.tick,target:other(o.band)};clear();return output("recommend","synthetic_condition_met",pending.target);
  };
  const feedback=(tick,target,accepted)=>{
   if(!pending||pending.tick!==tick||pending.target!==target||typeof accepted!=="boolean")throw Error("unmatched synthetic feedback");
   pending=null;
-  if(name==="smart")until=tick+(accepted?5:8);
+  if(name==="smart")until=tick+(accepted?cfg.cooldown:cfg.backoff);
  };
  return {decide,feedback};
 }
@@ -53,8 +60,8 @@ function validateScenario(s){
  }
 }
 
-function simulate(s,name){
- validateScenario(s);const p=decideFactory(name);let band=s.initialBand,session=1,context=1,epoch=1,lastSwitch=null;const rows=[],samples=[];
+function simulate(s,name,config){
+ validateScenario(s);const p=decideFactory(name,config);let band=s.initialBand,session=1,context=1,epoch=1,lastSwitch=null;const rows=[],samples=[];
  const m={steps:0,eligible:0,abstain:0,hold:0,recommend:0,accepted:0,refused:0,externalMoves:0,roundtrips10s:0,regretUtilitySeconds:0,badIntervals:0,suboptimalIntervals:0,falsePositiveRecommendations:0,opportunities:0,eligibleOpportunities:0,eligibleMissedOpportunities:0,recommendationAdvantageSum:0};
  for(let tick=0;tick<s.steps.length;tick++){
   const x=s.steps[tick];let externalChange=false;
@@ -106,4 +113,4 @@ function scenarios(){
  series("both_weak",2,repeat(16,step(-82,-75,35,30))),
  ];
 }
-export {policies,decideFactory,simulate,scenarios};
+export {policies,decideFactory,simulate,scenarios,reference};

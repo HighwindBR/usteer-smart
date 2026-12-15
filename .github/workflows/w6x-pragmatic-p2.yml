@@ -38,3 +38,4 @@ jobs:
           set -eu
           node lab/pragmatic-p2/simulator.test.mjs
           node lab/pragmatic-p2/p1-boundary.test.mjs
+          node lab/pragmatic-p2/sensitivity.test.mjs
