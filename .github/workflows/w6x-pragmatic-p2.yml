@@ -34,4 +34,7 @@ jobs:
           node lab/pragmatic-rf/diagnostics.test.mjs
           node lab/pragmatic-rf/report.test.mjs
       - name: Compare bounded synthetic counterfactual policies
-        run: node lab/pragmatic-p2/simulator.test.mjs
+        run: |
+          set -eu
+          node lab/pragmatic-p2/simulator.test.mjs
+          node lab/pragmatic-p2/p1-boundary.test.mjs

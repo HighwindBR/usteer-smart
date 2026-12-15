@@ -15,6 +15,7 @@ function tests(emit){
  check("brief excursion withheld",m("brief_excursion","smart").accepted===0&&m("brief_excursion","threshold").accepted===2);
  check("faults abstain across policies",policies.every(p=>m("missing_ambiguous_stale",p).abstain===16));
  check("repeated samples reset persistence",m("repeated_sample","smart").accepted===0&&m("repeated_sample","smart").abstain===6);
+ check("repeated sample after accepted switch retains previous association",m("repeated_sample","threshold").abstain===6&&find("repeated_sample","threshold").rows[1].decision.kind==="abstain");
  check("refusal backoff reduces attempts",m("client_refuses","smart").recommend<m("client_refuses","persistence").recommend&&m("client_refuses","smart").accepted===0);
  check("same observations different individual history",m("client_accepts","smart").accepted===1&&m("client_refuses","smart").refused>0);
  check("asymmetric proxy failure reported",m("asymmetric_utility_negative_control","smart").regretUtilitySeconds>m("asymmetric_utility_negative_control","hold").regretUtilitySeconds&&m("asymmetric_utility_negative_control","smart").falsePositiveRecommendations===1);
@@ -38,9 +39,15 @@ function tests(emit){
  p=decideFactory("smart");p.decide(o(0));p.decide(o(1));check("nonconsecutive samples reset persistence",p.decide(o(4)).kind==="hold");
  p=decideFactory("threshold");p.decide(o(1));check("clock reversal rejected",p.decide(o(0)).kind==="abstain");
  check("invalid proxy",decideFactory("threshold").decide(o(0,{target:NaN})).kind==="abstain");
+ p=decideFactory("smart");p.decide(o(0,{session:2,pairSession:2}));check("older session cannot reopen qualification",p.decide(o(1)).reason==="older_provenance");
+ p=decideFactory("smart");p.decide(o(0,{context:2,pairContext:2}));check("older context cannot reopen qualification",p.decide(o(1)).reason==="older_provenance");
+ p=decideFactory("smart");p.decide(o(0));p.decide(o(1));check("missing tick clears streak despite consecutive generation",p.decide(o(3,{sampleTick:2})).kind==="hold");
+ const delayed={name:"delayed_values",initialBand:2,steps:[{proxy:{2:-60,5:-80},utility:{2:90,5:20},accept:true},{proxy:{2:-80,5:-55},utility:{2:20,5:90},accept:true,observation:{sampleTick:0}}]};
+ check("old observation does not pick up new values",simulate(delayed,"threshold").metrics.recommend===0);
+ let rejected=false;try{simulate({...s,steps:[{...s.steps[0],observation:{band:5}}]},"smart")}catch{rejected=true}check("observation cannot override current band",rejected);
  let caught=false;try{simulate({...s,steps:Array(121).fill(s.steps[0])},"smart")}catch{caught=true}check("scenario size bounded",caught);
  return {count:n,res};
 }
 const {count,res}=tests(console.log);
-if(count!==33)throw Error('test count');
+if(count!==39)throw Error('test count');
 for(const x of res)console.log('P2 RESULT '+JSON.stringify({scenario:x.scenario,policy:x.policy,metrics:x.metrics}));

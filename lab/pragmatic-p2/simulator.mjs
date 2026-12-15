@@ -19,6 +19,8 @@ function decideFactory(name){
   if(client!==null&&client!==o.client){clear();pending=null;return output("abstain","wrong_client")}
   client=o.client;
   if(o.tick<=lastTick){clear();pending=null;return output("abstain","repeated_or_reversed_tick")}
+  if(session!==null&&(o.session<session||(o.session===session&&(o.context<context||o.epoch<epoch)))){clear();pending=null;lastTick=o.tick;return output("abstain","older_provenance")}
+  if(o.tick!==lastTick+1)clear();
   if(o.session!==session){session=o.session;until=-1;lastSample=-1;clear()}
   if(o.context!==context||o.epoch!==epoch){context=o.context;epoch=o.epoch;clear();lastSample=-1}
   lastTick=o.tick;pending=null;
@@ -42,15 +44,17 @@ function decideFactory(name){
  return {decide,feedback};
 }
 
+const faultKeys=new Set(["kind","complete","ambiguous","sampleTick","pairSession","pairContext","pairEpoch"]);
 function validateScenario(s){
  if(!s||typeof s.name!=="string"||!validBand(s.initialBand)||!Array.isArray(s.steps)||s.steps.length<1||s.steps.length>120)throw Error("scenario shape");
  for(const x of s.steps){
+  if(x?.observation!==undefined&&(!x.observation||typeof x.observation!=="object"||Array.isArray(x.observation)||Object.keys(x.observation).some(k=>!faultKeys.has(k))))throw Error("observation fault shape");
   if(!x||!x.proxy||!x.utility||![2,5].every(b=>(x.proxy[b]===null||proxy(x.proxy[b]))&&int(x.utility[b],0,100))||typeof x.accept!=="boolean"||(x.externalBand!==undefined&&!validBand(x.externalBand)))throw Error("scenario value");
  }
 }
 
 function simulate(s,name){
- validateScenario(s);const p=decideFactory(name);let band=s.initialBand,session=1,context=1,epoch=1,lastSwitch=null;const rows=[];
+ validateScenario(s);const p=decideFactory(name);let band=s.initialBand,session=1,context=1,epoch=1,lastSwitch=null;const rows=[],samples=[];
  const m={steps:0,eligible:0,abstain:0,hold:0,recommend:0,accepted:0,refused:0,externalMoves:0,roundtrips10s:0,regretUtilitySeconds:0,badIntervals:0,suboptimalIntervals:0,falsePositiveRecommendations:0,opportunities:0,eligibleOpportunities:0,eligibleMissedOpportunities:0,recommendationAdvantageSum:0};
  for(let tick=0;tick<s.steps.length;tick++){
   const x=s.steps[tick];let externalChange=false;
@@ -58,8 +62,12 @@ function simulate(s,name){
   if(x.contextChange===true){context++;epoch++;lastSwitch=null}
   if(x.externalBand!==undefined&&x.externalBand!==band){band=x.externalBand;epoch++;externalChange=true;m.externalMoves++;lastSwitch=null}
   const before=band,alt=other(band),adv=x.utility[alt]-x.utility[band];
-  const o={kind:"synthetic_comparable_pair",client:"synthetic_local_client",tick,session,context,epoch,band,externalChange,complete:true,ambiguous:false,pairSession:session,pairContext:context,pairEpoch:epoch,sampleTick:tick,current:x.proxy[band],target:x.proxy[alt],...x.observation};
-  // Scenario overrides are only observation faults, never utility or outcome.
+  const fresh={pairSession:session,pairContext:context,pairEpoch:epoch,current:x.proxy[band],target:x.proxy[alt]};
+  samples.push(fresh);
+  const sampleTick=x.observation?.sampleTick??tick;
+  const sample=int(sampleTick,0,tick)?samples[sampleTick]:null;
+  // Delayed observations retain their original generation context and values.
+  const o={kind:"synthetic_comparable_pair",client:"synthetic_local_client",tick,session,context,epoch,band,externalChange,complete:true,ambiguous:false,...sample,sampleTick,...x.observation};
   const d=p.decide(o);m.steps++;m[d.kind]++;
   if(d.kind!=="abstain")m.eligible++;
   if(adv>=20){m.opportunities++;if(d.kind!=="abstain"){m.eligibleOpportunities++;if(d.kind!=="recommend")m.eligibleMissedOpportunities++}}
