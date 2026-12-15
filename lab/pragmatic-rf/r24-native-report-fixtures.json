@@ -1,0 +1,2857 @@
+{
+  "provenance": {
+    "run": 49591923018,
+    "job": 152711378052,
+    "commit": "eb6e19093d3ae92acb7cb60e5e7df332e901d065",
+    "kind": "parsed historical native synthetic capture from CI log, not original ZIP bytes"
+  },
+  "frames": [
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 55259,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [
+          {
+            "mac": "02:00:00:00:00:01",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:02",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          }
+        ],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 32,
+          "requested_limit_per_array": 32,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 0,
+            "returned": 2,
+            "has_more": false
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 0,
+      "label": "settled"
+    },
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 55259,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [
+          {
+            "mac": "02:00:00:00:00:01",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:02",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          }
+        ],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 32,
+          "requested_limit_per_array": 32,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 0,
+            "returned": 2,
+            "has_more": false
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 0,
+      "label": "reread"
+    },
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 55759,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [
+          {
+            "mac": "02:00:00:00:00:02",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:01",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          }
+        ],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 32,
+          "requested_limit_per_array": 32,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 0,
+            "returned": 2,
+            "has_more": false
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 1,
+      "label": "settled"
+    },
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 56260,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [
+          {
+            "mac": "02:00:00:00:00:01",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 2,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:02",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 2,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          }
+        ],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 32,
+          "requested_limit_per_array": 32,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 0,
+            "returned": 2,
+            "has_more": false
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 2,
+      "label": "settled"
+    },
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 56260,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [
+          {
+            "mac": "02:00:00:00:00:01",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 2,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:02",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 2,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          }
+        ],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 32,
+          "requested_limit_per_array": 32,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 0,
+            "returned": 2,
+            "has_more": false
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 2,
+      "label": "reread"
+    },
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 56760,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 32,
+          "requested_limit_per_array": 32,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 3,
+      "label": "settled"
+    },
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 57260,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [
+          {
+            "mac": "02:00:00:00:00:1f",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:1e",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:1d",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:1c",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:1b",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:1a",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:19",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:18",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:17",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:16",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:15",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:14",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:13",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:12",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:11",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:10",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:2f",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:2e",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:2d",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:2c",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:2b",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:2a",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:29",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:28",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:27",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:26",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:25",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:24",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:23",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:22",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:21",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:20",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          }
+        ],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 32,
+          "requested_limit_per_array": 32,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 0,
+            "returned": 32,
+            "has_more": false
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 4,
+      "label": "settled"
+    },
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 57260,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [
+          {
+            "mac": "02:00:00:00:00:1f",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          }
+        ],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 1,
+          "requested_limit_per_array": 1,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 0,
+            "returned": 1,
+            "has_more": true,
+            "next_offset": 1
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 4,
+      "label": "partial-first"
+    },
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 57260,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [
+          {
+            "mac": "02:00:00:00:00:1e",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          }
+        ],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 1,
+          "requested_limit_per_array": 1,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 1,
+            "returned": 1,
+            "has_more": true,
+            "next_offset": 2
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 4,
+      "label": "partial-next"
+    },
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 57260,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 1,
+          "requested_limit_per_array": 1,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 100,
+            "returned": 0,
+            "has_more": false
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 4,
+      "label": "empty-tail"
+    },
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 57761,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 32,
+          "requested_limit_per_array": 32,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 5,
+      "label": "settled"
+    },
+    {
+      "segment": "private-r24-capture-1",
+      "query": {
+        "scope": "unfiltered"
+      },
+      "page": {
+        "schema_version": 1,
+        "monotonic_ms": 58262,
+        "report_ttl_ms": 120000,
+        "uplink_collection_ttl_ms": 1500,
+        "mode": "observation_only",
+        "target_measurement_enabled": false,
+        "target_measurement_global_interval_ms": 60000,
+        "target_measurement_trigger": "manual_only",
+        "request_history": {
+          "capacity": 128,
+          "overwritten": 0,
+          "evicted_until_ms": 0,
+          "link_window_ms": 5000,
+          "beacon_window_ms": 15000,
+          "requests": []
+        },
+        "uplink": [
+          {
+            "mac": "02:00:00:00:00:01",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-a",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 2462,
+            "ap_context": 8,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          },
+          {
+            "mac": "02:00:00:00:00:02",
+            "direction": "uplink",
+            "source": "ap_station_signal",
+            "node": "hostapd.synthetic-b",
+            "bssid": "00:00:00:00:00:00",
+            "freq_mhz": 5180,
+            "ap_context": 10,
+            "association_epoch": 1,
+            "signal_valid": false,
+            "sample_age": "unknown",
+            "collection_source": "unknown",
+            "collection_present": false,
+            "collection_fresh": false,
+            "steering_eligible": false
+          }
+        ],
+        "downlink": [],
+        "pagination": {
+          "limit_per_array": 32,
+          "requested_limit_per_array": 32,
+          "budget_limited": false,
+          "max_limit_per_array": 32,
+          "max_blob_bytes": 61440,
+          "consistency": "live_best_effort",
+          "bssid_filter_scope": "uplink_ap_downlink_target_request_receiver",
+          "uplink": {
+            "offset": 0,
+            "returned": 2,
+            "has_more": false
+          },
+          "downlink": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          },
+          "requests": {
+            "offset": 0,
+            "returned": 0,
+            "has_more": false
+          }
+        }
+      },
+      "epoch": 6,
+      "label": "settled"
+    }
+  ],
+  "metadata": [
+    {
+      "epoch": 0,
+      "nodes": {
+        "hostapd.synthetic-a": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 2462,
+          "channel": 11,
+          "op_class": 81,
+          "n_assoc": 1,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:01",
+            "synthetic",
+            "02000000010100000000510b00"
+          ]
+        },
+        "hostapd.synthetic-b": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 5180,
+          "channel": 36,
+          "op_class": 115,
+          "n_assoc": 1,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:02",
+            "synthetic",
+            "02000000010200000000732400"
+          ]
+        }
+      },
+      "clients": {
+        "hostapd.synthetic-a": {
+          "02:00:00:00:00:01": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          }
+        },
+        "hostapd.synthetic-b": {
+          "02:00:00:00:00:02": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          }
+        }
+      }
+    },
+    {
+      "epoch": 1,
+      "nodes": {
+        "hostapd.synthetic-a": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 2462,
+          "channel": 11,
+          "op_class": 81,
+          "n_assoc": 1,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:01",
+            "synthetic",
+            "02000000010100000000510b00"
+          ]
+        },
+        "hostapd.synthetic-b": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 5180,
+          "channel": 36,
+          "op_class": 115,
+          "n_assoc": 1,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:02",
+            "synthetic",
+            "02000000010200000000732400"
+          ]
+        }
+      },
+      "clients": {
+        "hostapd.synthetic-a": {
+          "02:00:00:00:00:02": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          }
+        },
+        "hostapd.synthetic-b": {
+          "02:00:00:00:00:01": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          }
+        }
+      }
+    },
+    {
+      "epoch": 2,
+      "nodes": {
+        "hostapd.synthetic-a": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 2462,
+          "channel": 11,
+          "op_class": 81,
+          "n_assoc": 1,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:01",
+            "synthetic",
+            "02000000010100000000510b00"
+          ]
+        },
+        "hostapd.synthetic-b": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 5180,
+          "channel": 36,
+          "op_class": 115,
+          "n_assoc": 1,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:02",
+            "synthetic",
+            "02000000010200000000732400"
+          ]
+        }
+      },
+      "clients": {
+        "hostapd.synthetic-a": {
+          "02:00:00:00:00:01": {
+            "signal": 255,
+            "created": 1001,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          }
+        },
+        "hostapd.synthetic-b": {
+          "02:00:00:00:00:02": {
+            "signal": 255,
+            "created": 1001,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          }
+        }
+      }
+    },
+    {
+      "epoch": 3,
+      "nodes": {
+        "hostapd.synthetic-a": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 2462,
+          "channel": 11,
+          "op_class": 81,
+          "n_assoc": 0,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:01",
+            "synthetic",
+            "02000000010100000000510b00"
+          ]
+        },
+        "hostapd.synthetic-b": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 5180,
+          "channel": 36,
+          "op_class": 115,
+          "n_assoc": 0,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:02",
+            "synthetic",
+            "02000000010200000000732400"
+          ]
+        }
+      },
+      "clients": {
+        "hostapd.synthetic-a": {},
+        "hostapd.synthetic-b": {}
+      }
+    },
+    {
+      "epoch": 4,
+      "nodes": {
+        "hostapd.synthetic-a": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 2462,
+          "channel": 11,
+          "op_class": 81,
+          "n_assoc": 16,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:01",
+            "synthetic",
+            "02000000010100000000510b00"
+          ]
+        },
+        "hostapd.synthetic-b": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 5180,
+          "channel": 36,
+          "op_class": 115,
+          "n_assoc": 16,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:02",
+            "synthetic",
+            "02000000010200000000732400"
+          ]
+        }
+      },
+      "clients": {
+        "hostapd.synthetic-a": {
+          "02:00:00:00:00:1f": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:1e": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:1d": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:1c": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:1b": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:1a": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:19": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:18": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:17": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:16": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:15": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:14": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:13": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:12": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:11": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:10": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          }
+        },
+        "hostapd.synthetic-b": {
+          "02:00:00:00:00:2f": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:2e": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:2d": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:2c": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:2b": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:2a": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:29": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:28": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:27": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:26": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:25": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:24": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:23": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:22": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:21": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          },
+          "02:00:00:00:00:20": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          }
+        }
+      }
+    },
+    {
+      "epoch": 5,
+      "nodes": {
+        "hostapd.synthetic-a": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 2462,
+          "channel": 11,
+          "op_class": 81,
+          "n_assoc": 0,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:01",
+            "synthetic",
+            "02000000010100000000510b00"
+          ]
+        },
+        "hostapd.synthetic-b": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 5180,
+          "channel": 36,
+          "op_class": 115,
+          "n_assoc": 0,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:02",
+            "synthetic",
+            "02000000010200000000732400"
+          ]
+        }
+      },
+      "clients": {
+        "hostapd.synthetic-a": {},
+        "hostapd.synthetic-b": {}
+      }
+    },
+    {
+      "epoch": 6,
+      "nodes": {
+        "hostapd.synthetic-a": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 2462,
+          "channel": 11,
+          "op_class": 81,
+          "n_assoc": 1,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:01",
+            "synthetic",
+            "02000000010100000000510b00"
+          ]
+        },
+        "hostapd.synthetic-b": {
+          "bssid": "00:00:00:00:00:00",
+          "ssid": "synthetic",
+          "freq": 5180,
+          "channel": 36,
+          "op_class": 115,
+          "n_assoc": 1,
+          "noise": 0,
+          "load": 0,
+          "max_assoc": 0,
+          "roam_events": {
+            "source": 0,
+            "target": 0
+          },
+          "rrm_nr": [
+            "02:00:00:00:01:02",
+            "synthetic",
+            "02000000010200000000732400"
+          ]
+        }
+      },
+      "clients": {
+        "hostapd.synthetic-a": {
+          "02:00:00:00:00:01": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          }
+        },
+        "hostapd.synthetic-b": {
+          "02:00:00:00:00:02": {
+            "signal": 255,
+            "created": 0,
+            "connected": 0,
+            "snr-kick": {
+              "seen-below": 0
+            },
+            "roam-state-machine": {
+              "state": "ROAM_TRIGGER_IDLE",
+              "tries": 0,
+              "event": 0,
+              "kick-count": 0,
+              "last-kick": 0,
+              "scan_start": 0,
+              "beacon-request-count": 0,
+              "scan_timeout_start": 0
+            },
+            "bss-transition-response": {
+              "status-code": 0,
+              "age": 0
+            },
+            "beacon-measurement-modes": [],
+            "link-measurement": true,
+            "bss-transition-management": false,
+            "multi-band-operation": false,
+            "measurements": [],
+            "aggressiveness": 0
+          }
+        }
+      }
+    }
+  ],
+  "scope": "synthetic APs, actual r24 daemon, private broker, no RF"
+}

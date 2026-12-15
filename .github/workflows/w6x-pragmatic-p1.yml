@@ -31,3 +31,4 @@ jobs:
           node lab/pragmatic-rf/semantic-model.mjs
           node lab/pragmatic-rf/adapter.test.mjs
           node lab/pragmatic-rf/diagnostics.test.mjs
+          node lab/pragmatic-rf/report.test.mjs
