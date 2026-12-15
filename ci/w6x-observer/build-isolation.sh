@@ -110,6 +110,28 @@ for normal in "$work/r24-build/usteerd" "$build/usteerd" "$build/usteerd-observe
 done
 sudo env LD_LIBRARY_PATH="$prefix/lib" OBSERVER_HOST_NETNS="$(readlink /proc/self/ns/net)" \
     unshare --net -- python3 "$repo/ci/w6x-observer/action-trace-reentry.py" "$work"
+# Recurring context-stable reentry: separate AP fixture, not the soak server.
+cc -std=gnu99 -Wall -Werror -I"$prefix/include" "$repo/tests/observer_trace_settled_ap.c" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -o "$work/observer-trace-settled-ap"
+# Same relink recipe, a different read-only identity wrapper.
+settled_fixture() {
+    local source="$1" objects="$2" output="$3"
+    shift 3
+    local -a inputs
+    mapfile -d '' inputs < <(find "$objects" -name '*.o' -type f -print0 | sort -z)
+    test "${#inputs[@]}" -gt 10
+    cc -std=gnu99 -Wall -Werror -O1 -g -fsanitize=undefined -fno-sanitize-recover=all \
+        -I"$source" -I"$prefix/include" "$@" -c "$repo/tests/observer_trace_settled_identity.c" -o "$output.o"
+    cc -fsanitize=undefined -fno-sanitize-recover=all "${inputs[@]}" "$output.o" \
+        -Wl,--wrap=usteer_ubus_bss_transition_request \
+        -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -ljson-c -o "$output"
+}
+settled_fixture "$work/r24-source" "$work/r24-build/CMakeFiles/usteerd.dir" "$work/settled-r24"
+settled_fixture "$repo" "$build/CMakeFiles/usteerd.dir" "$work/settled-default"
+settled_fixture "$repo" "$build/CMakeFiles/usteerd-observer-lab.dir" "$work/settled-lab" \
+    -DUSTEER_OBSERVER_LAB=1 -DUSTEER_OBSERVER_RUNTIME_ONLY=1
+sudo env LD_LIBRARY_PATH="$prefix/lib" OBSERVER_HOST_NETNS="$(readlink /proc/self/ns/net)" \
+    unshare --net -- python3 "$repo/ci/w6x-observer/action-trace-settled.py" "$work"
 # A separate kernel network namespace with loopback and an internal veth pair is mandatory.
 # The Python supervisor checks the namespace and interfaces before sending.
 # No fallback to runner networking; retain the IP-send interposer as well.
