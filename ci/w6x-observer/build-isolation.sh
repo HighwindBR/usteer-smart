@@ -87,6 +87,29 @@ sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/action-tra
 cc -std=gnu99 -Wall -Werror -I"$prefix/include" "$repo/tests/observer_trace_pair_ap.c" \
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -o "$work/observer-trace-pair-ap"
 sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/action-trace-pair.py" "$work"
+# Relink the same compiled objects with a read-only BTM identity wrapper.
+# The ordinary executables remain untouched, no added RPC or synthetic authority.
+reentry_fixture() {
+    local source="$1" objects="$2" output="$3"
+    shift 3
+    local -a inputs
+    mapfile -d '' inputs < <(find "$objects" -name '*.o' -type f -print0 | sort -z)
+    test "${#inputs[@]}" -gt 10
+    cc -std=gnu99 -Wall -Werror -O1 -g -fsanitize=undefined -fno-sanitize-recover=all \
+        -I"$source" -I"$prefix/include" "$@" -c "$repo/tests/observer_trace_reentry_identity.c" -o "$output.o"
+    cc -fsanitize=undefined -fno-sanitize-recover=all "${inputs[@]}" "$output.o" \
+        -Wl,--wrap=usteer_ubus_bss_transition_request \
+        -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -ljson-c -o "$output"
+}
+reentry_fixture "$work/r24-source" "$work/r24-build/CMakeFiles/usteerd.dir" "$work/reentry-r24"
+reentry_fixture "$repo" "$build/CMakeFiles/usteerd.dir" "$work/reentry-default"
+reentry_fixture "$repo" "$build/CMakeFiles/usteerd-observer-lab.dir" "$work/reentry-lab" \
+    -DUSTEER_OBSERVER_LAB=1 -DUSTEER_OBSERVER_RUNTIME_ONLY=1
+for normal in "$work/r24-build/usteerd" "$build/usteerd" "$build/usteerd-observer-lab"; do
+    if nm --defined-only "$normal" | grep -Fq '__wrap_usteer_ubus_bss_transition_request'; then exit 1; fi
+done
+sudo env LD_LIBRARY_PATH="$prefix/lib" OBSERVER_HOST_NETNS="$(readlink /proc/self/ns/net)" \
+    unshare --net -- python3 "$repo/ci/w6x-observer/action-trace-reentry.py" "$work"
 # A separate kernel network namespace with loopback and an internal veth pair is mandatory.
 # The Python supervisor checks the namespace and interfaces before sending.
 # No fallback to runner networking; retain the IP-send interposer as well.

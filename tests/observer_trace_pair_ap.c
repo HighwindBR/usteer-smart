@@ -112,6 +112,36 @@ static void record_call(struct peer *p,const char *method,struct blob_attr *msg)
     }
     puts("");fflush(stdout);
 }
+/* Explicit server-side barrier: B's deferred census response is sent
+ * from A's legacy BTM handler, before its own reply. */
+static bool reentry_armed;
+static void reentry_release(struct ubus_context *ctx)
+{
+    struct peer *p=&peers[1];
+    const char *mode=getenv("OBSERVER_DAEMON_REENTRY");
+    assert(reentry_armed && mode && p->held && !p->released);
+    bool ok=!strcmp(mode,"ok");
+    assert(ok || !strcmp(mode,"error"));
+    reentry_armed=false;
+    struct blob_buf reply={};
+    if(ok) {
+        assert(!blob_buf_init(&reply,0));
+        blobmsg_add_u32(&reply,"freq",p->freq);
+        void *clients=blobmsg_open_table(&reply,"clients");
+        void *row=blobmsg_open_table(&reply,p->mac);
+        blobmsg_add_u8(&reply,"assoc",1);
+        void *rrm=blobmsg_open_array(&reply,"rrm");
+        blobmsg_add_u32(&reply,"",1);
+        blobmsg_close_array(&reply,rrm);
+        blobmsg_close_table(&reply,row);
+        blobmsg_close_table(&reply,clients);
+        assert(!ubus_send_reply(ctx,&p->pending,reply.head));
+        blob_buf_free(&reply);
+    }
+    ubus_complete_deferred_request(ctx,&p->pending,ok?0:UBUS_STATUS_UNKNOWN_ERROR);
+    p->held=false;p->released=true;
+    printf("REENTRY RELEASE B %s before BTM reply\n",mode);fflush(stdout);
+}
 static int ap_call(struct ubus_context *ctx,struct ubus_object *obj,
     struct ubus_request_data *req,const char *method,struct blob_attr *msg)
 {
@@ -138,6 +168,10 @@ static int ap_call(struct ubus_context *ctx,struct ubus_object *obj,
         blobmsg_add_string(&b,"","synthetic");
         blobmsg_add_string(&b,"",p==&peers[0]?"02000000010100000000510b00":"02000000010200000000732400");
         blobmsg_close_array(&b,a);
+    }
+    if(!strcmp(method,"bss_transition_request") && reentry_armed) {
+        assert(p==&peers[0]);
+        reentry_release(ctx);
     }
     if(!strcmp(method,"bss_transition_request") && burst_armed)
         btm_burst(ctx,p);
@@ -209,6 +243,17 @@ static int control_call(struct ubus_context *ctx,struct ubus_object *obj,
         assert(!ubus_send_reply(ctx,&p->pending,b.head));
         ubus_complete_deferred_request(ctx,&p->pending,0);
         p->held=false;p->released=true;
+    } else if(!strcmp(method,"query_reentry") || !strcmp(method,"query_reentry_fresh")) {
+        assert(getenv("OBSERVER_DAEMON_REENTRY") && peers[0].released);
+        bool first=!strcmp(method,"query_reentry");
+        assert(!reentry_armed);
+        if(first) {
+            assert(peers[1].held && !peers[1].released);
+            reentry_armed=true;
+        } else assert(peers[1].released && !peers[1].held);
+        blobmsg_add_string(&b,"address",peers[0].mac);
+        blobmsg_add_u8(&b,"dialog-token",first?9:10);
+        assert(!ubus_notify(ctx,&peers[0].obj,"bss-transition-query",b.head,-1));
     } else if(!strcmp(method,"deny_probe") || !strcmp(method,"accept_auth") ||
               !strcmp(method,"accept_probe")) {
         assert(peers[0].released && peers[1].released);
@@ -304,6 +349,8 @@ static const struct ubus_method ctrl_methods[]={
     UBUS_METHOD_NOARG("query_suppressed",control_call),
     UBUS_METHOD_NOARG("query_allowed",control_call),
     UBUS_METHOD_NOARG("query_fresh",control_call),
+    UBUS_METHOD_NOARG("query_reentry",control_call),
+    UBUS_METHOD_NOARG("query_reentry_fresh",control_call),
     UBUS_METHOD_NOARG("deny_probe",control_call),
     UBUS_METHOD_NOARG("accept_auth",control_call),
     UBUS_METHOD_NOARG("accept_probe",control_call),

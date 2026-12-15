@@ -2,6 +2,7 @@
 /* Test-only interposer; never linked or installed with usteerd. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,15 +47,72 @@ int ubus_send_event(struct ubus_context *ctx,const char *id,struct blob_attr *ms
 {
     REAL(ubus_send_event); TRACE("send-event %s",id); return real(ctx,id,msg);
 }
+/* Only enabled for the integrated reentry fixture. Wrap the original
+ * callback pointers after the daemon sets them, never synthesize replies.
+ * One-shot STATUS removes the slot before invoking the original callback. */
+struct reentry_slot {
+    struct ubus_request *req;
+    uint32_t obj;
+    ubus_data_handler_t data;
+    ubus_complete_handler_t complete;
+};
+static struct reentry_slot slots[8];
+static struct reentry_slot *slot_for(struct ubus_request *req)
+{
+    for(unsigned i=0;i<8;i++) if(slots[i].req==req) return &slots[i];
+    return NULL;
+}
+static void census_data(struct ubus_request *req,int type,struct blob_attr *msg)
+{
+    struct reentry_slot *s=slot_for(req);
+    assert(s && s->data);
+    TRACE("REENTRY DATA %u depth=%d",s->obj,req->ctx->stack_depth);
+    s->data(req,type,msg);
+}
+static void census_complete(struct ubus_request *req,int ret)
+{
+    struct reentry_slot *s=slot_for(req);
+    assert(s && s->complete);
+    TRACE("REENTRY STATUS %u depth=%d ret=%d",s->obj,req->ctx->stack_depth,ret);
+    ubus_complete_handler_t original=s->complete;
+    req->data_cb=s->data;
+    memset(s,0,sizeof(*s));
+    original(req,ret);
+}
+void ubus_complete_request_async(struct ubus_context *ctx,struct ubus_request *req)
+{
+    REAL(ubus_complete_request_async);
+    struct reentry_slot *s=slot_for(req);
+    if(s) {
+        assert(req->data_cb && req->complete_cb && !s->data && !s->complete);
+        s->data=req->data_cb;s->complete=req->complete_cb;
+        req->data_cb=census_data;req->complete_cb=census_complete;
+    }
+    real(ctx,req);
+}
 int ubus_invoke_fd(struct ubus_context *ctx,uint32_t obj,const char *method,
     struct blob_attr *msg,ubus_data_handler_t cb,void *priv,int timeout,int fd)
 {
-    REAL(ubus_invoke_fd); TRACE("invoke %u %s",obj,method); return real(ctx,obj,method,msg,cb,priv,timeout,fd);
+    REAL(ubus_invoke_fd); TRACE("invoke %u %s",obj,method);
+    bool btm=getenv("OBSERVER_DAEMON_REENTRY") && !strcmp(method,"bss_transition_request");
+    if(btm) TRACE("REENTRY BTM enter depth=%d",ctx->stack_depth);
+    int ret=real(ctx,obj,method,msg,cb,priv,timeout,fd);
+    if(btm) TRACE("REENTRY BTM leave depth=%d ret=%d",ctx->stack_depth,ret);
+    return ret;
 }
 int ubus_invoke_async_fd(struct ubus_context *ctx,uint32_t obj,const char *method,
     struct blob_attr *msg,struct ubus_request *req,int fd)
 {
-    REAL(ubus_invoke_async_fd); TRACE("async %u %s",obj,method); return real(ctx,obj,method,msg,req,fd);
+    REAL(ubus_invoke_async_fd); TRACE("async %u %s",obj,method);
+    int ret=real(ctx,obj,method,msg,req,fd);
+    if(!ret && getenv("OBSERVER_DAEMON_REENTRY") && !strcmp(method,"get_clients")) {
+        assert(!slot_for(req));
+        struct reentry_slot *s=NULL;
+        for(unsigned i=0;i<8;i++) if(!slots[i].req) {s=&slots[i];break;}
+        assert(s);
+        s->req=req;s->obj=obj;
+    }
+    return ret;
 }
 
 /* Remote transport in pinned r24 uses sendmsg (IPv4) and sendto (IPv6).
