@@ -34,6 +34,8 @@ test "$(git -C feeds/packages rev-parse HEAD)" = 093d551675b1119a06ef224d419905e
 ./scripts/feeds install -p base libpcap libubox libubus libblobmsg-json libnl-tiny libjson-c
 # SDK only compiles/stages the pinned dependency recipes. No usteer package
 # directory or package compile target is created, selected or invoked.
+# Fresh SDK archives need not contain .config (same as frozen r24 setup).
+touch .config
 for pkg in libpcap libubox libubus libblobmsg-json libnl-tiny libjson-c; do
     sed -i "/^CONFIG_PACKAGE_$pkg=/d; /^# CONFIG_PACKAGE_$pkg is not set$/d" .config
     printf '\nCONFIG_PACKAGE_%s=m\n' "$pkg" >> .config
