@@ -69,6 +69,34 @@ static const struct ubus_method ap_methods[]={
     UBUS_METHOD_NOARG("del_client",ap_call),
 };
 static struct ubus_object_type ap_type=UBUS_OBJECT_TYPE("trace.ap",ap_methods);
+/* Per-subscriber status is the legacy decision, not the aggregate notify
+ * result (the broker reports aggregate success even on a subscriber deny). */
+static unsigned notify_count;
+static int notify_status;
+static void capture_notify_status(struct ubus_notify_request *req,int idx,int ret)
+{
+    (void)req;
+    assert(idx>0);
+    notify_count++;
+    notify_status=ret;
+}
+static void policy_notify(struct ubus_context *ctx,struct peer *p,
+    struct blob_buf *b,const char *method)
+{
+    struct ubus_notify_request request;
+    const bool denied=!strcmp(method,"deny_probe");
+    const bool auth=!strcmp(method,"accept_auth");
+    const char *event=auth?"auth":"probe";
+    blobmsg_add_string(b,"address","02:00:00:00:00:03");
+    blobmsg_add_u32(b,"freq",p->freq);
+    blobmsg_add_u32(b,"signal",(uint32_t)((denied || auth)?-90:-55));
+    notify_count=0;notify_status=-1;
+    assert(!ubus_notify_async(ctx,&p->obj,event,b->head,&request));
+    request.status_cb=capture_notify_status;
+    assert(!ubus_complete_request(ctx,&request.req,500));
+    assert(notify_count==1 && notify_status==(denied?17:0));
+    printf("NOTIFY_STATUS %s %d\n",method,notify_status);fflush(stdout);
+}
 static int control_call(struct ubus_context *ctx,struct ubus_object *obj,
     struct ubus_request_data *req,const char *method,struct blob_attr *msg)
 {
@@ -88,6 +116,10 @@ static int control_call(struct ubus_context *ctx,struct ubus_object *obj,
         assert(!ubus_send_reply(ctx,&p->pending,b.head));
         ubus_complete_deferred_request(ctx,&p->pending,0);
         p->held=false;p->released=true;
+    } else if(!strcmp(method,"deny_probe") || !strcmp(method,"accept_auth") ||
+              !strcmp(method,"accept_probe")) {
+        assert(peers[0].released && peers[1].released);
+        policy_notify(ctx,&peers[0],&b,method);
     } else {
         struct peer *p=&peers[0];
         const char *event;
@@ -120,6 +152,9 @@ static const struct ubus_method ctrl_methods[]={
     UBUS_METHOD_NOARG("link_report",control_call),
     UBUS_METHOD_NOARG("query_suppressed",control_call),
     UBUS_METHOD_NOARG("query_allowed",control_call),
+    UBUS_METHOD_NOARG("deny_probe",control_call),
+    UBUS_METHOD_NOARG("accept_auth",control_call),
+    UBUS_METHOD_NOARG("accept_probe",control_call),
 };
 static struct ubus_object_type ctrl_type=UBUS_OBJECT_TYPE("trace.control",ctrl_methods);
 static struct ubus_object ctrl={.name="trace.control",.type=&ctrl_type,.methods=ctrl_methods,.n_methods=ARRAY_SIZE(ctrl_methods)};

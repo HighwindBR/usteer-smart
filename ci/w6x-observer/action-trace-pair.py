@@ -125,6 +125,35 @@ def run(label,exe,mode):
         state={"config_initial":before,"config_changed":changed,"nodes":initial,
                "clients":query("get_clients"),"client_info":client_info(),"telemetry":telemetry(),"diag":diag()}
         assert state["diag"]["counters"]["rpc_ok"]==1,state
+        # Actual legacy deny/accept through private hostapd-shaped ubus.
+        # The dedicated station is not associated and has no alternative AP.
+        # Capture subscriber STATUS, not just aggregate delivery or counters.
+        policy_before=query("get_config")
+        cli("usteer","update_config",{"probe_steering":True,"min_connect_snr":-70,
+                                     "initial_connect_delay":0})
+        state["policy_enabled"]=query("get_config")
+        assert state["policy_enabled"]["probe_steering"] is True
+        assert state["policy_enabled"]["min_connect_snr"] & 0xffffffff == -70 & 0xffffffff
+        def policy_station():
+            return cli("usteer","get_client_info",{"address":"02:00:00:00:00:03"})["nodes"][names[0]]
+        ctrl("deny_probe")
+        denied=policy_station()
+        assert denied["stats"]["probe"]=={"requests":1,"blocked_cur":1,"blocked_total":1},denied
+        assert denied["signal"] & 0xffffffff == -90 & 0xffffffff,denied
+        ctrl("accept_auth")
+        auth=policy_station()
+        assert auth["stats"]["auth"]=={"requests":1,"blocked_cur":0,"blocked_total":0},auth
+        assert auth["stats"]["probe"]==denied["stats"]["probe"],auth
+        ctrl("accept_probe")
+        accepted=policy_station()
+        assert accepted["stats"]["probe"]=={"requests":2,"blocked_cur":0,"blocked_total":1},accepted
+        assert accepted["signal"] & 0xffffffff == -55 & 0xffffffff,accepted
+        assert "02:00:00:00:00:03" not in query("connected_clients")[names[0]]
+        state["policy_stations"]=[denied,auth,accepted]
+        state["policy_ledger"]=telemetry()["requests"]
+        cli("usteer","update_config",{k:policy_before[k] for k in
+            ("probe_steering","min_connect_snr","initial_connect_delay")})
+        assert query("get_config")==policy_before
         # Real legacy configuration mutation, only to private synthetic APs.
         cli("usteer","update_config",{"ssid_list":["excluded"]})
         state["config_disabled"]=query("get_config")
@@ -136,7 +165,7 @@ def run(label,exe,mode):
         assert "runtime error:" not in dlog and "TRACE IP-SEND" not in dlog,dlog
         assert ("observer-lab: coordinator unavailable (no independent authority)" in dlog)==(mode in ("on","scoped")),dlog
         lines=read("ap.log").splitlines()
-        raw=[];calls=[];ordered=[];phase=False
+        raw=[];calls=[];ordered=[];statuses=[];phase=False
         for line in lines:
             if line=="MARK release_a": phase=True
             if line.startswith(("CALL ","BLOB ")):
@@ -145,6 +174,11 @@ def run(label,exe,mode):
                 (calls if kind=="CALL" else raw).append((peer,method,value))
                 if phase: ordered.append((kind,peer,method,value))
             elif phase and line.startswith("MARK "): ordered.append(("MARK",line[5:]))
+            elif line.startswith("NOTIFY_STATUS "):
+                _,method,ret=line.split()
+                statuses.append((method,int(ret)))
+                if phase: ordered.append(("NOTIFY_STATUS",method,int(ret)))
+        assert statuses==[("deny_probe",17),("accept_auth",0),("accept_probe",0)],statuses
         by_peer={p:{"calls":[x for x in calls if x[0]==p],
                     "raw":[x for x in raw if x[0]==p]} for p in ("A","B")}
         methods=["notify_response","bss_mgmt_enable","get_clients","get_status","rrm_nr_set","rrm_nr_get_own"]
@@ -170,7 +204,7 @@ def run(label,exe,mode):
         assert other.count("TRACE lookup hostapd.*")==1,trace
         assert other.count("TRACE event-handler ubus.object.add")==1,trace
         assert other.count("TRACE register-subscriber")==2,trace
-        print("PAIR EVIDENCE",label,json.dumps({"calls":calls,"raw":raw,"api":trace,"state":state},sort_keys=True),flush=True)
+        print("PAIR EVIDENCE",label,json.dumps({"calls":calls,"raw":raw,"api":trace,"state":state,"statuses":statuses},sort_keys=True),flush=True)
         return {"by_peer":by_peer,"ordered":ordered,"peer_api":peer_api,"other":other,"state":state}
     finally:
         failures=[]
@@ -193,3 +227,4 @@ for label,exe,mode in (("default",work/"build/usteerd","legacy"),
     actual=run(label,exe,mode)
     assert actual==baseline,(label,baseline,actual)
 print("PASS differential two controlled APs: exact per-peer typed payloads, ordered release/report/BTM actions, config rejection/commit, legacy state and unsubscribe",flush=True)
+print("PASS differential actual legacy probe deny17, auth accept0, probe accept0, per-subscriber status and blocked counters across five variants",flush=True)
