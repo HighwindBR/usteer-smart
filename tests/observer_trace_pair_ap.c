@@ -193,7 +193,8 @@ static int control_call(struct ubus_context *ctx,struct ubus_object *obj,
     printf("MARK %s\n",method);fflush(stdout);
     assert(!blob_buf_init(&b,0));
     if(!strcmp(method,"churn_next")) {
-        assert(getenv("OBSERVER_CHURN_FIXTURE") && churn_epoch<30);
+        const char *churn_mode=getenv("OBSERVER_CHURN_FIXTURE");
+        assert(churn_mode && churn_epoch<(!strcmp(churn_mode,"soak")?300u:30u));
         ++churn_epoch;
     } else if(!strcmp(method,"release_a") || !strcmp(method,"release_b")) {
         struct peer *p=&peers[!strcmp(method,"release_b")];
