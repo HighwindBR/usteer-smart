@@ -76,7 +76,35 @@ def read_ledger(sock, positive, started_ms):
     return dict(history, requests=[{k:v for k,v in row.items() if k != "sent_ms"}
                                   for row in rows])
 
-def run(label, exe, mode, positive=False):
+def read_kick(sock, kick):
+    mac="02:00:00:00:00:01"
+    ap="hostapd.synthetic"
+    def query(method,args=None):
+        cmd=[str(prefix/"bin/ubus"),"-s",str(sock),"-t","1","call","usteer",method]
+        if args is not None: cmd.append(json.dumps(args))
+        result=subprocess.run(cmd,check=True,capture_output=True,text=True,env=env,timeout=2)
+        return json.loads(result.stdout)
+    station=query("get_client_info",{"address":mac})["nodes"][ap]
+    assert station["stats"]["probe"]=={"requests":1,"blocked_cur":0,"blocked_total":0},station
+    assert station["signal"] & 0xffffffff == -90 & 0xffffffff,station
+    assert station["connected"]==(kick=="kick-error"),station
+    connected=query("connected_clients")[ap]
+    assert (mac in connected)==(kick=="kick-error"),connected
+    if kick=="kick-error":
+        row=connected[mac]
+        assert row["roam-state-machine"]["kick-count"]==0,row
+        assert row["snr-kick"]["seen-below"]==1,row
+    else:
+        row=None
+    # Only compare stable fields; elapsed ages differ between processes.
+    state={"station":station,"connected_member":mac in connected,
+           "kick_count":row["roam-state-machine"]["kick-count"] if row else None,
+           "seen_below":row["snr-kick"]["seen-below"] if row else None}
+    assert query("get_client_info",{"address":mac})["nodes"][ap]==station
+    return state
+
+def run(label, exe, mode, positive=False, kick=None):
+    assert kick in (None,"kick-ok","kick-error") and not (positive and kick)
     root=work/("trace-"+label)
     root.mkdir()
     sock=root/"ubus.sock"
@@ -94,7 +122,8 @@ def run(label, exe, mode, positive=False):
             else: raise AssertionError("private broker not ready")
             ap_log=root/"ap.log"
             with ap_log.open("w") as out:
-                ap=subprocess.Popen([str(work/"observer-trace-ap"),str(sock)],stdout=out,stderr=subprocess.STDOUT,env=env)
+                ap_args=[str(work/"observer-trace-ap"),str(sock)]+([kick] if kick else [])
+                ap=subprocess.Popen(ap_args,stdout=out,stderr=subprocess.STDOUT,env=env)
                 ready=wait_text(ap_log,lambda s:s.startswith("READY "),[broker,ap])
                 peer=ready.splitlines()[0].split()[1]
                 args=[str(exe)]
@@ -103,6 +132,7 @@ def run(label, exe, mode, positive=False):
                     if mode!="off": args+=["--observer"]
                     if mode=="scoped": args+=["--observer-scope","hostapd.synthetic"]
                 config=dict(common,link_measurement_interval=1000 if positive else 0)
+                if kick: config.update(min_snr=-70,min_snr_kick_delay=0)
                 args+=["-c",json.dumps(config)]
                 daemon_log=root/"daemon.log"
                 with daemon_log.open("w") as outd:
@@ -111,6 +141,7 @@ def run(label, exe, mode, positive=False):
                         env=dict(env,LD_PRELOAD=str(work/"observer-trace-shim.so"),OBSERVER_TRACE_SOCKET=str(sock)))
                     wait_text(ap_log,lambda s:"BARRIER\n" in s,[broker,ap,daemon])
                     ledger=read_ledger(sock,positive,started_ms)
+                    kick_state=read_kick(sock,kick) if kick else None
                     stop(daemon)
                     assert daemon.returncode==0,daemon_log.read_text()
                 lines=ap_log.read_text().splitlines()
@@ -126,8 +157,16 @@ def run(label, exe, mode, positive=False):
                 assert lines[-1]=="BARRIER",lines
                 expected=["notify_response","bss_mgmt_enable","get_clients","get_status",
                           "rrm_nr_set","rrm_nr_get_own"]
-                expected+= (["link_measurement_req"] if positive else [])
-                expected+=["get_clients","get_status","rrm_nr_set","rrm_nr_get_own","get_clients"]
+                if kick:
+                    expected+=["del_client","get_clients"]
+                    assert [v for m,v in calls if m=="del_client"]==[
+                        {"addr":"02:00:00:00:00:01","reason":1,"deauth":True}],calls
+                    assert lines.count("KICK INPUT weak-probe")==1,lines
+                    assert [x for x in lines if x.startswith("KICK RPC ")]==[
+                        "KICK RPC success" if kick=="kick-ok" else "KICK RPC error"],lines
+                else:
+                    expected+= (["link_measurement_req"] if positive else [])
+                    expected+=["get_clients","get_status","rrm_nr_set","rrm_nr_get_own","get_clients"]
                 assert [m for m,_ in calls]==expected,(label,calls,expected)
                 assert [m for m,_ in blobs]==expected,(label,blobs,expected)
                 trace=[]
@@ -145,7 +184,7 @@ def run(label, exe, mode, positive=False):
                 assert trace.count("TRACE event-handler ubus.object.add")==1,trace
                 assert trace.count("TRACE subscribe AP")==1,trace
                 assert ("observer-lab: coordinator unavailable (no independent authority)" in dlog)==(mode in ("on","scoped")),dlog
-                result={"calls":calls,"blobs":blobs,"api":trace,"ledger":ledger}
+                result={"calls":calls,"blobs":blobs,"api":trace,"ledger":ledger,"kick":kick_state}
                 print("TRACE EVIDENCE",label,json.dumps(result,sort_keys=True),flush=True)
                 return result
     finally:
@@ -216,3 +255,13 @@ for positive in (False,True):
         reject_mutation(baseline,lambda t:t["ledger"]["requests"].append({"id":1}))
         print("PASS differential comparator rejects additional action, typed payload mutation, reordered calls and extra subscription",flush=True)
         print("PASS differential actual frozen r24 and four current variants: two AP cycles and held third request",flush=True)
+
+# Real legacy periodic low-signal kick, not Observer authority. Both RPC
+# outcomes are exercised on the private socket with a held second poll.
+for kick_mode in ("kick-ok","kick-error"):
+    baseline=run("r24-"+kick_mode,frozen,"legacy",kick=kick_mode)
+    for label,exe,mode in (("default",legacy,"legacy"),("off",lab,"off"),
+                           ("on",lab,"on"),("scoped",lab,"scoped")):
+        equal(baseline,run(label+"-"+kick_mode,exe,mode,kick=kick_mode))
+    print("PASS differential actual legacy low-signal "+kick_mode+
+          "; exact del_client bytes and post-RPC association state match all five variants",flush=True)
