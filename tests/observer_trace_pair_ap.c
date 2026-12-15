@@ -14,6 +14,65 @@ struct peer {
     unsigned freq, channel, op_class;
 };
 static struct peer peers[2];
+/* Requests sent from the same broker connection before the token-9
+ * synchronous RPC reply. Pinned libubus queues inbound INVOKEs while
+ * stack_depth > 0 and drains them FIFO before returning to timers.
+ * Never wait for the daemon inside this AP RPC. */
+static uint32_t daemon_id;
+static bool burst_armed;
+static struct ubus_notify_request burst_queries[5];
+static struct ubus_request burst_configs[2];
+static bool burst_seen[5],config_seen[2];
+static void burst_status(struct ubus_notify_request *req,int idx,int ret)
+{
+    unsigned n=req-burst_queries;
+    assert(n<ARRAY_SIZE(burst_queries) && idx>0 && !burst_seen[n]);
+    assert(ret==(n==2?0:1));
+    burst_seen[n]=true;
+    printf("BTM STATUS query%u %d\n",n,ret);fflush(stdout);
+}
+static void burst_config_status(struct ubus_request *req,int ret)
+{
+    unsigned n=req-burst_configs;
+    assert(n<ARRAY_SIZE(burst_configs) && !config_seen[n] && ret==0);
+    config_seen[n]=true;
+    printf("BTM STATUS config%u %d\n",n,ret);fflush(stdout);
+}
+static void burst_query(struct ubus_context *ctx,struct peer *p,unsigned n,unsigned token)
+{
+    struct blob_buf b={};
+    assert(!blob_buf_init(&b,0));
+    blobmsg_add_string(&b,"address",p->mac);
+    blobmsg_add_u8(&b,"dialog-token",token);
+    assert(!ubus_notify_async(ctx,&p->obj,"bss-transition-query",b.head,&burst_queries[n]));
+    burst_queries[n].status_cb=burst_status;
+    ubus_complete_request_async(ctx,&burst_queries[n].req);
+    blob_buf_free(&b);
+}
+static void burst_config(struct ubus_context *ctx,unsigned n,bool suppress)
+{
+    struct blob_buf b={};
+    assert(!blob_buf_init(&b,0));
+    blobmsg_add_u8(&b,"suppress_btm_query_replies",suppress);
+    assert(!ubus_invoke_async(ctx,daemon_id,"update_config",b.head,&burst_configs[n]));
+    burst_configs[n].complete_cb=burst_config_status;
+    ubus_complete_request_async(ctx,&burst_configs[n]);
+    blob_buf_free(&b);
+}
+static void btm_burst(struct ubus_context *ctx,struct peer *p)
+{
+    assert(burst_armed && daemon_id && p==&peers[0]);
+    burst_armed=false;
+    burst_query(ctx,p,0,10); /* old generation */
+    burst_query(ctx,p,1,10); /* duplicate old */
+    burst_config(ctx,0,true);
+    burst_query(ctx,p,2,11); /* suppressed */
+    burst_config(ctx,1,false);
+    burst_query(ctx,p,3,12); /* new generation */
+    burst_query(ctx,p,4,12); /* duplicate new */
+    puts("BTM BURST sent before token9 reply");fflush(stdout);
+    /* No synchronous call or event-loop dispatch in this function. */
+}
 static void record_call(struct peer *p,const char *method,struct blob_attr *msg)
 {
     char *json=msg?blobmsg_format_json(msg,true):NULL;
@@ -52,6 +111,8 @@ static int ap_call(struct ubus_context *ctx,struct ubus_object *obj,
         blobmsg_add_string(&b,"",p==&peers[0]?"02000000010100000000510b00":"02000000010200000000732400");
         blobmsg_close_array(&b,a);
     }
+    if(!strcmp(method,"bss_transition_request") && burst_armed)
+        btm_burst(ctx,p);
     assert(!ubus_send_reply(ctx,req,b.head));
     blob_buf_free(&b);
     return 0;
@@ -135,9 +196,20 @@ static int control_call(struct ubus_context *ctx,struct ubus_object *obj,
             blobmsg_add_u16(&b,"rsni",40);
             blobmsg_add_u16(&b,"dialog-token",1);
         } else {
-            assert(!strcmp(method,"query_suppressed") || !strcmp(method,"query_allowed"));
+            assert(!strcmp(method,"query_suppressed") || !strcmp(method,"query_allowed") ||
+                   !strcmp(method,"query_fresh"));
             event="bss-transition-query";
-            blobmsg_add_u8(&b,"dialog-token",!strcmp(method,"query_suppressed")?7:9);
+            if(!strcmp(method,"query_allowed")) {
+                assert(!daemon_id && !ubus_lookup_id(ctx,"usteer",&daemon_id));
+                burst_armed=true;
+            }
+            if(!strcmp(method,"query_fresh")) {
+                assert(!burst_armed);
+                for(unsigned i=0;i<ARRAY_SIZE(burst_seen);i++) assert(burst_seen[i]);
+                for(unsigned i=0;i<ARRAY_SIZE(config_seen);i++) assert(config_seen[i]);
+            }
+            blobmsg_add_u8(&b,"dialog-token",!strcmp(method,"query_suppressed")?7:
+                          !strcmp(method,"query_allowed")?9:10);
         }
         assert(!ubus_notify(ctx,&p->obj,event,b.head,-1));
     }
@@ -152,6 +224,7 @@ static const struct ubus_method ctrl_methods[]={
     UBUS_METHOD_NOARG("link_report",control_call),
     UBUS_METHOD_NOARG("query_suppressed",control_call),
     UBUS_METHOD_NOARG("query_allowed",control_call),
+    UBUS_METHOD_NOARG("query_fresh",control_call),
     UBUS_METHOD_NOARG("deny_probe",control_call),
     UBUS_METHOD_NOARG("accept_auth",control_call),
     UBUS_METHOD_NOARG("accept_probe",control_call),

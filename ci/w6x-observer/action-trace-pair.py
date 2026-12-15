@@ -116,7 +116,15 @@ def run(label,exe,mode):
         changed=query("get_config")
         assert changed["suppress_btm_query_replies"]==False
         ctrl("query_allowed")
-        wait(lambda:diag()["counters"]["query_replies"]==1)
+        wait(lambda:read("ap.log").count("BTM STATUS ")==7)
+        wait(lambda:diag()["counters"]["query_replies"]==2)
+        assert query("get_config")==changed
+        # Old token10 was queued before suppression; token11 arrived while
+        # suppressed; token12 was queued twice after opt-out. Exactly one
+        # new reply may survive. A later fresh token10 must work again.
+        ctrl("query_fresh")
+        wait(lambda:diag()["counters"]["query_replies"]==3)
+        assert query("get_config")==changed
         ctrl("probe_two")
         wait(lambda:probes()==2)
         # Legacy connected-station policy ignores later probe RSSI once a
@@ -124,7 +132,8 @@ def run(label,exe,mode):
         assert signal()==(-62&0xffffffff)
         state={"config_initial":before,"config_changed":changed,"nodes":initial,
                "clients":query("get_clients"),"client_info":client_info(),"telemetry":telemetry(),"diag":diag()}
-        assert state["diag"]["counters"]["rpc_ok"]==1,state
+        assert state["diag"]["counters"]["rpc_ok"]==3,state
+        assert state["diag"]["counters"]["query_replies"]==3,state
         # Actual legacy deny/accept through private hostapd-shaped ubus.
         # The dedicated station is not associated and has no alternative AP.
         # Capture subscriber STATUS, not just aggregate delivery or counters.
@@ -165,7 +174,7 @@ def run(label,exe,mode):
         assert "runtime error:" not in dlog and "TRACE IP-SEND" not in dlog,dlog
         assert ("observer-lab: coordinator unavailable (no independent authority)" in dlog)==(mode in ("on","scoped")),dlog
         lines=read("ap.log").splitlines()
-        raw=[];calls=[];ordered=[];statuses=[];phase=False
+        raw=[];calls=[];ordered=[];statuses=[];btm_statuses=[];phase=False
         for line in lines:
             if line=="MARK release_a": phase=True
             if line.startswith(("CALL ","BLOB ")):
@@ -174,22 +183,30 @@ def run(label,exe,mode):
                 (calls if kind=="CALL" else raw).append((peer,method,value))
                 if phase: ordered.append((kind,peer,method,value))
             elif phase and line.startswith("MARK "): ordered.append(("MARK",line[5:]))
+            elif line.startswith("BTM STATUS "):
+                _,_,slot,ret=line.split()
+                btm_statuses.append((slot,int(ret)))
+            elif line=="BTM BURST sent before token9 reply":
+                ordered.append(("BTM BURST",))
             elif line.startswith("NOTIFY_STATUS "):
                 _,method,ret=line.split()
                 statuses.append((method,int(ret)))
                 if phase: ordered.append(("NOTIFY_STATUS",method,int(ret)))
         assert statuses==[("deny_probe",17),("accept_auth",0),("accept_probe",0)],statuses
+        assert sorted(btm_statuses)==[("config0",0),("config1",0),("query0",1),
+            ("query1",1),("query2",0),("query3",1),("query4",1)],btm_statuses
+        assert lines.count("BTM BURST sent before token9 reply")==1,lines
         by_peer={p:{"calls":[x for x in calls if x[0]==p],
                     "raw":[x for x in raw if x[0]==p]} for p in ("A","B")}
         methods=["notify_response","bss_mgmt_enable","get_clients","get_status","rrm_nr_set","rrm_nr_get_own"]
         for peer in ("A","B"):
-            expected=methods+(["bss_transition_request"] if peer=="A" else [])
+            expected=methods+(["bss_transition_request"]*3 if peer=="A" else [])
             for kind in ("calls","raw"):
                 assert [x[1] for x in by_peer[peer][kind]]==expected,(label,peer,kind,by_peer)
         brrm=[x[2] for x in calls if x[:2]==("B","rrm_nr_set")]
         assert len(brrm)==1 and len(brrm[0]["list"])==1,brrm
         btm=[x[2] for x in calls if x[1]=="bss_transition_request"]
-        assert len(btm)==1 and btm[0]["dialog_token"]==9,btm
+        assert [x["dialog_token"] for x in btm]==[9,12,10],btm
         trace=[];peer_api={"A":[],"B":[]};other=[]
         for line in dlog.splitlines():
             if not line.startswith("TRACE "): continue
@@ -204,8 +221,8 @@ def run(label,exe,mode):
         assert other.count("TRACE lookup hostapd.*")==1,trace
         assert other.count("TRACE event-handler ubus.object.add")==1,trace
         assert other.count("TRACE register-subscriber")==2,trace
-        print("PAIR EVIDENCE",label,json.dumps({"calls":calls,"raw":raw,"api":trace,"state":state,"statuses":statuses},sort_keys=True),flush=True)
-        return {"by_peer":by_peer,"ordered":ordered,"peer_api":peer_api,"other":other,"state":state}
+        print("PAIR EVIDENCE",label,json.dumps({"calls":calls,"raw":raw,"api":trace,"state":state,"statuses":statuses,"btm_statuses":sorted(btm_statuses)},sort_keys=True),flush=True)
+        return {"by_peer":by_peer,"ordered":ordered,"peer_api":peer_api,"other":other,"state":state,"btm_statuses":sorted(btm_statuses)}
     finally:
         failures=[]
         for p in (daemon,server,broker):
@@ -228,3 +245,5 @@ for label,exe,mode in (("default",work/"build/usteerd","legacy"),
     assert actual==baseline,(label,baseline,actual)
 print("PASS differential two controlled APs: exact per-peer typed payloads, ordered release/report/BTM actions, config rejection/commit, legacy state and unsubscribe",flush=True)
 print("PASS differential actual legacy probe deny17, auth accept0, probe accept0, per-subscriber status and blocked counters across five variants",flush=True)
+
+print("PASS differential actual private ubus BTM queued generation cancellation, duplicate coalescing, suppressed arrival and fresh token recovery across five variants",flush=True)
