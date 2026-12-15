@@ -181,6 +181,22 @@ static int control_call(struct ubus_context *ctx,struct ubus_object *obj,
               !strcmp(method,"accept_probe")) {
         assert(peers[0].released && peers[1].released);
         policy_notify(ctx,&peers[0],&b,method);
+    } else if(!strcmp(method,"remote_probe_active") || !strcmp(method,"remote_probe_local") ||
+              !strcmp(method,"remote_probe_recovered")) {
+        struct ubus_notify_request request;
+        struct peer *p=&peers[0];
+        assert(p->released);
+        const char *mac=!strcmp(method,"remote_probe_active")?"02:00:00:00:00:04":
+            !strcmp(method,"remote_probe_local")?"02:00:00:00:00:05":"02:00:00:00:00:06";
+        blobmsg_add_string(&b,"address",mac);
+        blobmsg_add_u32(&b,"freq",p->freq);
+        blobmsg_add_u32(&b,"signal",(uint32_t)-65);
+        notify_count=0;notify_status=-1;
+        assert(!ubus_notify_async(ctx,&p->obj,"probe",b.head,&request));
+        request.status_cb=capture_notify_status;
+        assert(!ubus_complete_request(ctx,&request.req,500));
+        assert(notify_count==1 && notify_status==0);
+        printf("REMOTE PROBE %s 0\n",method);fflush(stdout);
     } else {
         struct peer *p=&peers[0];
         const char *event;
@@ -228,6 +244,9 @@ static const struct ubus_method ctrl_methods[]={
     UBUS_METHOD_NOARG("deny_probe",control_call),
     UBUS_METHOD_NOARG("accept_auth",control_call),
     UBUS_METHOD_NOARG("accept_probe",control_call),
+    UBUS_METHOD_NOARG("remote_probe_active",control_call),
+    UBUS_METHOD_NOARG("remote_probe_local",control_call),
+    UBUS_METHOD_NOARG("remote_probe_recovered",control_call),
 };
 static struct ubus_object_type ctrl_type=UBUS_OBJECT_TYPE("trace.control",ctrl_methods);
 static struct ubus_object ctrl={.name="trace.control",.type=&ctrl_type,.methods=ctrl_methods,.n_methods=ARRAY_SIZE(ctrl_methods)};
