@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Actual-main IPv4 remote lifecycle. Mandatory isolated loopback, no RF."""
+"""Actual-main IPv4 remote lifecycle. Mandatory isolated virtual network, no RF."""
 import json
 import os
 import pathlib
@@ -16,11 +16,44 @@ host_ns=os.environ["OBSERVER_HOST_NETNS"]
 netns=os.readlink("/proc/self/ns/net")
 assert netns!=host_ns and netns.startswith("net:["),(host_ns,netns)
 assert [name for _,name in socket.if_nameindex()]==["lo"]
-subprocess.run(["ip","link","set","dev","lo","up"],check=True,timeout=3)
-assert [name for _,name in socket.if_nameindex()]==["lo"]
-assert not subprocess.check_output(["ip","-4","route","show","default"],text=True).strip()
-assert not subprocess.check_output(["ip","-6","route","show","default"],text=True).strip()
-print("REMOTE ISOLATION loopback-only, distinct network namespace, no default routes",flush=True)
+def ip(*args):
+    subprocess.run(["ip",*args],check=True,timeout=3)
+ip("link","set","dev","lo","up")
+def wildcard():
+    return socket.getaddrinfo("0.0.0.0",16720,socket.AF_INET,socket.SOCK_DGRAM,0,
+                              socket.AI_ADDRCONFIG|socket.AI_PASSIVE|socket.AI_NUMERICHOST)
+# Pinned libubox usock() uses AI_ADDRCONFIG. glibc does not consider
+# loopback an IPv4-configured interface for that flag. Prove the failure
+# before adding an entirely internal virtual link; never use host networking.
+try:
+    before=wildcard()
+except socket.gaierror as e:
+    before=[]
+    print("REMOTE ADDRCONFIG before",e.errno,flush=True)
+else:
+    print("REMOTE ADDRCONFIG before already resolved",flush=True)
+ip("link","add","obs-lab0","type","veth","peer","name","obs-lab1")
+ip("addr","add","192.0.2.1/32","dev","obs-lab0")
+ip("link","set","dev","obs-lab0","up")
+ip("link","set","dev","obs-lab1","up")
+def isolated():
+    assert os.readlink("/proc/self/ns/net")==netns!=host_ns
+    assert {name for _,name in socket.if_nameindex()}=={"lo","obs-lab0","obs-lab1"}
+    links=json.loads(subprocess.check_output(["ip","-j","-d","link","show"],text=True))
+    by={l["ifname"]:l for l in links}
+    for a,b in (("obs-lab0","obs-lab1"),("obs-lab1","obs-lab0")):
+        assert by[a]["linkinfo"]["info_kind"]=="veth",by[a]
+        assert by[a]["link_index"]==by[b]["ifindex"],by
+        assert "link_netnsid" not in by[a],by[a]
+    for family in ("-4","-6"):
+        routes=subprocess.check_output(["ip",family,"route","show","default"],text=True)
+        assert not routes.strip(),routes
+isolated()
+after=wildcard()
+assert any(row[4]==("0.0.0.0",16720) for row in after),after
+with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as preflight:
+    preflight.bind(("0.0.0.0",16720))
+print("REMOTE ISOLATION internal veth pair, distinct network namespace, no default routes; ADDRCONFIG wildcard bind verified",flush=True)
 
 names=["hostapd.synthetic-a","hostapd.synthetic-b"]
 macs=["02:00:00:00:00:01","02:00:00:00:00:02"]
@@ -91,8 +124,7 @@ def run(label,exe,mode):
         assert not any(m in clients for m in remote_macs),clients
         assert not any("#" in n for nodes in clients.values() for n in nodes),clients
     def inject(phase):
-        assert os.readlink("/proc/self/ns/net")==netns!=host_ns
-        assert [name for _,name in socket.if_nameindex()]==["lo"]
+        isolated()
         data=subprocess.check_output([str(work/"observer-trace-remote-packet"),phase],env=env,timeout=3)
         assert 0<len(data)<4096
         with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as tx:
