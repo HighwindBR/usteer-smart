@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import {forecastFactory,trendVeto} from './trend.mjs';
+import {cases,forecastStudy,run} from './trend-study.mjs';
+import {simulate} from './simulator.mjs';
+function checks(emit){
+ let n=0;const check=(name,x)=>{if(!x)throw Error(name);n++;emit("Z PASS "+name)};
+ const r=run(),ss=cases(),eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ check("14 forecasts and 28 policy paths",r.forecasts.length===14&&r.policies.length===28&&ss.every(x=>x.steps.length===48));
+ check("deterministic",eq(r,run()));
+ check("forecast denominator and confusion conservation",r.forecasts.every(x=>[x.lastValue,x.trend,x.pairedBaseline].every(m=>m.issued+m.abstained===x.opportunities&&m.issued===m.scored+m.censored&&m.tp+m.fp+m.tn+m.fn===m.scored)&&x.trend.scored===x.pairedBaseline.scored));
+ check("forecast no action or authority",r.forecasts.every(x=>!x.action&&!x.authority&&x.records.every(y=>!y.action&&!y.authority)));
+ check("policy conservation and no actions",r.policies.every(x=>{const m=x.metrics;return !x.action&&!x.authority&&m.steps===m.abstain+m.hold+m.recommend&&m.recommend===m.accepted+m.refused&&x.rows.every(y=>!y.decision.action&&!y.decision.authority&&(y.before!==y.band)===(y.outcome==="modeled_accept"))}));
+ check("linear trend improves paired error",r.forecasts.filter(x=>x.family==="linear").every(x=>x.trend.currentAE+x.trend.targetAE<x.pairedBaseline.currentAE+x.pairedBaseline.targetAE));
+ check("noise or abrupt reversal adverse case retained",r.forecasts.some(x=>["stationary","abrupt","curved"].includes(x.family)&&x.trend.currentAE+x.trend.targetAE>x.pairedBaseline.currentAE+x.pairedBaseline.targetAE));
+ check("sparse coverage reduced",r.forecasts.filter(x=>x.family==="sparse").every(x=>x.trend.issued<x.lastValue.issued));
+ check("boundaries censor more than end of trace",r.forecasts.filter(x=>x.family==="provenance").every(x=>x.lastValue.censored>3));
+ check("forecast unaffected by changed oracle or acceptance",ss.every(s=>eq(forecastStudy(s),forecastStudy({...s,steps:s.steps.map(x=>({...x,utility:{2:100,5:0},accept:!x.accept}))}))));
+ check("forecast prefix unaffected by future",ss.every(s=>eq(forecastStudy({...s,steps:s.steps.slice(0,24)}).records,forecastStudy({...s,steps:s.steps.map((x,i)=>i<24?x:{...x,truth:{2:-50,5:-90},proxy:{2:-50,5:-90}})}).records.slice(0,24))));
+ check("trend policy oracle metamorphic",ss.every(s=>eq(simulate(s,"smart",undefined,"trend_veto").rows,simulate({...s,steps:s.steps.map(x=>({...x,utility:{2:x.utility[5],5:x.utility[2]}}))},"smart",undefined,"trend_veto").rows)));
+ check("trend policy future metamorphic",ss.every(s=>eq(simulate({...s,steps:s.steps.slice(0,24)},"smart",undefined,"trend_veto").rows,simulate({...s,steps:s.steps.map((x,i)=>i<24?x:{...x,proxy:{2:-50,5:-90},utility:{2:100,5:0},accept:false})},"smart",undefined,"trend_veto").rows.slice(0,24))));
+ check("veto count and no feedback/transfer",r.policies.filter(x=>x.policy==="trend_veto").every(x=>x.metrics.vetoes===x.rows.filter(y=>y.decision.reason==="forecast_veto").length&&x.rows.filter(y=>y.decision.reason==="forecast_veto").every(y=>y.outcome==="none"&&y.before===y.band)));
+ const o=(tick,extra={})=>({kind:"synthetic_comparable_pair",client:"a",tick,session:1,context:1,epoch:1,band:2,complete:true,ambiguous:false,pairSession:1,pairContext:1,pairEpoch:1,sampleTick:tick,current:-70-tick,target:-65+tick,...extra});
+ let f=forecastFactory();[0,1,2].forEach(t=>f(o(t)));let x=f(o(3));
+ check("exact linear forecast and horizon",x.trend.current===-76&&x.trend.target===-59&&x.horizon===3);
+ const fences=[{sampleTick:2},{complete:false},{ambiguous:true},{kind:"p1_uncalibrated"},{pairEpoch:2},{target:null},{client:"b"},{context:2,pairContext:2},{epoch:2,pairEpoch:2},{session:2,pairSession:2},{band:5}];
+ check("all provenance and missing fences reset history",fences.every(e=>{let f=forecastFactory();[0,1,2].forEach(t=>f(o(t)));return f(o(3,e)).trend===null}));
+ f=forecastFactory();[0,1,2].forEach(t=>f(o(t)));check("gap reset",f(o(4)).trend===null);
+ f=forecastFactory();[0,1,2].forEach(t=>f(o(t)));check("duplicate tick clears history",f(o(2)).baseline===null&&f(o(3)).trend===null);
+ f=forecastFactory();f(o(0,{session:2,pairSession:2}));check("older session rejected",f(o(1)).baseline===null);
+ f=forecastFactory();[0,1,2].forEach(t=>f(o(t)));check("unstable trend withheld",f(o(3,{current:-100})).trend===null);
+ f=forecastFactory();[0,1,2].forEach(t=>f(o(t,{current:-115-4*t})));check("out of range forecast withheld",f(o(3,{current:-127})).trend===null);
+ check("unavailable forecast falls back on reference",(()=>{const s=ss[0],z={...s,steps:s.steps.map((x,i)=>({...x,observation:i%4===3?{complete:false}:{}}))};return eq(simulate(z,"smart").rows,simulate(z,"smart",undefined,"trend_veto").rows)})());
+ check("realized truth mutation changes scores not forecasts",(()=>{const s=ss[0],a=forecastStudy(s),b=forecastStudy({...s,steps:s.steps.map(x=>({...x,truth:{2:-100,5:-100}}))});return eq(a.records,b.records)&&!eq(a.lastValue,b.lastValue)})());
+ check("veto gate only negative predicted pair",trendVeto({trend:{current:-70,target:-68}})&&!trendVeto({trend:{current:-80,target:-60}})&&!trendVeto({trend:null}));
+ return {n,r};
+}
+const {n,r}=checks(console.log);if(n!==24)throw Error('count '+n);
+for(const {records,...x} of r.forecasts)console.log('P23 FORECAST '+JSON.stringify(x));
+for(const {rows,...x} of r.policies)console.log('P23 POLICY '+JSON.stringify(x));

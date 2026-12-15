@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Pure offline synthetic simulator: no RF, production queries or actual action.
+import {forecastFactory,trendVeto} from './trend.mjs';
 const policies=["hold","threshold","margin","persistence","smart"];
 function validBand(b){return b===2||b===5}
 
@@ -48,7 +49,8 @@ function decideFactory(name,config){
   pending=null;
   if(name==="smart")until=tick+(accepted?cfg.cooldown:cfg.backoff);
  };
- return {decide,feedback};
+ const discard=(tick,target)=>{if(!pending||pending.tick!==tick||pending.target!==target)throw Error('unmatched discarded candidate');pending=null};
+ return {decide,feedback,discard};
 }
 
 const faultKeys=new Set(["kind","complete","ambiguous","sampleTick","pairSession","pairContext","pairEpoch"]);
@@ -60,7 +62,9 @@ function validateScenario(s){
  }
 }
 
-function simulate(s,name,config){
+function simulate(s,name,config,variant){
+ if(variant!==undefined&&(variant!=="trend_veto"||name!=="smart"))throw Error('variant');
+ const forecast=variant===undefined?null:forecastFactory();
  validateScenario(s);const p=decideFactory(name,config);let band=s.initialBand,session=1,context=1,epoch=1,lastSwitch=null;const rows=[],samples=[];
  const m={steps:0,eligible:0,abstain:0,hold:0,recommend:0,accepted:0,refused:0,externalMoves:0,roundtrips10s:0,regretUtilitySeconds:0,badIntervals:0,suboptimalIntervals:0,falsePositiveRecommendations:0,opportunities:0,eligibleOpportunities:0,eligibleMissedOpportunities:0,recommendationAdvantageSum:0};
  for(let tick=0;tick<s.steps.length;tick++){
@@ -75,7 +79,10 @@ function simulate(s,name,config){
   const sample=int(sampleTick,0,tick)?samples[sampleTick]:null;
   // Delayed observations retain their original generation context and values.
   const o={kind:"synthetic_comparable_pair",client:"synthetic_local_client",tick,session,context,epoch,band,externalChange,complete:true,ambiguous:false,...sample,sampleTick,...x.observation};
-  const d=p.decide(o);m.steps++;m[d.kind]++;
+  const prediction=forecast?forecast(o):null;
+  let d=p.decide(o);
+  if(forecast&&d.kind==='recommend'&&trendVeto(prediction)){p.discard(tick,d.target);d={kind:'hold',reason:'forecast_veto',target:null,action:false,authority:false};m.vetoes=(m.vetoes??0)+1}
+  m.steps++;m[d.kind]++;
   if(d.kind!=="abstain")m.eligible++;
   if(adv>=20){m.opportunities++;if(d.kind!=="abstain"){m.eligibleOpportunities++;if(d.kind!=="recommend")m.eligibleMissedOpportunities++}}
   let outcome="none";
@@ -91,7 +98,8 @@ function simulate(s,name,config){
   m.regretUtilitySeconds+=gap;m.badIntervals+=Number(u<40);m.suboptimalIntervals+=Number(gap>=20);
   rows.push({tick,before,band,decision:d,outcome,externalChange,session,context,epoch});
  }
- return {scenario:s.name,policy:name,metrics:m,rows,action:false,authority:false,scope:"synthetic_counterfactual"};
+ if(forecast)m.vetoes=m.vetoes??0;
+ return {scenario:s.name,policy:variant??name,metrics:m,rows,action:false,authority:false,scope:"synthetic_counterfactual"};
 }
 
 function scenarios(){
