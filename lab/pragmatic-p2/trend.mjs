@@ -17,7 +17,7 @@ function forecastFactory(){
   if(o.tick!==last+1||o.session!==session||o.context!==context||o.epoch!==epoch||o.band!==band||o.externalChange===true)clear();
   last=o.tick;session=o.session;context=o.context;epoch=o.epoch;band=o.band;
   if(o.kind!=="synthetic_comparable_pair"||o.complete!==true||o.ambiguous!==false||o.pairSession!==session||o.pairContext!==context||o.pairEpoch!==epoch||o.sampleTick!==o.tick||!validProxy(o.current)||!validProxy(o.target)){clear();return out("invalid_or_not_fresh_pair")}
-  const baseline={current:o.current,target:o.target};window.push(baseline);window=window.slice(-4);
+  const baseline={current:o.current,target:o.target};window.push({...baseline});window=window.slice(-4);
   if(window.length!==4)return out("insufficient_consecutive_pairs",baseline);
   const predict=k=>{
    const differences=window.slice(1).map((v,i)=>v[k]-window[i][k]);

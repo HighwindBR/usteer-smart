@@ -32,8 +32,18 @@ function checks(emit){
  check("unavailable forecast falls back on reference",(()=>{const s=ss[0],z={...s,steps:s.steps.map((x,i)=>({...x,observation:i%4===3?{complete:false}:{}}))};return eq(simulate(z,"smart").rows,simulate(z,"smart",undefined,"trend_veto").rows)})());
  check("realized truth mutation changes scores not forecasts",(()=>{const s=ss[0],a=forecastStudy(s),b=forecastStudy({...s,steps:s.steps.map(x=>({...x,truth:{2:-100,5:-100}}))});return eq(a.records,b.records)&&!eq(a.lastValue,b.lastValue)})());
  check("veto gate only negative predicted pair",trendVeto({trend:{current:-70,target:-68}})&&!trendVeto({trend:{current:-80,target:-60}})&&!trendVeto({trend:null}));
+ // Supplemental positive control, not part of preregistered family statistics.
+ const control={name:"veto_positive_control",initialBand:2,steps:Array.from({length:7},(_,t)=>({proxy:{2:-64-5*t,5:-59-2*t},utility:{2:70,5:50},accept:true}))};
+ const ref=simulate(control,"smart"),veto=simulate(control,"smart",undefined,"trend_veto");
+ check("positive closed-loop veto exercised",ref.rows[3].decision.kind==="recommend"&&ref.rows[3].outcome==="modeled_accept"&&veto.rows[3].decision.reason==="forecast_veto"&&veto.rows[3].outcome==="none"&&veto.rows[3].band===2&&veto.metrics.vetoes===1);
+ check("veto does not create synthetic refusal",veto.metrics.refused===0&&veto.metrics.accepted===0);
+ let mutable=forecastFactory();const first=mutable(o(0));first.baseline.current=-1;[1,2].forEach(t=>mutable(o(t)));check("caller mutation cannot change forecast history",mutable(o(3)).trend.current===-76);
+ const exact={name:"score_control",family:"control",initialBand:2,steps:Array.from({length:7},(_,t)=>({proxy:{2:-70-t,5:-65+t},truth:{2:-70-t,5:-65+t},utility:{2:50,5:50},accept:true}))};
+ const scored=forecastStudy(exact);
+ check("exact horizon scoring and right censor",scored.trend.issued===4&&scored.trend.scored===1&&scored.trend.censored===3&&scored.trend.currentAE===0&&scored.trend.targetAE===0&&scored.pairedBaseline.currentAE===3&&scored.pairedBaseline.targetAE===3&&scored.pairedBaseline.gapAE===6);
+ emit("P23 VETO CONTROL "+JSON.stringify({reference:ref.metrics,variant:veto.metrics}));
  return {n,r};
 }
-const {n,r}=checks(console.log);if(n!==24)throw Error('count '+n);
+const {n,r}=checks(console.log);if(n!==28)throw Error('count '+n);
 for(const {records,...x} of r.forecasts)console.log('P23 FORECAST '+JSON.stringify(x));
 for(const {rows,...x} of r.policies)console.log('P23 POLICY '+JSON.stringify(x));
