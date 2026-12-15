@@ -133,6 +133,173 @@ static void replay(size_t count,bool establish)
         } else assert(!memcmp(reference[i],actual,sizeof(actual)));
     }
 }
+/* Adversarial continuation of the already golden qualified prefix.
+ * Same synthetic producer, same shared owner; no direct writes into history,
+ * decision or publication. The negative oracle is explicit, not inferred
+ * from the first replay. */
+enum negative_op { NEG_SAVE, NEG_OLD_CAPTURE, NEG_PRE_FLOOR, NEG_WRITER,
+    NEG_BAD_CURSOR, NEG_DUPLICATE, NEG_CONFLICT, NEG_RECOVER, NEG_FRESH,
+    NEG_BAD_RF, NEG_STOP, NEG_TERMINAL };
+struct negative_event {
+    enum negative_op op;
+    uint64_t ms,proof,evaluation;
+    enum obs_snapshot_status page;
+};
+static const struct negative_event negatives[]={
+    {NEG_SAVE,7000,4,2,OBS_SNAP_OK},
+    {NEG_OLD_CAPTURE,7000,4,2,OBS_SNAP_OK},
+    {NEG_PRE_FLOOR,7000,4,2,OBS_SNAP_OK},
+    {NEG_WRITER,7000,4,2,OBS_SNAP_OK},
+    {NEG_BAD_CURSOR,7000,4,2,OBS_SNAP_OK},
+    {NEG_DUPLICATE,7000,4,2,OBS_SNAP_UNAVAILABLE},
+    {NEG_CONFLICT,7000,5,3,OBS_SNAP_UNAVAILABLE},
+    {NEG_RECOVER,7301,6,4,OBS_SNAP_UNAVAILABLE},
+    {NEG_FRESH,7400,6,4,OBS_SNAP_OK},
+    {NEG_BAD_RF,7400,7,5,OBS_SNAP_UNAVAILABLE},
+    {NEG_STOP,7401,7,5,OBS_SNAP_UNAVAILABLE},
+    {NEG_TERMINAL,7402,7,5,OBS_SNAP_UNAVAILABLE},
+};
+#define NEG_N (sizeof(negatives)/sizeof(negatives[0]))
+static uint64_t neg_reference[NEG_N][WORDS];
+static struct obs_input input_at(uint64_t now,uint64_t collected,uint64_t rf)
+{
+    struct obs_registered_context ctx;
+    assert(obs_lease_gate_evaluation_lookup(&g,OBS_TEST_LEASE_SESSION,g.generation,
+        g.evaluation_generation,300,now,&src,&ctx)==OBS_REG_OK);
+    return (struct obs_input){.observed=ctx.context,.current=ctx.context,
+        .source=OBS_DOWNLINK_BEACON,.now_ms=now,.collected_ms=collected,
+        .collection_ttl_ms=30000,.rf_ms=collected,.rf_ttl_ms=30000,.rf_id=rf,
+        .present=true,.collection_time_present=true,.replay_verified=true,
+        .rf_time_present=true,.rcpi=60,.rsni=40,.rcpi_present=true,.rsni_present=true,
+        .compatible_report=true};
+}
+static void read_error(struct obs_lease_writer w,const struct obs_page_request *q,
+    uint64_t now,enum obs_snapshot_status expected)
+{
+    struct obs_page page;
+    static const struct obs_page empty={0};
+    memset(&page,0xa5,sizeof(page));
+    saved=owner;
+    assert(obs_lease_coord_read(&owner,w,q,now,&src,true,&page)==expected);
+    assert(!memcmp(&page,&empty,sizeof(page)) && !memcmp(&owner,&saved,sizeof(owner)));
+}
+static void negative_replay(size_t count,bool establish)
+{
+    replay(10,false); /* exact golden WOULD_CONSIDER at 7000 */
+    struct obs_lease_writer stale={0};
+    for(size_t i=0;i<count;++i) {
+        const struct negative_event *e=&negatives[i];
+        struct obs_input x;
+        const struct obs_page_request q={0};
+        switch(e->op) {
+        case NEG_SAVE:
+            fixture_cursor(e->ms);stale=writer();
+            assert(owner.core.decisions[0].qualified && owner.core.history.used==2);
+            break;
+        case NEG_OLD_CAPTURE:
+            x=input_at(e->ms,6000,6);
+            saved=owner;
+            assert(obs_lease_coord_ingest(&owner,writer(),6,&x,&src)==OBS_H_OUT_OF_ORDER);
+            assert(!memcmp(&owner,&saved,sizeof(owner)));
+            break;
+        case NEG_PRE_FLOOR:
+            assert(g.evaluation_floor_ms>0);
+            x=input_at(e->ms,g.evaluation_floor_ms-1,8);
+            saved=owner;
+            assert(obs_lease_coord_ingest(&owner,writer(),8,&x,&src)==OBS_H_INVALID);
+            assert(!memcmp(&owner,&saved,sizeof(owner)));
+            break;
+        case NEG_WRITER: {
+            struct obs_lease_writer old=writer();--old.proof;
+            x=input_at(e->ms,e->ms,8);
+            saved=owner;
+            assert(obs_lease_coord_ingest(&owner,old,8,&x,&src)==OBS_H_GENERATION);
+            assert(!memcmp(&owner,&saved,sizeof(owner)));
+            read_error(old,&q,1,OBS_SNAP_RETRY);
+            break;
+        }
+        case NEG_BAD_CURSOR: {
+            struct obs_page_request malformed=cursor;malformed.offset=0;
+            read_error(writer(),&malformed,e->ms,OBS_SNAP_INVALID);
+            malformed=cursor;malformed.offset=2;
+            read_error(writer(),&malformed,e->ms,OBS_SNAP_INVALID);
+            break;
+        }
+        case NEG_DUPLICATE:
+            x=input_at(e->ms,e->ms,7);
+            saved=owner;
+            assert(obs_lease_coord_ingest(&owner,writer(),7,&x,&src)==OBS_H_DUPLICATE);
+            assert(!memcmp(&owner.core.history,&saved.core.history,sizeof(owner.core.history)));
+            assert(!owner.core.snapshot.snapshot.ready && owner.core.decisions[0].qualified);
+            assert(obs_lease_coord_publish(&owner,writer(),e->ms,&src)==OBS_SNAP_UNAVAILABLE);
+            read_error(writer(),&cursor,e->ms,OBS_SNAP_RETRY);
+            break;
+        case NEG_CONFLICT:
+            x=input_at(e->ms,e->ms,7);x.rcpi=61;
+            assert(obs_lease_coord_ingest(&owner,writer(),7,&x,&src)==OBS_H_INVALID);
+            cleared();assert(!g.ready && !g.stopped);
+            break;
+        case NEG_RECOVER:
+            record(0,e->ms-101);record(1,e->ms-1);
+            assert(direct(e->ms)==OBS_REG_CHANGED);cleared();
+            read_error(stale,&q,1,OBS_SNAP_RETRY);
+            read_error(writer(),&cursor,e->ms,OBS_SNAP_RETRY);
+            break;
+        case NEG_FRESH: {
+            struct obs_decision dec=fixture_evaluate(e->ms,8);
+            assert(dec.status==OBS_DEC_OBSERVE && dec.reason==OBS_DEC_R_TEMPORAL &&
+                !dec.pairs && !dec.sustained_ms && dec.delta_x4==32);
+            break;
+        }
+        case NEG_BAD_RF:
+            /* A new capture with unverified RF identity must not pass as
+             * descriptive collection or inherit the previous publication. */
+            x=input_at(e->ms,e->ms,9);x.replay_verified=false;
+            assert(obs_lease_coord_ingest(&owner,writer(),9,&x,&src)==OBS_H_INVALID);
+            cleared();assert(!g.ready && !g.stopped);
+            break;
+        case NEG_STOP:
+            assert(obs_lease_coord_stop(&owner,writer(),e->ms)==OBS_REG_UNAVAILABLE);
+            cleared();assert(g.stopped && owner.core.stopped);
+            break;
+        case NEG_TERMINAL:
+            saved=owner;
+            assert(commit(e->ms)==OBS_REG_UNAVAILABLE);
+            assert(obs_lease_coord_init(&owner,&s,&d,e->ms)==OBS_REG_INVALID);
+            assert(!memcmp(&owner,&saved,sizeof(owner)));
+            break;
+        }
+        assert(g.generation==e->proof && g.evaluation_generation==e->evaluation);
+        uint64_t actual[WORDS];
+        struct event expected={.op=SAVE,.ms=e->ms,.page=e->page};
+        checkpoint(&expected,actual);
+        if(establish) {
+            memcpy(neg_reference[i],actual,sizeof(actual));
+            printf("NEGATIVE checkpoint=%zu op=%u ms=%" PRIu64 " proof=%" PRIu64
+                " evaluation=%" PRIu64 " page=%u\n",i,(unsigned)e->op,e->ms,e->proof,
+                e->evaluation,(unsigned)e->page);
+        } else assert(!memcmp(neg_reference[i],actual,sizeof(actual)));
+    }
+}
+static void capacity_deadline(void)
+{
+    replay(10,false);
+    struct obs_decision dec=evaluate_with_capacity_ttl(7100,8,100);
+    assert(dec.status==OBS_DEC_WOULD_CONSIDER);
+    struct obs_page page;
+    const struct obs_page_request q={0};
+    saved=owner;
+    assert(obs_lease_coord_read(&owner,writer(),&q,7199,&src,true,&page)==OBS_SNAP_OK);
+    assert(page.published_ms==7100 && page.validity_ms==100);
+    assert(!memcmp(&owner,&saved,sizeof(owner)));
+    read_error(writer(),&q,7200,OBS_SNAP_EXPIRED);
+    record(0,7150);record(1,7250);
+    assert(direct(7251)==OBS_REG_CHANGED && g.evaluation_generation==2);
+    read_error(writer(),&q,7251,OBS_SNAP_UNAVAILABLE);
+    dec=fixture_evaluate(7300,9);
+    assert(dec.status==OBS_DEC_OBSERVE && dec.pairs==1 && !dec.sustained_ms);
+    assert(!owner.core.decisions[0].qualified);
+}
 int main(void)
 {
     replay(N,true);
@@ -140,5 +307,11 @@ int main(void)
     for(unsigned i=0;i<32;++i) replay(N,false);
     puts("PASS replay explicit golden decisions and public pages through qualification, loss and recovery");
     puts("PASS replay all interrupted prefixes and 32 fresh full executions match semantic checkpoints");
+    negative_replay(NEG_N,true);
+    for(size_t n=0;n<=NEG_N;++n) negative_replay(n,false);
+    for(unsigned i=0;i<32;++i) negative_replay(NEG_N,false);
+    puts("PASS adversarial replay qualified prefix rejects old capture and writer, malformed cursor, duplicate, conflicting capture and forged RF; fresh recovery and terminal fence");
+    for(unsigned i=0;i<32;++i) capacity_deadline();
+    puts("PASS adversarial replay exact capacity page deadline and renewal cannot carry qualified dwell");
     return 0;
 }
