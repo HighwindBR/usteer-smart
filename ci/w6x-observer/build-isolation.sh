@@ -84,6 +84,10 @@ cc -std=gnu99 -Wall -Werror "$repo/tests/observer_trace_network_control.c" -o "$
 nm -u "$work/observer-trace-compute" > "$work/trace-compute-imports"
 if grep -Eq '[[:space:]](ubus_[[:alnum:]_]+|socket|sendmsg|sendto|send|system|execve)(@|$)' "$work/trace-compute-imports"; then exit 1; fi
 sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/action-trace.py" "$work"
+cc -std=gnu99 -Wall -Werror -I"$prefix/include" "$repo/tests/observer_trace_pair_ap.c" \
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -o "$work/observer-trace-pair-ap"
+sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/action-trace-pair.py" "$work"
+
 
 # Real private callback fixture; main is linked under another name, never run.
 flags=(-std=gnu99 -O1 -g -Wall -Werror -fno-pie -fno-omit-frame-pointer
