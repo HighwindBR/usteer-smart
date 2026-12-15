@@ -46,6 +46,7 @@ on:
       - 'observer/runtime_owner.*'
       - 'tests/observer_runtime_owner.c'
       - 'tests/observer_*callback.c'
+      - 'tests/observer_trace_reentry_identity.c'
       - 'ci/w6x-observer/**'
       - '.github/workflows/w6x-observer-lab.yml'
 permissions:
