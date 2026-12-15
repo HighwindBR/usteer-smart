@@ -1,0 +1,45 @@
+name: W6x Observer qualified synthetic algorithm benchmark
+on:
+  push:
+    branches: ['w6x/smart-steering-observer-0.3.0']
+    paths:
+      - 'ci/w6x-resources/qualified.c'
+      - '.github/workflows/w6x-observer-qualified.yml'
+permissions:
+  contents: read
+jobs:
+  qualified:
+    if: github.repository == 'HighwindBR/usteer-smart'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build standalone benchmark, no daemon
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor 35c9543293e2bd028c979664d9f889d96fbff8b8 HEAD
+          test "$(git rev-parse 35c9543293e2bd028c979664d9f889d96fbff8b8^{tree})" = 58de7a95cef47fbdf462126e2bf5476fa66c1ee8
+          mkdir qualified-evidence
+          { git rev-parse HEAD HEAD^{tree}; uname -a; lscpu; cc --version; } > qualified-evidence/environment.txt
+          # Shared replay header includes helper functions unused by this benchmark.
+          cc -std=c99 -Wall -Wextra -Werror -Wno-unused-function -Wconversion -Wshadow -pedantic -Os -fstack-protector-strong observer/normalize.c observer/discovery.c observer/completed.c observer/continuity.c observer/assembly.c observer/registry.c observer/lease_gate.c observer/history.c observer/candidates.c observer/decision.c observer/snapshot.c observer/coordinator.c observer/lease_coordinator.c ci/w6x-resources/qualified.c -o "$RUNNER_TEMP/qualified"
+      - name: Isolated qualified workload
+        run: |
+          set -Eeuo pipefail
+          for rep in 1 2 3; do
+            for profile in small max; do
+              sudo unshare --net -- "$RUNNER_TEMP/qualified" "$profile" | tee "qualified-evidence/$profile-$rep.txt"
+            done
+          done
+      - name: Upload benchmark text only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: observer-qualified-native-text-only
+          path: qualified-evidence/*.txt
+          if-no-files-found: error
+          retention-days: 30
