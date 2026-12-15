@@ -172,7 +172,7 @@ static int control_call(struct ubus_context *ctx,struct ubus_object *obj,
         void *row=blobmsg_open_table(&b,p->mac);
         blobmsg_add_u8(&b,"assoc",1);
         void *rrm=blobmsg_open_array(&b,"rrm");
-        blobmsg_add_u32(&b,"",1);blobmsg_close_array(&b,rrm);
+        blobmsg_add_u32(&b,"",getenv("OBSERVER_BEACON_FIXTURE") && p==&peers[0]?33:1);blobmsg_close_array(&b,rrm);
         blobmsg_close_table(&b,row);blobmsg_close_table(&b,clients);
         assert(!ubus_send_reply(ctx,&p->pending,b.head));
         ubus_complete_deferred_request(ctx,&p->pending,0);
@@ -206,6 +206,19 @@ static int control_call(struct ubus_context *ctx,struct ubus_object *obj,
             event="probe";
             blobmsg_add_u32(&b,"freq",p->freq);
             blobmsg_add_u32(&b,"signal",(uint32_t)(!strcmp(method,"probe_one")?-62:-63));
+        } else if(!strcmp(method,"beacon_good") || !strcmp(method,"beacon_repeat") ||
+                  !strcmp(method,"beacon_missing") || !strcmp(method,"beacon_mismatch")) {
+            assert(getenv("OBSERVER_BEACON_FIXTURE") && peers[1].released);
+            event="beacon-report";
+            blobmsg_add_string(&b,"bssid",peers[1].nr);
+            blobmsg_add_u16(&b,"rcpi",100);
+            blobmsg_add_u16(&b,"rsni",40);
+            if(strcmp(method,"beacon_missing"))
+                blobmsg_add_u16(&b,"op-class",115);
+            blobmsg_add_u16(&b,"channel",!strcmp(method,"beacon_mismatch")?40:36);
+            blobmsg_add_u64(&b,"start-time",!strcmp(method,"beacon_missing")?200:
+                            !strcmp(method,"beacon_mismatch")?300:100);
+            blobmsg_add_u16(&b,"duration",30);
         } else if(!strcmp(method,"link_report")) {
             event="link-measurement-report";
             blobmsg_add_u16(&b,"rcpi",100);
@@ -238,6 +251,10 @@ static const struct ubus_method ctrl_methods[]={
     UBUS_METHOD_NOARG("probe_one",control_call),
     UBUS_METHOD_NOARG("probe_two",control_call),
     UBUS_METHOD_NOARG("link_report",control_call),
+    UBUS_METHOD_NOARG("beacon_good",control_call),
+    UBUS_METHOD_NOARG("beacon_repeat",control_call),
+    UBUS_METHOD_NOARG("beacon_missing",control_call),
+    UBUS_METHOD_NOARG("beacon_mismatch",control_call),
     UBUS_METHOD_NOARG("query_suppressed",control_call),
     UBUS_METHOD_NOARG("query_allowed",control_call),
     UBUS_METHOD_NOARG("query_fresh",control_call),

@@ -94,6 +94,27 @@ cc -std=gnu99 -Wall -Werror -I"$prefix/include" "$repo/tests/observer_trace_remo
     -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubox -o "$work/observer-trace-remote-packet"
 sudo env LD_LIBRARY_PATH="$prefix/lib" OBSERVER_HOST_NETNS="$(readlink /proc/self/ns/net)" \
     unshare --net -- python3 "$repo/ci/w6x-observer/action-trace-remote.py" "$work"
+# Relink exact already-compiled daemon objects with a test-only node handler.
+# No CMake target/install rule, no nl80211/RF, no synthetic code in normal binaries.
+beacon_fixture() {
+    local source="$1" objects="$2" output="$3"
+    shift 3
+    local -a inputs
+    mapfile -d '' inputs < <(find "$objects" -name '*.o' -type f -print0 | sort -z)
+    test "${#inputs[@]}" -gt 10
+    cc -std=gnu99 -Wall -Werror -O1 -g -fsanitize=undefined -fno-sanitize-recover=all \
+        -I"$source" -I"$prefix/include" "$@" -c "$repo/tests/observer_trace_beacon_identity.c" -o "$output.o"
+    cc -fsanitize=undefined -fno-sanitize-recover=all "${inputs[@]}" "$output.o" \
+        -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lubus -lubox -lblobmsg_json -ljson-c -o "$output"
+}
+beacon_fixture "$work/r24-source" "$work/r24-build/CMakeFiles/usteerd.dir" "$work/beacon-r24"
+beacon_fixture "$repo" "$build/CMakeFiles/usteerd.dir" "$work/beacon-default"
+beacon_fixture "$repo" "$build/CMakeFiles/usteerd-observer-lab.dir" "$work/beacon-lab" \
+    -DUSTEER_OBSERVER_LAB=1 -DUSTEER_OBSERVER_RUNTIME_ONLY=1
+for normal in "$work/r24-build/usteerd" "$build/usteerd" "$build/usteerd-observer-lab"; do
+    if nm --defined-only "$normal" | grep -Fq 'beacon_fixture_init'; then exit 1; fi
+done
+sudo env LD_LIBRARY_PATH="$prefix/lib" python3 "$repo/ci/w6x-observer/action-trace-beacon.py" "$work"
 
 
 # Real private callback fixture; main is linked under another name, never run.
