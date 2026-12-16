@@ -10,7 +10,9 @@ function checks(emit){
  check("forecast denominator and confusion conservation",r.forecasts.every(x=>[x.lastValue,x.trend,x.pairedBaseline].every(m=>m.issued+m.abstained===x.opportunities&&m.issued===m.scored+m.censored&&m.tp+m.fp+m.tn+m.fn===m.scored)&&x.trend.scored===x.pairedBaseline.scored));
  check("forecast no action or authority",r.forecasts.every(x=>!x.action&&!x.authority&&x.records.every(y=>!y.action&&!y.authority)));
  check("policy conservation and no actions",r.policies.every(x=>{const m=x.metrics;return !x.action&&!x.authority&&m.steps===m.abstain+m.hold+m.recommend&&m.recommend===m.accepted+m.refused&&x.rows.every(y=>!y.decision.action&&!y.decision.authority&&(y.before!==y.band)===(y.outcome==="modeled_accept"))}));
- check("linear trend improves paired error",r.forecasts.filter(x=>x.family==="linear").every(x=>x.trend.currentAE+x.trend.targetAE<x.pairedBaseline.currentAE+x.pairedBaseline.targetAE));
+ const expectedNames=["linear","stationary","curved","abrupt","sparse","provenance","asymmetric"].flatMap(f=>[2311,9283].map(seed=>[f+"_"+seed,f]));
+ check("P25 exact forecast scenario and family membership",eq(r.forecasts.map(x=>[x.scenario,x.family]).sort(),expectedNames.sort())&&eq(ss.map(x=>[x.name,x.family]).sort(),expectedNames.sort()));
+ check("linear trend improves paired error",r.forecasts.filter(x=>x.family==="linear").length===2&&r.forecasts.filter(x=>x.family==="linear").every(x=>x.trend.currentAE+x.trend.targetAE<x.pairedBaseline.currentAE+x.pairedBaseline.targetAE));
  check("noise or abrupt reversal adverse case retained",r.forecasts.some(x=>["stationary","abrupt","curved"].includes(x.family)&&x.trend.currentAE+x.trend.targetAE>x.pairedBaseline.currentAE+x.pairedBaseline.targetAE));
  check("sparse coverage reduced",r.forecasts.filter(x=>x.family==="sparse").every(x=>x.trend.issued<x.lastValue.issued));
  check("boundaries censor more than end of trace",r.forecasts.filter(x=>x.family==="provenance").every(x=>x.lastValue.censored>3));
@@ -44,6 +46,6 @@ function checks(emit){
  emit("P23 VETO CONTROL "+JSON.stringify({reference:ref.metrics,variant:veto.metrics}));
  return {n,r};
 }
-const {n,r}=checks(console.log);if(n!==28)throw Error('count '+n);
+const {n,r}=checks(console.log);if(n!==29)throw Error('count '+n);
 for(const {records,...x} of r.forecasts)console.log('P23 FORECAST '+JSON.stringify(x));
 for(const {rows,...x} of r.policies)console.log('P23 POLICY '+JSON.stringify(x));

@@ -24,3 +24,6 @@ P2-01/P2-02: shared synthetic-input model retains original pair session/context/
 ### P2.5.3 fixture follow-up
 
 CI 49875574874/job 153697153961 failed at sensitivity `caller mutation does not alter policy`: its direct observation fixture lacked the now-required `pairBand`. Supply the original band (2), preserving the original hold expectation. No policy or assertion relaxation. Keep the failed commit and CI as evidence.
+
+## P2.5.4 candidate
+P2.5.3 corrected CI 49875731457/job 153697697678: 265 Z PASS +19 P0, all 1267 historical records identical to audited CI. Add exact SHA256 of 1266 experiment lines (excluding P2 HISTORICAL NEGATIVE which was not tee'd to this log), derived from manifest-verified independent audit records and the matching historical CI, and the unchanged evidence manifest byte digest. Add independent row reductions, full Pareto membership, all cost minima and ties, exact forecast scenario/family membership, nonempty metadata channel expectations. Replay original M1–M8 and M10, isolate M6 into three independent changes. Original M9 normalization removal is now redundant for tested paths because report also normalizes; replay as an equivalence control and mutate effective metadata key normalization separately. No blanket mutation-adequacy claim. Candidate status pending CI and mutation results.

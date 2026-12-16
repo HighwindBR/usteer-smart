@@ -13,7 +13,7 @@ check('versioned historical output and no authority',r.contract==='pragmatic_obs
 check('historical observation not current time',r.timeReference==='capture_read_not_now'&&r.sourceAssurance==='caller_declared_not_attested');
 check('historical band roundtrip descriptive only',r.observation.bandGHz===2&&r.observation.stability.observedChanges===2&&r.observation.stability.continuity==='not_proven');
 check('missing RF and extra station fields remain unknown',r.observation.signal.value===null&&r.observation.signal.rfAge==='unknown'&&r.observation.link.txPhy.value===null&&r.observation.link.retries.value===null);
-check('metadata separate and zero legacy load not utilization',r.observation.metadata.relation==='separate_non_atomic_observation'&&r.observation.metadata.channels.every(x=>x.legacyLoad===0&&x.validatedOccupationPercent===null));
+check('metadata separate and zero legacy load not utilization',r.observation.metadata.relation==='separate_non_atomic_observation'&&r.observation.metadata.channels.length===2&&r.observation.metadata.channels.every(x=>x.legacyLoad===0&&x.validatedOccupationPercent===null));
 check('P1 projection always abstains from forecast',r.prediction.status==='abstain'&&r.prediction.reference===null&&r.prediction.trend===null&&r.prediction.horizonTicks===null);
 check('all native prefixes abstain',f.every((_,i)=>{const x=hist(f.slice(0,i+1));return safe(x)&&x.prediction.status==='abstain'}));
 check('all serializer pages abstain',old.pages.every((page,i)=>{const x=hist([{segment:'historical',page,query:{scope:i===8||i===9?'filtered':'unfiltered'}}],'00:00:00:00:00:00');return safe(x)&&x.prediction.status==='abstain'}));

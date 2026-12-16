@@ -22,7 +22,16 @@ function checks(emit){
  const a={id:"a",regretUtilitySeconds:4,accepted:2,refused:1},b={...a,id:"b"},c={id:"c",regretUtilitySeconds:5,accepted:2,refused:1},d={id:"d",regretUtilitySeconds:3,accepted:3,refused:1};
  check("pareto equal tuples keep both ties",pareto([a,b,c,d]).map(x=>x.id).join()==="a,b,d");
  check("cost arithmetic and ties",costMin([a,b,c,d],20,5).min===49&&costMin([a,b,c,d],20,5).ids.join()==="a,b");
- check("all nine cost surfaces report exact minima",g.costs.length===9&&g.costs.every(x=>g.aggregate.every(y=>y.regretUtilitySeconds+x.c*y.accepted+x.d*y.refused>=x.min)&&x.ids.length>0));
+ const surfacePairs=[0,20,80].flatMap(c=>[0,5,20].map(d=>[c,d]));
+ check("all nine cost surfaces report exact minima",JSON.stringify(g.costs.map(x=>[x.c,x.d]))===JSON.stringify(surfacePairs)&&g.costs.every(x=>{const scored=g.aggregate.map(y=>[y.id,y.regretUtilitySeconds+x.c*y.accepted+x.d*y.refused]);const min=Math.min(...scored.map(y=>y[1]));return x.min===min&&JSON.stringify(x.ids)===JSON.stringify(scored.filter(y=>y[1]===min).map(y=>y[0]))}));
+ // Independent reduction: compare every row-derived aggregate, Pareto member and family.
+ const fields=["regretUtilitySeconds","accepted","refused","roundtrips10s","abstain","falsePositiveRecommendations","badIntervals","eligibleOpportunities","eligibleMissedOpportunities"];
+ const reduce=rows=>[...new Set(rows.map(x=>x.id))].map(id=>{const selected=rows.filter(x=>x.id===id);const m={id,runs:selected.length};for(const k of fields)m[k]=selected.reduce((a,b)=>a+b.metrics[k],0);m.worstRegret=Math.max(...selected.map(x=>x.metrics.regretUtilitySeconds));return m});
+ const nondominated=rows=>rows.filter(a=>!rows.some(b=>{const deltas=[b.regretUtilitySeconds-a.regretUtilitySeconds,b.accepted-a.accepted,b.refused-a.refused];return Math.max(...deltas)<=0&&Math.min(...deltas)<0}));
+ const recomputed=reduce(g.rows),eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ check("P25 recomputed aggregate and full Pareto membership",eq(recomputed,g.aggregate)&&eq(nondominated(recomputed),g.front));
+ const expectedFamilies=["jitter","transient","persistent","sparse","refusal_recovery","external_context","asymmetric"];
+ check("P25 exact family identities and independent family reductions",eq(g.families.map(f=>f.family),expectedFamilies)&&g.families.every(f=>{const rows=g.rows.filter(x=>x.family===f.family),a=reduce(rows);return rows.length===166&&a.length===83&&a.every(x=>x.runs===2)&&eq(f.front,nondominated(a).map(x=>x.id))&&eq(f.reference,a.filter(x=>["hold","threshold","8-3-5-8"].includes(x.id)))}));
  check("families and aggregate all configs included",g.aggregate.length===83&&g.aggregate.every(x=>x.runs===14)&&g.families.length===7&&g.families.every(f=>f.front.length>0));
  check("asymmetric utility adverse control remains",g.families.find(x=>x.family==="asymmetric").reference.find(x=>x.id==="8-3-5-8").regretUtilitySeconds>g.families.find(x=>x.family==="asymmetric").reference.find(x=>x.id==="hold").regretUtilitySeconds);
  check("sparse evidence abstains",g.rows.filter(x=>x.family==="sparse").every(x=>x.metrics.abstain>0));
@@ -30,6 +39,6 @@ function checks(emit){
  return {count,g};
 }
 const {count,g}=checks(console.log);
-if(count!==19)throw Error('test count '+count);
+if(count!==21)throw Error('test count '+count);
 for(const x of g.rows)console.log('P22 ROW '+JSON.stringify(x));
 console.log('P22 SUMMARY '+JSON.stringify({aggregate:g.aggregate,front:g.front,families:g.families,costs:g.costs}));
