@@ -16,7 +16,7 @@ function checks(emit){
  const bad=[null,{}, {...reference,margin:0},{...reference,persistence:6},{...reference,cooldown:-1},{...reference,backoff:17},{...reference,unexpected:1}];
  check("invalid config and non-smart override rejected",bad.every(c=>{try{decideFactory("smart",c);return false}catch{return true}})&&(()=>{try{decideFactory("threshold",reference);return false}catch{return true}})());
  const mutable={...reference};const p=decideFactory("smart",mutable);mutable.persistence=1;
- const o=t=>({kind:"synthetic_comparable_pair",client:"a",tick:t,session:1,context:1,epoch:1,band:2,complete:true,ambiguous:false,pairSession:1,pairContext:1,pairEpoch:1,sampleTick:t,current:-80,target:-55});
+ const o=t=>({kind:"synthetic_comparable_pair",client:"a",tick:t,session:1,context:1,epoch:1,band:2,complete:true,ambiguous:false,pairSession:1,pairContext:1,pairEpoch:1,pairBand:2,sampleTick:t,current:-80,target:-55});
  check("caller mutation does not alter policy",p.decide(o(0)).kind==="hold");
  check("pareto excludes all dominated and retains all nondominated",g.aggregate.every(a=>g.front.includes(a)===!g.aggregate.some(b=>dominates(b,a))));
  const a={id:"a",regretUtilitySeconds:4,accepted:2,refused:1},b={...a,id:"b"},c={id:"c",regretUtilitySeconds:5,accepted:2,refused:1},d={id:"d",regretUtilitySeconds:3,accepted:3,refused:1};
