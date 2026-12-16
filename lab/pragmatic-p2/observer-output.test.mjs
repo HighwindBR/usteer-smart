@@ -14,6 +14,14 @@ check('historical observation not current time',r.timeReference==='capture_read_
 check('historical band roundtrip descriptive only',r.observation.bandGHz===2&&r.observation.stability.observedChanges===2&&r.observation.stability.continuity==='not_proven');
 check('missing RF and extra station fields remain unknown',r.observation.signal.value===null&&r.observation.signal.rfAge==='unknown'&&r.observation.link.txPhy.value===null&&r.observation.link.retries.value===null);
 check('metadata separate and zero legacy load not utilization',r.observation.metadata.relation==='separate_non_atomic_observation'&&r.observation.metadata.channels.length===2&&r.observation.metadata.channels.every(x=>x.legacyLoad===0&&x.validatedOccupationPercent===null));
+// Exact multiset: do not require globally unique frequencies, but preserve each
+// fixture channel's complete projection (including legitimate repetitions).
+const expectedChannels=expected.map(x=>({frequencyMHz:x.freq,identityValid:false,legacyLoad:0,legacyNoiseDbm:null,collectionAge:'unknown',validity:'legacy_unverified',validatedOccupationPercent:null}));
+const multiset=a=>a.map(x=>JSON.stringify(Object.fromEntries(Object.entries(x).sort(([a],[b])=>a.localeCompare(b))))).sort();
+check('P2511 historical exact channel multiset',JSON.stringify(multiset(r.observation.metadata.channels))===JSON.stringify(multiset(expectedChannels)));
+const duplicateExpected=[{...expected[0]},{...expected[1],freq:2462}],duplicateNodes={a:{bssid:expected[0].bssid,freq:2462,load:0,noise:0},b:{bssid:expected[1].bssid,freq:2462,load:0,noise:0}};
+const duplicateChannels=hist(f,id,{expected:duplicateExpected,nodes:duplicateNodes}).observation.metadata.channels;
+check('P2511 same frequency on distinct radios remains representable',duplicateChannels.length===2&&duplicateChannels.every(c=>c.frequencyMHz===2462&&c.identityValid));
 check('P1 projection always abstains from forecast',r.prediction.status==='abstain'&&r.prediction.reference===null&&r.prediction.trend===null&&r.prediction.horizonTicks===null);
 check('all native prefixes abstain',f.every((_,i)=>{const x=hist(f.slice(0,i+1));return safe(x)&&x.prediction.status==='abstain'}));
 check('all serializer pages abstain',old.pages.every((page,i)=>{const x=hist([{segment:'historical',page,query:{scope:i===8||i===9?'filtered':'unfiltered'}}],'00:00:00:00:00:00');return safe(x)&&x.prediction.status==='abstain'}));
@@ -42,6 +50,6 @@ check('synthetic output omits identity and no recommendation',!JSON.stringify(x)
 check('cross-kind input refused',describeSynthetic({kind:'historical_p1',frames:f,clientId:id}).prediction.status==='abstain');
 check('deterministic and no shared mutable history',JSON.stringify(synthetic([0,1,2,3].map(t=>o(t))))===JSON.stringify(x)&&synthetic([o(0)]).prediction.trend===null);
 check('input fixtures unchanged',JSON.stringify(native)===JSON.stringify(load('r24-native-report-fixtures.json')));
-if(count!==26)throw Error('test count '+count);
+if(count!==28)throw Error('test count '+count);
 console.log('P24 HISTORICAL EXAMPLE '+JSON.stringify(r));
 console.log('P24 SYNTHETIC EXAMPLE '+JSON.stringify(x));

@@ -7,6 +7,65 @@ function checks(emit){
  const r=run(),ss=cases(),eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  check("14 forecasts and 28 policy paths",r.forecasts.length===14&&r.policies.length===28&&ss.every(x=>x.steps.length===48));
  check("deterministic",eq(r,run()));
+ // Require every detail to exist before evaluating universal predicates.
+ const exactTicks=(rows,len)=>Array.isArray(rows)&&rows.length===len&&rows.every((row,i)=>row&&row.tick===i);
+ check("P2511 forecast details exact ordered ticks",r.forecasts.every(x=>x.opportunities===48&&exactTicks(x.records,48)));
+ check("P2511 policy details exact ordered ticks",r.policies.every(x=>x.metrics.steps===48&&exactTicks(x.rows,48)));
+ // Independently reduce each published trajectory's actual details and truth.
+ const sameFields=(a,b)=>Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k]===b[k]);
+ const counters=()=>({issued:0,abstained:0,censored:0,scored:0,currentAE:0,targetAE:0,gapAE:0,tp:0,fp:0,tn:0,fn:0});
+ const positive=p=>p.target>=-67&&p.target-p.current>=8;
+ function forecastReduction(x,s){
+  const a=counters(),b=counters(),c=counters();let generation=0;
+  const boundaries=s.steps.map(z=>{if(z.restart===true||z.contextChange===true)generation++;return generation});
+  for(const row of x.records){
+   if(row.horizon!==3||row.trend&&!row.baseline)return false;
+   const due=row.tick+3;
+   const add=(m,p)=>{
+    if(!p){m.abstained++;return}
+    m.issued++;
+    if(due>=s.steps.length||boundaries[due]!==boundaries[row.tick]){m.censored++;return}
+    const truth={current:s.steps[due].truth[s.initialBand],target:s.steps[due].truth[s.initialBand===2?5:2]};
+    m.scored++;m.currentAE+=Math.abs(p.current-truth.current);m.targetAE+=Math.abs(p.target-truth.target);
+    m.gapAE+=Math.abs((p.target-p.current)-(truth.target-truth.current));
+    const k=positive(p)?(positive(truth)?"tp":"fp"):(positive(truth)?"fn":"tn");m[k]++;
+   };
+   add(a,row.baseline);add(b,row.trend);add(c,row.trend?row.baseline:null);
+  }
+  return sameFields(a,x.lastValue)&&sameFields(b,x.trend)&&sameFields(c,x.pairedBaseline);
+ }
+ function policyReduction(x,s){
+  const m={steps:0,eligible:0,abstain:0,hold:0,recommend:0,accepted:0,refused:0,externalMoves:0,roundtrips10s:0,regretUtilitySeconds:0,badIntervals:0,suboptimalIntervals:0,falsePositiveRecommendations:0,opportunities:0,eligibleOpportunities:0,eligibleMissedOpportunities:0,recommendationAdvantageSum:0};
+  if(x.policy==="trend_veto")m.vetoes=0;
+  let band=s.initialBand,lastSwitch=null,session=1,context=1,epoch=1;
+  for(const row of x.rows){
+   const tick=row.tick,z=s.steps[tick],d=row.decision;
+   if(z.restart===true){session++;context=1;epoch=1;lastSwitch=null}
+   if(z.contextChange===true){context++;epoch++;lastSwitch=null}
+   const external=z.externalBand!==undefined&&z.externalBand!==band;
+   if(external){band=z.externalBand;epoch++;m.externalMoves++;lastSwitch=null}
+   if(row.before!==band||row.externalChange!==external||row.session!==session||row.context!==context||!["abstain","hold","recommend"].includes(d.kind))return false;
+   const other=band===2?5:2,adv=z.utility[other]-z.utility[band];
+   m.steps++;m[d.kind]++;if(d.kind!=="abstain")m.eligible++;
+   if(adv>=20){m.opportunities++;if(d.kind!=="abstain"){m.eligibleOpportunities++;if(d.kind!=="recommend")m.eligibleMissedOpportunities++}}
+   let outcome="none";
+   if(d.kind==="recommend"){
+    if(d.target!==other)return false;
+    if(adv<10)m.falsePositiveRecommendations++;m.recommendationAdvantageSum+=adv;
+    if(z.accept){const before=band;band=other;epoch++;m.accepted++;outcome="modeled_accept";
+     if(lastSwitch&&tick-lastSwitch.tick<=10&&lastSwitch.from===band&&lastSwitch.to===before)m.roundtrips10s++;
+     lastSwitch={tick,from:before,to:band};
+    }else{m.refused++;outcome="modeled_refusal"}
+   }else if(d.target!==null)return false;
+   if(d.reason==="forecast_veto"){if(x.policy!=="trend_veto"||d.kind!=="hold")return false;m.vetoes++}
+   if(row.band!==band||row.outcome!==outcome||row.epoch!==epoch)return false;
+   const utility=z.utility[band],regret=Math.max(z.utility[2],z.utility[5])-utility;
+   m.regretUtilitySeconds+=regret;m.badIntervals+=Number(utility<40);m.suboptimalIntervals+=Number(regret>=20);
+  }
+  return sameFields(m,x.metrics);
+ }
+ check("P2511 independent forecast detail reductions",r.forecasts.every(x=>forecastReduction(x,ss.find(s=>s.name===x.scenario))));
+ check("P2511 independent policy detail reductions",r.policies.every(x=>policyReduction(x,ss.find(s=>s.name===x.scenario))));
  check("forecast denominator and confusion conservation",r.forecasts.every(x=>[x.lastValue,x.trend,x.pairedBaseline].every(m=>m.issued+m.abstained===x.opportunities&&m.issued===m.scored+m.censored&&m.tp+m.fp+m.tn+m.fn===m.scored)&&x.trend.scored===x.pairedBaseline.scored));
  check("forecast no action or authority",r.forecasts.every(x=>!x.action&&!x.authority&&x.records.every(y=>!y.action&&!y.authority)));
  check("policy conservation and no actions",r.policies.every(x=>{const m=x.metrics;return !x.action&&!x.authority&&m.steps===m.abstain+m.hold+m.recommend&&m.recommend===m.accepted+m.refused&&x.rows.every(y=>!y.decision.action&&!y.decision.authority&&(y.before!==y.band)===(y.outcome==="modeled_accept"))}));
@@ -46,6 +105,6 @@ function checks(emit){
  emit("P23 VETO CONTROL "+JSON.stringify({reference:ref.metrics,variant:veto.metrics}));
  return {n,r};
 }
-const {n,r}=checks(console.log);if(n!==29)throw Error('count '+n);
+const {n,r}=checks(console.log);if(n!==33)throw Error('count '+n);
 for(const {records,...x} of r.forecasts)console.log('P23 FORECAST '+JSON.stringify(x));
 for(const {rows,...x} of r.policies)console.log('P23 POLICY '+JSON.stringify(x));
