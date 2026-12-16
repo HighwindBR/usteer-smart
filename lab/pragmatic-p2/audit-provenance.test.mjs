@@ -20,4 +20,24 @@ check('P25 study and simulator share fault whitelist and validate finite inputs'
 check('P25 fixed study validates all latent truth before any scoring',()=>{for(const truth of [{2:-80},{2:-80,5:null},{2:-80,5:Infinity},{2:-80,5:0},{2:-80,5:-128}]){const s=scenario([step(),step({truth})]);assert.throws(()=>forecastStudy(s),/truth/)}assert.throws(()=>forecastStudy(scenario([step(),step({externalBand:5})])),/fixed association/)});
 check('P25 fixed study retains censoring and latent truth when future proxy absent',()=>{const s=scenario(Array.from({length:7},(_,i)=>step({proxy:{2:-70-i,5:i===6?null:-65+i},truth:{2:-70-i,5:-65+i}})));const r=forecastStudy(s);assert.equal(r.trend.scored,1);assert.equal(r.trend.currentAE,0);assert.equal(r.trend.targetAE,0);assert.equal(r.records[6].baseline,null);assert.equal(r.lastValue.issued,r.lastValue.scored+r.lastValue.censored);const z=forecastStudy({...s,steps:s.steps.map((x,i)=>i===6?{...x,truth:{2:-100,5:-100}}:x)});assert.deepEqual(z.records,r.records);assert.notDeepEqual(z.trend,r.trend)});
 check('P25 fixed study generation repair remains invalid',()=>{const s=scenario([step(),step({restart:true,observation:{sampleTick:0,pairSession:2,complete:true}}),step()]);const r=forecastStudy(s);assert.equal(r.records[1].baseline,null);assert.equal(r.records[2].baseline.current,-80);assert.equal(r.action,false);assert.equal(r.authority,false)});
-assert.equal(n,12);
+check('P2510 direct factory cannot consume same sample after any generation transition',()=>{
+ const transitions=[{session:2,pairSession:2},{context:2,pairContext:2},{epoch:2,pairEpoch:2},{epoch:2,pairEpoch:2,band:5,pairBand:5},{session:2,pairSession:2,context:2,pairContext:2,epoch:2,pairEpoch:2,band:5,pairBand:5}];
+ for(const e of transitions)for(const policy of ['hold','threshold','margin','persistence','smart']){
+  const p=decideFactory(policy),a=p.decide(o(0));assert.notEqual(a.kind,'abstain');if(a.kind==='recommend')p.feedback(0,a.target,true);
+  assert.equal(p.decide(o(1,{...e,sampleTick:0})).reason,'missing_stale_repeated_or_noncomparable');
+  assert.notEqual(p.decide(o(2,{...e,sampleTick:1})).kind,'abstain');
+ }
+});
+check('P2510 old unconsumed index cannot cross a proven generation boundary',()=>{
+ for(const e of [{session:2,pairSession:2},{context:2,pairContext:2},{epoch:2,pairEpoch:2,band:5,pairBand:5}]){
+  const p=decideFactory('threshold');assert.equal(p.decide(o(0,{complete:false})).kind,'abstain');
+  assert.equal(p.decide(o(1,{...e,sampleTick:0})).kind,'abstain');
+  const fresh=p.decide(o(2,{...e,sampleTick:1}));assert.equal(fresh.kind,'recommend');p.feedback(2,fresh.target,false);
+  assert.equal(p.decide(o(3,{...e,sampleTick:1})).kind,'abstain');
+ }
+});
+check('P2510 unseen delayed sample in same generation and first fresh sample remain valid',()=>{
+ const p=decideFactory('hold');assert.equal(p.decide(o(0,{complete:false})).kind,'abstain');assert.equal(p.decide(o(1,{sampleTick:0})).kind,'hold');assert.equal(p.decide(o(2,{session:2,pairSession:2})).kind,'hold');
+ const gap=decideFactory('hold');assert.equal(gap.decide(o(0)).kind,'hold');assert.equal(gap.decide(o(2,{epoch:2,pairEpoch:2,sampleTick:1})).kind,'hold');
+});
+assert.equal(n,15);

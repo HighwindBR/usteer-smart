@@ -12,7 +12,7 @@ function configFor(name,c){
 function decideFactory(name,config){
  const cfg=configFor(name,config);
  if(!policies.includes(name))throw Error("policy");
- let session=null,context=null,epoch=null,lastBand=null,lastTick=-1,lastSample=-1,streak=0,lastQualified=-1,until=-1,client=null,pending=null;
+ let session=null,context=null,epoch=null,lastBand=null,lastTick=-1,lastSample=-1,generationLastTick=-1,generationFloor=0,streak=0,lastQualified=-1,until=-1,client=null,pending=null;
  const output=(kind,reason,target=null)=>({kind,reason,target,action:false,authority:false});
  const clear=()=>{streak=0;lastQualified=-1};
  const decide=o=>{
@@ -23,12 +23,15 @@ function decideFactory(name,config){
   if(session!==null&&(o.session<session||(o.session===session&&(o.context<context||o.epoch<epoch)))){clear();pending=null;lastTick=o.tick;return output("abstain","older_provenance")}
   if(session===o.session&&context===o.context&&epoch===o.epoch&&lastBand!==o.band){clear();pending=null;lastTick=o.tick;return output("abstain","band_generation_mismatch")}
   if(o.tick!==lastTick+1||o.band!==lastBand)clear();
+  // Global synthetic tick never restarts. Keep consumed sample high-water mark
+  // separately from policy persistence and from generation boundaries.
+  if(session!==null&&(o.session!==session||o.context!==context||o.epoch!==epoch))generationFloor=generationLastTick+1;
   lastBand=o.band;
-  if(o.session!==session){session=o.session;until=-1;lastSample=-1;clear()}
-  if(o.context!==context||o.epoch!==epoch){context=o.context;epoch=o.epoch;clear();lastSample=-1}
-  lastTick=o.tick;pending=null;
+  if(o.session!==session){session=o.session;until=-1;clear()}
+  if(o.context!==context||o.epoch!==epoch){context=o.context;epoch=o.epoch;clear()}
+  generationLastTick=o.tick;lastTick=o.tick;pending=null;
   if(o.externalChange===true&&name==="smart")until=Math.max(until,o.tick+cfg.cooldown);
-  if(!validPair(o,1)||o.sampleTick<=lastSample){clear();return output("abstain","missing_stale_repeated_or_noncomparable")}
+  if(!validPair(o,1)||o.sampleTick<=lastSample||o.sampleTick<generationFloor){clear();return output("abstain","missing_stale_repeated_or_noncomparable")}
   lastSample=o.sampleTick;
   const gain=o.target-o.current,qualified=name==="threshold"?o.current<=-70&&o.target>=-67&&gain>0:o.target>=-67&&gain>=(name==="smart"?cfg.margin:8);
   if(name==="hold"){clear();return output("hold","reference_hold")}
