@@ -35,47 +35,66 @@ function stability(s){
  const c=s.coverage;
  if(!keys(c,['usableReads','spanMs','capacityLimited','breakReason','windowDiscardedFrames','windowBoundary'])||!int(c.usableReads,0,256)||!nullOr(c.spanMs,x=>int(x,0,60000))||!bool(c.capacityLimited)||!int(c.windowDiscardedFrames,0,255)||!one(c.windowBoundary,['input_start','bounded_suffix'])||!one(c.breakReason,['invalid_input','start_of_window','invalid_frame','segment_changed','clock_reversed','invalid_page','association_or_view_unknown','equal_clock_association_conflict','capture_gap','same_band_context_changed','unavailable']))return false;
  if((c.usableReads===0)!==(c.spanMs===null)||c.usableReads+c.windowDiscardedFrames>256||(c.windowDiscardedFrames===0)!==(c.windowBoundary==='input_start'))return false;
- if(s.pattern==='unknown')return s.observedChanges===null;
+ if(c.usableReads===0)return s.pattern==='unknown'&&s.observedChanges===null&&!c.capacityLimited;
+ if(c.spanMs<c.usableReads-1||c.spanMs>Math.min(60000,5000*(c.usableReads-1)))return false;
+ if(c.capacityLimited&&(c.usableReads<33||s.observedChanges!==31))return false;
  return one(s.pattern,['band_roundtrip_observed','no_roundtrip_observed'])&&int(s.observedChanges,0,31)&&s.observedChanges<c.usableReads&&(s.pattern==='band_roundtrip_observed')===(s.observedChanges>=2);
 }
-function observation(o){
- if(!keys(o,['queryScope','coverage','pageView','association','radioIdentity','bandGHz','signal','signalLevel','signalLevelMeaning','stability','alternative','temporal','link','metadata','retention']))return false;
+function observation(o,version){
+ if(!keys(o,['queryScope','coverage','pageView','association','radioIdentity','bandGHz','signal','signalLevel','signalLevelMeaning','stability','alternative','temporal','link','metadata','retention',...(version===3?['measurementConflicts']:[])]))return false;
  const c=o.coverage,t=o.temporal,s=o.signal,a=o.alternative;
  if(!one(o.queryScope,['unfiltered','filtered','unknown'])||!keys(c,['uplink','downlink','requests'])||!Object.values(c).every(x=>one(x,['complete_visible_page','partial_or_filtered','unknown']))||!one(o.pageView,['visible_single_page','partial_or_filtered','unknown']))return false;
  if(!keys(t,['status','associationConflict','signalConflict','alternativeConflict'])||!one(t.status,['no_equal_clock_conflict_observed','equal_clock_conflict'])||![t.associationConflict,t.signalConflict,t.alternativeConflict].every(bool))return false;
- if((t.associationConflict||t.signalConflict||t.alternativeConflict)&&t.status!=='equal_clock_conflict')return false;
+ const anyTie=t.associationConflict||t.signalConflict||t.alternativeConflict||Object.values(c).includes('unknown');
+ if(anyTie!==(t.status==='equal_clock_conflict'))return false;
+ const m=version===3?o.measurementConflicts:{signal:false,alternative:false};
+ if(version===3&&(!keys(m,['scope','signal','alternative'])||m.scope!=='bounded_suffix_usable_measurements_only'||!bool(m.signal)||!bool(m.alternative)))return false;
  if(!one(o.association,['equal_clock_conflict','partial_or_filtered','not_seen_visible_page','unique_visible_page','ambiguous_visible_page'])||!one(o.radioIdentity,['individual_address_format_only','invalid_or_placeholder','unknown'])||!one(o.bandGHz,[null,2.4,5]))return false;
  const unique=o.association==='unique_visible_page',identity=o.radioIdentity==='individual_address_format_only';
+ if(!t.associationConflict&&t.signalConflict&&(!unique||!identity))return false;
+ if(m.signal&&(!unique||!identity||t.signalConflict||t.associationConflict))return false;
+ if(m.alternative&&(!unique||!identity||t.alternativeConflict||t.associationConflict||c.downlink!=='complete_visible_page'))return false;
  if((o.association==='equal_clock_conflict')!==t.associationConflict||(o.pageView==='unknown')!==t.associationConflict||unique!==(o.bandGHz!==null)||unique===(o.radioIdentity==='unknown'))return false;
  if(o.queryScope!=='unfiltered'&&Object.values(c).includes('complete_visible_page'))return false;
  if(!t.associationConflict){
   const complete=c.uplink==='complete_visible_page';
-  if(complete!==(o.pageView==='visible_single_page')||complete===(o.association==='partial_or_filtered'))return false;
+  if(c.uplink==='unknown'||complete!==(o.pageView==='visible_single_page')||complete===(o.association==='partial_or_filtered'))return false;
  }
  if(unique&&(c.uplink!=='complete_visible_page'||o.pageView!=='visible_single_page'||o.queryScope!=='unfiltered'))return false;
  if(!keys(s,['status','value','unit','direction','reason','source','collectionAgeMs','rfAge'])||s.unit!=='dBm'||s.direction!=='client_to_ap'||s.rfAge!=='unknown'||o.signalLevelMeaning!=='illustrative_rssi_only_not_link_health')return false;
  if(s.status==='observed'){
   if(!unique||!identity||t.signalConflict||t.associationConflict||!int(s.value,-127,-1)||!one(s.source,['nl80211_signal_avg','ap_event_signal'])||!nat(s.collectionAgeMs)||s.reason!=='collection_at_page_read'||o.signalLevel!==(s.value<=-75?'low_observed_rssi':s.value>=-60?'higher_observed_rssi':'intermediate_observed_rssi'))return false;
- }else if(s.status!=='unknown'||s.value!==null||s.source!==null||s.collectionAgeMs!==null||o.signalLevel!=='unknown'||!one(s.reason,['no_unique_recent_collection','equal_clock_association_conflict','equal_clock_signal_conflict','radio_identity_unknown','partial_or_filtered','not_seen_visible_page','ambiguous_visible_page']))return false;
+ }else if(s.status!=='unknown'||s.value!==null||s.source!==null||s.collectionAgeMs!==null||o.signalLevel!=='unknown' )return false;
+ const expectedSignal=t.associationConflict?'equal_clock_association_conflict':t.signalConflict?'equal_clock_signal_conflict':!unique?o.association:!identity?'radio_identity_unknown':m.signal?'conflicting_collection_in_window':s.status==='observed'?'collection_at_page_read':'no_unique_recent_collection';
+ if(s.reason!==expectedSignal||m.signal&&s.status!=='unknown')return false;
  if(!keys(a,['status','rcpiDbm','rfAge','direction','reason'])||a.rfAge!=='unknown'||a.direction!=='ap_to_client')return false;
  if(a.status==='recent_unverified_report'){
   if(!unique||!identity||t.associationConflict||t.alternativeConflict||c.downlink!=='complete_visible_page'||!Number.isFinite(a.rcpiDbm)||a.rcpiDbm<=-110||a.rcpiDbm>=0||!Number.isInteger(a.rcpiDbm*2)||a.reason!=='not_current_target_signal')return false;
- }else if(a.status!=='unknown'||a.rcpiDbm!==null||!one(a.reason,['association_or_view_unknown','radio_identity_unknown','downlink_coverage_incomplete','multiple_usable_reports','no_usable_report','equal_clock_association_conflict','equal_clock_alternative_conflict']))return false;
- if(!stability(o.stability)||(!unique&&o.stability.observedChanges!==null)||t.associationConflict&&o.stability.coverage.usableReads!==0)return false;
+ }else if(a.status!=='unknown'||a.rcpiDbm!==null )return false;
+ const expectedAlternative=t.associationConflict?'equal_clock_association_conflict':t.alternativeConflict?'equal_clock_alternative_conflict':!unique?'association_or_view_unknown':!identity?'radio_identity_unknown':c.downlink!=='complete_visible_page'?'downlink_coverage_incomplete':m.alternative?'conflicting_reception_in_window':a.status==='recent_unverified_report'?'not_current_target_signal':null;
+ if(expectedAlternative!==null?a.reason!==expectedAlternative:!one(a.reason,['multiple_usable_reports','no_usable_report']))return false;
+ if(m.alternative&&a.status!=='unknown')return false;
+ if(!stability(o.stability)||unique!==(o.stability.coverage.usableReads>0))return false;
+ if(t.associationConflict&&o.stability.coverage.breakReason!=='equal_clock_association_conflict')return false;
+ if(!unique&&!t.associationConflict&&o.stability.coverage.breakReason!=='association_or_view_unknown')return false;
  const l=o.link,r=o.retention;
  return keys(l,['txPhy','rxPhy','retries'])&&unknownLink(l.txPhy,'Mbit/s','ap_to_client')&&unknownLink(l.rxPhy,'Mbit/s','client_to_ap')&&unknownLink(l.retries,'driver_counter_delta','ap_to_client')&&metadata(o.metadata)&&keys(r,['inputFramesMax','windowMs','storage','identity','continuity'])&&r.inputFramesMax===256&&r.windowMs===60000&&r.storage==='none'&&r.identity==='caller_local_only'&&r.continuity==='not_proven';
 }
-function validateOutputV2(x){
- if(!keys(x,['contract','version','scope','action','authority','operationalStatus','strictAuthority','kind','origin','timeReference','sourceAssurance','binding','limitations','inputStatus','inputReason','observation','prediction'])||x.contract!=='pragmatic_observer_output_v2'||x.version!==2||x.scope!=='offline_lab'||x.action!==false||x.authority!==false||x.operationalStatus!=='not_qualified'||x.strictAuthority!=='WAIT_AUTHORITY'||x.sourceAssurance!=='caller_declared_not_attested'||!one(x.kind,['historical_description','synthetic_forecast'])||!one(x.inputStatus,['parsed_projection','unavailable_or_invalid']))return false;
+function validateOutput(x,version){
+ if(!keys(x,['contract','version','scope','action','authority','operationalStatus','strictAuthority','kind','origin','timeReference','sourceAssurance','binding','limitations','inputStatus','inputReason','observation','prediction'])||x.contract!==('pragmatic_observer_output_v'+version)||x.version!==version||x.scope!=='offline_lab'||x.action!==false||x.authority!==false||x.operationalStatus!=='not_qualified'||x.strictAuthority!=='WAIT_AUTHORITY'||x.sourceAssurance!=='caller_declared_not_attested'||!one(x.kind,['historical_description','synthetic_forecast'])||!one(x.inputStatus,['parsed_projection','unavailable_or_invalid']))return false;
  const h=x.kind==='historical_description',valid=x.inputStatus==='parsed_projection';
  if(x.origin!==(h?'unattested_capture':'declared_synthetic_experiment')||x.timeReference!==(h?'capture_read_not_now':'synthetic_tick')||x.binding!==(h?'caller_local_request_only':'none')||!sameList(x.limitations,h?historicalLimits:syntheticLimits)||!pred(x.prediction,h,valid))return false;
  if(!valid)return x.observation===null&&(h?one(x.inputReason,['invalid_or_missing_input','invalid_station_identity','invalid_or_missing_frame','invalid_or_conflicting_page']):x.inputReason===x.prediction.reason);
- return h?x.inputReason==='validated_visible_page_not_live'&&observation(x.observation):x.inputReason==='synthetic_only'&&x.observation===null;
+ return h?x.inputReason==='validated_visible_page_not_live'&&observation(x.observation,version):x.inputReason==='synthetic_only'&&x.observation===null;
 }
-function readOutputV2(x){
- if(!validateOutputV2(x))throw new TypeError('unsupported or inconsistent pragmatic_observer_output_v2');
+const validateOutputV2=x=>validateOutput(x,2);
+const validateOutputV3=x=>validateOutput(x,3);
+function readOutput(x,version){
+ if(!validateOutput(x,version))throw new TypeError('unsupported or inconsistent pragmatic_observer_output_v'+version);
  // Local consumer gets an isolated immutable parsed projection, not caller-owned data.
  const freeze=v=>{if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v)}return v};
  return freeze(structuredClone(x));
 }
-export {validateOutputV2,readOutputV2};
+const readOutputV2=x=>readOutput(x,2);
+const readOutputV3=x=>readOutput(x,3);
+export {validateOutputV2,readOutputV2,validateOutputV3,readOutputV3};

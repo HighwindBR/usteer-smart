@@ -11,3 +11,7 @@ Status: candidate for integrated and independent review; direct per-device Dashb
 - Contract tests exercise full explicit golden signal and synthetic prediction subobjects, scope, partial/empty, invalid, placeholder, ambiguity, tie symmetry, false/null/zero, metadata exact size, version rejection, impossible combinations and immutable read. Not yet an independent consumer implementation or UI validation.
 
 Planning-only Dashboard: isolated read-only historical display from curated fixtures, explicit non-live labels, separate synthetic experiment screen and separate metadata. No device binding, polling, RPC, network transport, direct production integration or active steering. Independent re-audit and separate operational gates still required.
+
+## Residual audit disposition
+
+The independent re-audit of 4119d57 rejected the original semantic-coherence guarantee. Historical exact V2 remains available at that SHA. The residual lab implementation now strengthens validation and rejects unrepresentable persistent measurement conflicts as unavailable; see the explicitly versioned V3 for granular representation. Neither version is qualified for direct per-device integration. No implicit migration.
