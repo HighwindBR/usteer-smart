@@ -51,3 +51,4 @@ jobs:
           node lab/pragmatic-p2/audit-provenance.test.mjs
           node lab/pragmatic-p2/observer-evidence.test.mjs "$log"
           python3 lab/pragmatic-p2/audit-mutations.py "$log"
+          node lab/pragmatic-p2/observer-output-v2.test.mjs
