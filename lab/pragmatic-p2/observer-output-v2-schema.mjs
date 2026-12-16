@@ -24,7 +24,7 @@ const unknownLink=(x,unit,direction)=>keys(x,['status','value','reason','rfAge',
 function metadata(m){
  if(!keys(m,['relation','collectionAge','roster','channels','capabilities','capabilityStatus','timeReference'])||m.relation!=='separate_non_atomic_observation'||m.collectionAge!=='unknown'||m.timeReference!=='separate_read_not_joined'||!one(m.roster,['unknown','match_observed','mismatch_observed'])||!Array.isArray(m.channels)||m.channels.length>16)return false;
  if(!m.channels.every(x=>keys(x,['frequencyMHz','identityValid','legacyLoad','legacyNoiseDbm','collectionAge','validity','validatedOccupationPercent'])&&frequency(x.frequencyMHz)&&bool(x.identityValid)&&nullOr(x.legacyLoad,v=>int(v,0,100))&&nullOr(x.legacyNoiseDbm,v=>int(v,-127,-1))&&x.collectionAge==='unknown'&&x.validity==='legacy_unverified'&&x.validatedOccupationPercent===null))return false;
- if(m.roster!=='unknown'&&(!m.channels.length||m.channels.some(x=>!x.identityValid)))return false;
+ if(m.roster==='match_observed'&&!m.channels.length||m.roster!=='unknown'&&m.channels.some(x=>!x.identityValid))return false;
  const c=m.capabilities;
  if(c===null)return one(m.capabilityStatus,['not_provided','absent_invalid_or_ambiguous']);
  if(m.capabilityStatus!=='single_declared_key'||!keys(c,['btm','linkMeasurement','mbo','beaconModes','btmResponse'])||![c.btm,c.linkMeasurement,c.mbo].every(x=>nullOr(x,bool))||!nullOr(c.beaconModes,v=>Array.isArray(v)&&v.length<=3&&new Set(v).size===v.length&&v.every(x=>one(x,['PASSIVE','ACTIVE','TABLE']))))return false;
@@ -47,8 +47,12 @@ function observation(o){
  if(!one(o.association,['equal_clock_conflict','partial_or_filtered','not_seen_visible_page','unique_visible_page','ambiguous_visible_page'])||!one(o.radioIdentity,['individual_address_format_only','invalid_or_placeholder','unknown'])||!one(o.bandGHz,[null,2.4,5]))return false;
  const unique=o.association==='unique_visible_page',identity=o.radioIdentity==='individual_address_format_only';
  if((o.association==='equal_clock_conflict')!==t.associationConflict||(o.pageView==='unknown')!==t.associationConflict||unique!==(o.bandGHz!==null)||unique===(o.radioIdentity==='unknown'))return false;
+ if(o.queryScope!=='unfiltered'&&Object.values(c).includes('complete_visible_page'))return false;
+ if(!t.associationConflict){
+  const complete=c.uplink==='complete_visible_page';
+  if(complete!==(o.pageView==='visible_single_page')||complete===(o.association==='partial_or_filtered'))return false;
+ }
  if(unique&&(c.uplink!=='complete_visible_page'||o.pageView!=='visible_single_page'||o.queryScope!=='unfiltered'))return false;
- if(o.association==='partial_or_filtered'&&c.uplink==='complete_visible_page')return false;
  if(!keys(s,['status','value','unit','direction','reason','source','collectionAgeMs','rfAge'])||s.unit!=='dBm'||s.direction!=='client_to_ap'||s.rfAge!=='unknown'||o.signalLevelMeaning!=='illustrative_rssi_only_not_link_health')return false;
  if(s.status==='observed'){
   if(!unique||!identity||t.signalConflict||t.associationConflict||!int(s.value,-127,-1)||!one(s.source,['nl80211_signal_avg','ap_event_signal'])||!nat(s.collectionAgeMs)||s.reason!=='collection_at_page_read'||o.signalLevel!==(s.value<=-75?'low_observed_rssi':s.value>=-60?'higher_observed_rssi':'intermediate_observed_rssi'))return false;
@@ -57,7 +61,7 @@ function observation(o){
  if(a.status==='recent_unverified_report'){
   if(!unique||!identity||t.associationConflict||t.alternativeConflict||c.downlink!=='complete_visible_page'||!Number.isFinite(a.rcpiDbm)||a.rcpiDbm<=-110||a.rcpiDbm>=0||!Number.isInteger(a.rcpiDbm*2)||a.reason!=='not_current_target_signal')return false;
  }else if(a.status!=='unknown'||a.rcpiDbm!==null||!one(a.reason,['association_or_view_unknown','radio_identity_unknown','downlink_coverage_incomplete','multiple_usable_reports','no_usable_report','equal_clock_association_conflict','equal_clock_alternative_conflict']))return false;
- if(!stability(o.stability)||(!unique&&o.stability.observedChanges!==null))return false;
+ if(!stability(o.stability)||(!unique&&o.stability.observedChanges!==null)||t.associationConflict&&o.stability.coverage.usableReads!==0)return false;
  const l=o.link,r=o.retention;
  return keys(l,['txPhy','rxPhy','retries'])&&unknownLink(l.txPhy,'Mbit/s','ap_to_client')&&unknownLink(l.rxPhy,'Mbit/s','client_to_ap')&&unknownLink(l.retries,'driver_counter_delta','ap_to_client')&&metadata(o.metadata)&&keys(r,['inputFramesMax','windowMs','storage','identity','continuity'])&&r.inputFramesMax===256&&r.windowMs===60000&&r.storage==='none'&&r.identity==='caller_local_only'&&r.continuity==='not_proven';
 }

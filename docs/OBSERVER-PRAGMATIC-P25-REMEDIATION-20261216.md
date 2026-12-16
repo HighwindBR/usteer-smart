@@ -30,3 +30,6 @@ P2.5.3 corrected CI 49875731457/job 153697697678: 265 Z PASS +19 P0, all 1267 hi
 
 ## P2.5.5 candidate
 P2.5.4 CI 49876153356/job 153699195570 and 49876153303/job 153699196371 SUCCESS; P2 285 Z PASS +19 P0; twelve effective mutants killed, original redundant M9 replayed as equivalence control for tested paths; positive controls before and after. Add explicit v2 projection and closed executable schema, immutable reader, historical/synthetic separation, independent coverage, identity/scope and tie states, invalid input suppression, actual GHz units, distinct proxy names and null decision target. V1 remains transitional; audit original preserved by SHA. See OBSERVER-PRAGMATIC-OUTPUT-V2.md. Integrated review and P2.5.6 independent re-audit pending.
+
+### Integrated review follow-up
+First v2 CI 49876791759/job 153701444274 SUCCESS (298 Z PASS +19 P0). Review found the reader would reject a valid empty observed roster against nonempty expected roster, which is a mismatch, not an invalid page. Correct this distinct empty state; additionally enforce declared scope and coverage coherence even without an associated client. Add all historical serializer pages across the three declared query scopes, empty-roster and contradictory partial/absent regression checks. No predictor, runtime or evidence-manifest edits. Keep independent review gate open.
