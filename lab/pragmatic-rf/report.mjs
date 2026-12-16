@@ -15,7 +15,7 @@ function resolveTies(window,id,a,current){
   const links=(c?.links??[]).map(u=>JSON.stringify([u.bssid,u.freq,u.context,u.epoch])).sort();
   const u=c?.association==="unique_in_visible_page"&&c.links.length===1?c.links[0]:null;
   const sig=u&&individualAddress(u.bssid)?u.signal:null;
-  const reports=x.valid?x.reports.filter(y=>y.id===id).map(y=>JSON.stringify([y.receiver,y.target,y.source,y.rcpiRaw,y.rsniRaw,y.targetEvidence,y.targetDbm])).sort():[];
+  const reports=x.valid?x.reports.filter(y=>y.id===id).map(y=>JSON.stringify([y.receiver,y.target,y.source,y.receivedMs,y.receiverContext,y.receiverEpoch,y.receiverFreq,y.targetContext,y.targetFreq,y.rcpiRaw,y.rsniRaw,y.targetEvidence,y.targetDbm])).sort():[];
   return {association:JSON.stringify([x.valid,x.view,c?.association??null,links]),signal:JSON.stringify(sig),alternative:JSON.stringify([x.coverage?.downlink??"unknown",reports])};
  };
  const keys=views.map(signature),diff=k=>new Set(keys.map(x=>x[k])).size>1;
@@ -33,6 +33,30 @@ function resolveTies(window,id,a,current){
  return temporal;
 }
 
+// Only comparable, individually bound, usable measurements can supply a value.
+// Read age is deliberately excluded from identity. Conflicts are retained only
+// in the caller's bounded suffix, never persisted or carried across segments.
+function measurementConflicts(window,id,a,current){
+ const signals=new Map(),beacons=new Map();
+ const add=(map,key,value)=>{if(!map.has(key))map.set(key,new Set());map.get(key).add(value)};
+ const ukey=u=>JSON.stringify([u.id,u.bssid,u.freq,u.context,u.epoch,u.signal.source,u.signal.collectedMs]);
+ const bkey=b=>JSON.stringify([b.id,b.receiver,b.target,b.source,b.receiverContext,b.receiverEpoch,b.receiverFreq,b.receivedMs]);
+ const bvalue=b=>JSON.stringify([b.targetContext,b.targetFreq,b.rcpiRaw,b.rsniRaw]);
+ const unique=x=>{const c=x?.valid?x.clients.find(y=>y.id===id):null;return c?.association==="unique_in_visible_page"&&c.links[0].identityValid?c.links[0]:null};
+ for(const f of window){
+  if(!f.query)continue;
+  const x=adaptPage(f.page,f.query),u=unique(x);
+  if(u?.signal)add(signals,ukey(u),u.signal.dbm);
+  for(const b of x.reports)if(b.id===id&&b.targetEvidence==="recent_report_unverified")add(beacons,bkey(b),bvalue(b));
+ }
+ const u=unique(a);
+ const signal=current.signal.status==="observed"&&!!u?.signal&&(signals.get(ukey(u))?.size??0)>1;
+ const alternative=current.alternative.status==="recent_unverified_report"&&a.reports.some(b=>b.id===id&&b.targetEvidence==="recent_report_unverified"&&(beacons.get(bkey(b))?.size??0)>1);
+ if(signal)current.signal={status:"unknown",value:null,reason:"conflicting_collection_in_window",unit:"dBm",direction:"client_to_ap"};
+ if(alternative)current.alternative={...current.alternative,status:"unknown",rcpiDbm:null,reason:"conflicting_reception_in_window"};
+ return {signal,alternative};
+}
+
 function report(frames,id,metadata=null){
  const validId=individualAddress(id);
  id=validId?id.toLowerCase():null;
@@ -43,6 +67,7 @@ function report(frames,id,metadata=null){
  const history=validId&&last&&a?.valid?track(window,id):null;
  const current=describe(a,id,history);
  current.temporal=resolveTies(window,id,a,current);
+ current.measurementConflicts=measurementConflicts(window,id,a,current);
  current.stability.coverage.windowDiscardedFrames=Array.isArray(frames)&&frames.length<=256?frames.length-window.length:null;
  // A discarded prefix can be a different clock/segment, not a continuous history.
  current.stability.coverage.windowBoundary=window.length===0?"unavailable":frames.length===window.length?"input_start":"bounded_suffix";

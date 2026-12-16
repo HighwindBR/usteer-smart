@@ -54,7 +54,7 @@ function adaptPage(p,q={scope:"unknown"}){
   const bound=whole&&u&&u.bssid===receiver&&u.context===d.receiver_context_at_receive&&u.context===d.receiver_context_current&&u.epoch===d.association_epoch_at_receive&&u.epoch===d.association_epoch_current&&u.freq===d.receiver_freq_at_receive_mhz&&u.freq===d.receiver_freq_current_mhz&&uint(d.target_context_at_receive)&&d.target_context_at_receive>0&&d.target_context_at_receive===d.target_context_current&&d.target_freq_at_receive_mhz===d.target_freq_current_mhz;
   const targetOk=d.source==="beacon_report"&&bssidIdentity(receiver)&&bssidIdentity(target)&&target!==receiver&&band(d.target_freq_current_mhz)!==null&&u&&band(d.target_freq_current_mhz)!==u.band&&d.report_frequency_status==="matches_ap_at_receive"&&d.report_primary_freq_mhz===d.target_freq_current_mhz&&d.metadata_status==="partial_or_present"&&d.report_metadata?.["rep-mode"]===0&&d.report_late===false&&d.report_incapable===false&&d.report_refused===false;
   const usable=Boolean(completeDown&&bssidIdentity(id)&&d.target_freq_mhz===d.target_freq_at_receive_mhz&&reportPrimaryFreq(d.report_metadata)===d.report_primary_freq_mhz&&num&&time&&quality&&bound&&targetOk&&d.possible_repeat===false&&d.possible_repeat_count===0&&d.correlation==="unverified"&&d.correlation_verified===false);
-  reports.push({id,receiver,target,source:d.source,rcpiRaw:uint(d.rcpi_raw)&&d.rcpi_raw<=255?d.rcpi_raw:null,rsniRaw:uint(d.rsni_raw)&&d.rsni_raw<=255?d.rsni_raw:null,quality:d.quality?.status==="reference_candidate"?"reference_candidate":"limited_or_unknown",targetEvidence:usable?"recent_report_unverified":"unknown",targetDbm:usable?(d.rcpi_raw-220)/2:null,rfAge:"unknown"});
+  reports.push({id,receiver,target,source:d.source,receivedMs:uint(d.received_ms)?d.received_ms:null,receiverContext:d.receiver_context_at_receive??null,receiverEpoch:d.association_epoch_at_receive??null,receiverFreq:d.receiver_freq_at_receive_mhz??null,targetContext:d.target_context_at_receive??null,targetFreq:d.target_freq_at_receive_mhz??null,rcpiRaw:uint(d.rcpi_raw)&&d.rcpi_raw<=255?d.rcpi_raw:null,rsniRaw:uint(d.rsni_raw)&&d.rsni_raw<=255?d.rsni_raw:null,quality:d.quality?.status==="reference_candidate"?"reference_candidate":"limited_or_unknown",targetEvidence:usable?"recent_report_unverified":"unknown",targetDbm:usable?(d.rcpi_raw-220)/2:null,rfAge:"unknown"});
  }
  return {valid:true,action:false,authority:false,view:whole?"visible_single_page":"partial_or_filtered",atMs:now,coverage,clients,reports};
 }
@@ -78,27 +78,35 @@ function capabilities(c){
  return {btm:flag("bss-transition-management"),linkMeasurement:flag("link-measurement"),mbo:flag("multi-band-operation"),beaconModes:Array.isArray(modes)&&modes.length<=3&&new Set(modes).size===modes.length&&modes.every(x=>["PASSIVE","ACTIVE","TABLE"].includes(x))?modes.slice():null,btmResponse:b&&uint(b.age)&&b.age>0&&uint(b["status-code"])&&b["status-code"]<=255?{code:b["status-code"],ageAtReadMs:b.age,correlation:"unverified",transfer:"unknown"}:null};
 }
 
+// Resolve an entire equal-clock group before updating history. Invalid members
+// poison that group, not merely the array prefix preceding them.
 function track(frames,id){
  const unavailable={pattern:"unknown",changes:0,history:[],action:false,continuity:"not_proven",coverage:{usableReads:0,spanMs:null,capacityLimited:false,breakReason:"invalid_input"}};
  if(!Array.isArray(frames)||frames.length>256||!bssidIdentity(id))return unavailable;
- id=id.toLowerCase();let segment=null,last=-1,prior=null,history=[],signature=null,usableReads=0,firstRead=null,lastRead=null,capacityLimited=false,breakReason="start_of_window";
- const reset=why=>{prior=null;history=[];signature=null;usableReads=0;firstRead=null;lastRead=null;capacityLimited=false;breakReason=why};
- for(const f of frames){
-  if(!f||typeof f.segment!=="string"||!f.segment||!f.page||!f.query){reset("invalid_frame");segment=null;last=-1;continue}
+ id=id.toLowerCase();let segment=null,last=-1,prior=null,history=[],usableReads=0,firstRead=null,lastRead=null,capacityLimited=false,breakReason="start_of_window";
+ const reset=why=>{prior=null;history=[];usableReads=0;firstRead=null;lastRead=null;capacityLimited=false;breakReason=why};
+ const clock=f=>f&&typeof f.segment==="string"&&f.segment&&uint(f.page?.monotonic_ms);
+ for(let i=0;i<frames.length;){
+  const f=frames[i++];
+  if(!clock(f)){reset("invalid_frame");segment=null;last=-1;continue}
+  const at=f.page.monotonic_ms,group=[f];
+  while(i<frames.length&&clock(frames[i])&&frames[i].segment===f.segment&&frames[i].page.monotonic_ms===at)group.push(frames[i++]);
   if(f.segment!==segment){reset(segment===null?"start_of_window":"segment_changed");segment=f.segment;last=-1}
-  const a=adaptPage(f.page,f.query);
-  if(!a.valid||a.atMs<last){reset(a.valid?"clock_reversed":"invalid_page");last=-1;segment=null;continue}
-  const c=a.clients.find(x=>x.id===id);
-  if(!c||c.association!=="unique_in_visible_page"){reset("association_or_view_unknown");last=a.atMs;continue}
-  const u=c.links[0],key=JSON.stringify([u.bssid,u.freq,u.context,u.epoch]);
-  if(a.atMs===last){if(signature!==key)reset("equal_clock_association_conflict");continue}
-  if(last>=0&&a.atMs-last>5000)reset("capture_gap");
+  if(at<last){reset("clock_reversed");last=-1}
+  const views=group.map(x=>x.query?adaptPage(x.page,x.query):null);
+  if(views.some(x=>!x?.valid)){reset(views.some(x=>x===null)?"invalid_frame":"invalid_page");last=at;continue}
+  const links=views.map(x=>{const c=x.clients.find(y=>y.id===id);return c?.association==="unique_in_visible_page"?c.links[0]:null});
+  const keys=links.map(u=>u?JSON.stringify([u.bssid,u.freq,u.context,u.epoch]):null);
+  if(new Set(keys).size!==1){reset("equal_clock_association_conflict");last=at;continue}
+  const u=links[0];
+  if(!u){reset("association_or_view_unknown");last=at;continue}
+  if(last>=0&&at-last>5000)reset("capture_gap");
   if(prior&&prior.band===u.band&&(prior.bssid!==u.bssid||prior.context!==u.context||prior.epoch!==u.epoch||prior.freq!==u.freq))reset("same_band_context_changed");
-  last=a.atMs;signature=key;usableReads++;firstRead??=a.atMs;lastRead=a.atMs;
-  if(!prior||prior.band!==u.band)history.push({band:u.band,observedAtMs:a.atMs});
-  prior=u;history=history.filter(x=>a.atMs-x.observedAtMs<=60000);
+  last=at;usableReads++;firstRead??=at;lastRead=at;
+  if(!prior||prior.band!==u.band)history.push({band:u.band,observedAtMs:at});
+  prior=u;history=history.filter(x=>at-x.observedAtMs<=60000);
   if(history.length>32){capacityLimited=true;history=history.slice(-32)}
-  if(!history.length)history.push({band:u.band,observedAtMs:a.atMs});
+  if(!history.length)history.push({band:u.band,observedAtMs:at});
  }
  return {pattern:history.length>=3?"band_roundtrip_observed":history.length?"no_roundtrip_observed":"unknown",changes:Math.max(0,history.length-1),history,action:false,continuity:"not_proven",coverage:{usableReads,spanMs:firstRead===null?null:lastRead-firstRead,capacityLimited,breakReason}};
 }

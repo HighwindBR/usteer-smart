@@ -20,6 +20,9 @@ function describeHistoricalV2(input){
  const tied=window.filter(f=>f.page.monotonic_ms===last.page.monotonic_ms);
  if(!a.valid||tied.some(f=>!adaptPage(f.page,f.query).valid))return unavailable(true,'invalid_or_conflicting_page');
  const p=report(input.frames,id,input.metadata??null),c=p.current;
+ // V2 cannot encode a conflict of measurement identity across distinct reads.
+ // Fail closed until the explicitly versioned successor describes that state.
+ if(c.measurementConflicts.signal||c.measurementConflicts.alternative)return unavailable(true,'invalid_or_conflicting_page');
  const scopes=new Set(tied.map(f=>f.query.scope));
  const queryScope=scopes.size===1?last.query.scope:'unknown';
  const coverage={...c.alternative.coverage};
