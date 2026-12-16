@@ -25,7 +25,7 @@ function tests(emit){
  check("oracle utility mutation leaves decision path unchanged",policies.every(p=>JSON.stringify(simulate(s,p).rows)===JSON.stringify(simulate(mut,p).rows)));
  const prefix={...s,steps:s.steps.slice(0,7)},future={...s,steps:s.steps.map((x,i)=>i<7?x:{...x,proxy:{2:-55,5:-90},utility:{2:100,5:0},accept:false})};
  check("future mutation leaves prefix unchanged",policies.every(p=>JSON.stringify(simulate(prefix,p).rows)===JSON.stringify(simulate(future,p).rows.slice(0,7))));
- const o=(tick,extra={})=>({kind:"synthetic_comparable_pair",client:"a",tick,session:1,context:1,epoch:1,band:2,complete:true,ambiguous:false,pairSession:1,pairContext:1,pairEpoch:1,sampleTick:tick,current:-80,target:-58,...extra});
+ const o=(tick,extra={})=>({kind:"synthetic_comparable_pair",client:"a",tick,session:1,context:1,epoch:1,band:2,complete:true,ambiguous:false,pairSession:1,pairContext:1,pairEpoch:1,pairBand:2,sampleTick:tick,current:-80,target:-58,...extra});
  let p=decideFactory("smart");check("persistence first two samples hold",p.decide(o(0)).kind==="hold"&&p.decide(o(1)).kind==="hold");
  check("third sample qualifies",p.decide(o(2)).kind==="recommend");p.feedback(2,5,false);
  check("backoff exact boundary starts new persistence",[3,4,5,6,7,8,9].every(t=>p.decide(o(t)).reason==="cooldown_or_backoff")&&p.decide(o(10)).reason==="persistence_not_met"&&p.decide(o(11)).kind==="hold"&&p.decide(o(12)).kind==="recommend");

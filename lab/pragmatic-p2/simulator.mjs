@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Pure offline synthetic simulator: no RF, production queries or actual action.
 import {forecastFactory,trendVeto} from './trend.mjs';
+import {int,other,validEnvelope,validPair,validateScenario,makeSample,makeObservation} from './synthetic-input.mjs';
 const policies=["hold","threshold","margin","persistence","smart"];
-function validBand(b){return b===2||b===5}
-
-function other(b){return b===2?5:2}
-
-function int(v,min,max){return Number.isInteger(v)&&v>=min&&v<=max}
-
-function proxy(v){return Number.isFinite(v)&&v>=-127&&v<0}
-
 const reference=Object.freeze({margin:8,persistence:3,cooldown:5,backoff:8});
 function configFor(name,c){
  if(c===undefined)return reference;
@@ -19,21 +12,23 @@ function configFor(name,c){
 function decideFactory(name,config){
  const cfg=configFor(name,config);
  if(!policies.includes(name))throw Error("policy");
- let session=null,context=null,epoch=null,lastTick=-1,lastSample=-1,streak=0,lastQualified=-1,until=-1,client=null,pending=null;
+ let session=null,context=null,epoch=null,lastBand=null,lastTick=-1,lastSample=-1,streak=0,lastQualified=-1,until=-1,client=null,pending=null;
  const output=(kind,reason,target=null)=>({kind,reason,target,action:false,authority:false});
  const clear=()=>{streak=0;lastQualified=-1};
  const decide=o=>{
-  if(!o||!int(o.tick,0,119)||typeof o.client!=="string"||!o.client||o.client.length>32||!int(o.session,1,120)||!int(o.context,1,120)||!int(o.epoch,1,240)||!validBand(o.band)){clear();pending=null;return output("abstain","invalid_envelope")}
+  if(!validEnvelope(o)){clear();pending=null;return output("abstain","invalid_envelope")}
   if(client!==null&&client!==o.client){clear();pending=null;return output("abstain","wrong_client")}
   client=o.client;
   if(o.tick<=lastTick){clear();pending=null;return output("abstain","repeated_or_reversed_tick")}
   if(session!==null&&(o.session<session||(o.session===session&&(o.context<context||o.epoch<epoch)))){clear();pending=null;lastTick=o.tick;return output("abstain","older_provenance")}
-  if(o.tick!==lastTick+1)clear();
+  if(session===o.session&&context===o.context&&epoch===o.epoch&&lastBand!==o.band){clear();pending=null;lastTick=o.tick;return output("abstain","band_generation_mismatch")}
+  if(o.tick!==lastTick+1||o.band!==lastBand)clear();
+  lastBand=o.band;
   if(o.session!==session){session=o.session;until=-1;lastSample=-1;clear()}
   if(o.context!==context||o.epoch!==epoch){context=o.context;epoch=o.epoch;clear();lastSample=-1}
   lastTick=o.tick;pending=null;
   if(o.externalChange===true&&name==="smart")until=Math.max(until,o.tick+cfg.cooldown);
-  if(o.kind!=="synthetic_comparable_pair"||o.complete!==true||o.ambiguous!==false||o.pairSession!==session||o.pairContext!==context||o.pairEpoch!==epoch||!int(o.sampleTick,0,o.tick)||o.tick-o.sampleTick>1||o.sampleTick<=lastSample||!proxy(o.current)||!proxy(o.target)){clear();return output("abstain","missing_stale_repeated_or_noncomparable")}
+  if(!validPair(o,1)||o.sampleTick<=lastSample){clear();return output("abstain","missing_stale_repeated_or_noncomparable")}
   lastSample=o.sampleTick;
   const gain=o.target-o.current,qualified=name==="threshold"?o.current<=-70&&o.target>=-67&&gain>0:o.target>=-67&&gain>=(name==="smart"?cfg.margin:8);
   if(name==="hold"){clear();return output("hold","reference_hold")}
@@ -53,15 +48,6 @@ function decideFactory(name,config){
  return {decide,feedback,discard};
 }
 
-const faultKeys=new Set(["kind","complete","ambiguous","sampleTick","pairSession","pairContext","pairEpoch"]);
-function validateScenario(s){
- if(!s||typeof s.name!=="string"||!validBand(s.initialBand)||!Array.isArray(s.steps)||s.steps.length<1||s.steps.length>120)throw Error("scenario shape");
- for(const x of s.steps){
-  if(x?.observation!==undefined&&(!x.observation||typeof x.observation!=="object"||Array.isArray(x.observation)||Object.keys(x.observation).some(k=>!faultKeys.has(k))))throw Error("observation fault shape");
-  if(!x||!x.proxy||!x.utility||![2,5].every(b=>(x.proxy[b]===null||proxy(x.proxy[b]))&&int(x.utility[b],0,100))||typeof x.accept!=="boolean"||(x.externalBand!==undefined&&!validBand(x.externalBand)))throw Error("scenario value");
- }
-}
-
 function simulate(s,name,config,variant){
  if(variant!==undefined&&(variant!=="trend_veto"||name!=="smart"))throw Error('variant');
  const forecast=variant===undefined?null:forecastFactory();
@@ -73,12 +59,8 @@ function simulate(s,name,config,variant){
   if(x.contextChange===true){context++;epoch++;lastSwitch=null}
   if(x.externalBand!==undefined&&x.externalBand!==band){band=x.externalBand;epoch++;externalChange=true;m.externalMoves++;lastSwitch=null}
   const before=band,alt=other(band),adv=x.utility[alt]-x.utility[band];
-  const fresh={pairSession:session,pairContext:context,pairEpoch:epoch,current:x.proxy[band],target:x.proxy[alt]};
-  samples.push(fresh);
-  const sampleTick=x.observation?.sampleTick??tick;
-  const sample=int(sampleTick,0,tick)?samples[sampleTick]:null;
-  // Delayed observations retain their original generation context and values.
-  const o={kind:"synthetic_comparable_pair",client:"synthetic_local_client",tick,session,context,epoch,band,externalChange,complete:true,ambiguous:false,...sample,sampleTick,...x.observation};
+  samples.push(makeSample(x,{session,context,epoch,band}));
+  const o=makeObservation(samples,x.observation,{client:"synthetic_local_client",tick,session,context,epoch,band,externalChange});
   const prediction=forecast?forecast(o):null;
   let d=p.decide(o);
   if(forecast&&d.kind==='recommend'&&trendVeto(prediction)){p.discard(tick,d.target);d={kind:'hold',reason:'forecast_veto',target:null,action:false,authority:false};m.vetoes=(m.vetoes??0)+1}

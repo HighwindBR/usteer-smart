@@ -19,7 +19,7 @@ function checks(emit){
  check("trend policy oracle metamorphic",ss.every(s=>eq(simulate(s,"smart",undefined,"trend_veto").rows,simulate({...s,steps:s.steps.map(x=>({...x,utility:{2:x.utility[5],5:x.utility[2]}}))},"smart",undefined,"trend_veto").rows)));
  check("trend policy future metamorphic",ss.every(s=>eq(simulate({...s,steps:s.steps.slice(0,24)},"smart",undefined,"trend_veto").rows,simulate({...s,steps:s.steps.map((x,i)=>i<24?x:{...x,proxy:{2:-50,5:-90},utility:{2:100,5:0},accept:false})},"smart",undefined,"trend_veto").rows.slice(0,24))));
  check("veto count and no feedback/transfer",r.policies.filter(x=>x.policy==="trend_veto").every(x=>x.metrics.vetoes===x.rows.filter(y=>y.decision.reason==="forecast_veto").length&&x.rows.filter(y=>y.decision.reason==="forecast_veto").every(y=>y.outcome==="none"&&y.before===y.band)));
- const o=(tick,extra={})=>({kind:"synthetic_comparable_pair",client:"a",tick,session:1,context:1,epoch:1,band:2,complete:true,ambiguous:false,pairSession:1,pairContext:1,pairEpoch:1,sampleTick:tick,current:-70-tick,target:-65+tick,...extra});
+ const o=(tick,extra={})=>({kind:"synthetic_comparable_pair",client:"a",tick,session:1,context:1,epoch:1,band:2,complete:true,ambiguous:false,pairSession:1,pairContext:1,pairEpoch:1,pairBand:2,sampleTick:tick,current:-70-tick,target:-65+tick,...extra});
  let f=forecastFactory();[0,1,2].forEach(t=>f(o(t)));let x=f(o(3));
  check("exact linear forecast and horizon",x.trend.current===-76&&x.trend.target===-59&&x.horizon===3);
  const fences=[{sampleTick:2},{complete:false},{ambiguous:true},{kind:"p1_uncalibrated"},{pairEpoch:2},{target:null},{client:"b"},{context:2,pairContext:2},{epoch:2,pairEpoch:2},{session:2,pairSession:2},{band:5}];

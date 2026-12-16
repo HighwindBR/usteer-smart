@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import {forecastFactory,positive} from './trend.mjs';
 import {simulate} from './simulator.mjs';
+import {validateScenario,makeSample,makeObservation} from './synthetic-input.mjs';
 function random(seed){let x=seed>>>0;return n=>{x=(Math.imul(x,1664525)+1013904223)>>>0;return (x>>>16)%n}}
 
 function cases(){
@@ -35,19 +36,19 @@ function score(m,p,truth){
 }
 
 function forecastStudy(s){
+ validateScenario(s,{fixedAssociation:true});
  const f=forecastFactory(),lastValue=counters(),trend=counters(),pairedBaseline=counters(),pending=[],records=[];
  let session=1,context=1,epoch=1,band=s.initialBand;const alt=band===2?5:2,samples=[];
  for(let tick=0;tick<s.steps.length;tick++){
-  const x=s.steps[tick];if(x.restart){session++;context=1;epoch=1}if(x.contextChange){context++;epoch++}if(x.externalBand!==undefined&&x.externalBand!==band)throw Error("fixed association study");
+  const x=s.steps[tick];if(x.restart===true){session++;context=1;epoch=1}if(x.contextChange===true){context++;epoch++}
   const key=[session,context,epoch,band].join("/");
   // A horizon outcome is scored at the realized tick, never supplied to f.
   for(const q of pending.filter(q=>q.due===tick)){
    if(q.key!==key){if(q.baseline)lastValue.censored++;if(q.trend){trend.censored++;pairedBaseline.censored++}}
    else{const truth={current:x.truth[band],target:x.truth[alt]};if(q.baseline)score(lastValue,q.baseline,truth);if(q.trend){score(trend,q.trend,truth);score(pairedBaseline,q.baseline,truth)}}
   }
-  const fresh={current:x.proxy[band],target:x.proxy[alt],pairSession:session,pairContext:context,pairEpoch:epoch};samples.push(fresh);
-  const sampleTick=x.observation?.sampleTick??tick,sample=samples[sampleTick];
-  const o={kind:"synthetic_comparable_pair",client:"fixed",tick,band,session,context,epoch,complete:true,ambiguous:false,...sample,sampleTick,...x.observation};
+  samples.push(makeSample(x,{session,context,epoch,band}));
+  const o=makeObservation(samples,x.observation,{client:"fixed",tick,band,session,context,epoch});
   const p=f(o);records.push({tick,...p});
   if(p.baseline)lastValue.issued++;else lastValue.abstained++;
   if(p.trend){trend.issued++;pairedBaseline.issued++}else{trend.abstained++;pairedBaseline.abstained++}

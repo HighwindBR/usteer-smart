@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Synthetic-only causal forecast; no real RF or authority.
-function validInt(v,min,max){return Number.isInteger(v)&&v>=min&&v<=max}
-
-function validProxy(v){return Number.isFinite(v)&&v>=-127&&v<0}
+import {proxy as validProxy,validEnvelope,validPair} from './synthetic-input.mjs';
 
 function forecastFactory(){
  let last=-1,client=null,session=null,context=null,epoch=null,band=null,window=[];
  const out=(reason,baseline=null,trend=null)=>({reason,baseline,trend,horizon:3,action:false,authority:false});
  const clear=()=>{window=[]};
  return o=>{
-  if(!o||!validInt(o.tick,0,119)||typeof o.client!=="string"||!o.client||o.client.length>32||!validInt(o.session,1,120)||!validInt(o.context,1,120)||!validInt(o.epoch,1,240)||![2,5].includes(o.band)){clear();return out("invalid_envelope")}
+  if(!validEnvelope(o)){clear();return out("invalid_envelope")}
   if(client!==null&&o.client!==client){clear();return out("wrong_client")}
   client=o.client;
   if(o.tick<=last){clear();return out("repeated_or_reversed_tick")}
   if(session!==null&&(o.session<session||(o.session===session&&(o.context<context||o.epoch<epoch)))){last=o.tick;clear();return out("older_provenance")}
+  if(session===o.session&&context===o.context&&epoch===o.epoch&&band!==o.band){last=o.tick;clear();return out("band_generation_mismatch")}
   if(o.tick!==last+1||o.session!==session||o.context!==context||o.epoch!==epoch||o.band!==band||o.externalChange===true)clear();
   last=o.tick;session=o.session;context=o.context;epoch=o.epoch;band=o.band;
-  if(o.kind!=="synthetic_comparable_pair"||o.complete!==true||o.ambiguous!==false||o.pairSession!==session||o.pairContext!==context||o.pairEpoch!==epoch||o.sampleTick!==o.tick||!validProxy(o.current)||!validProxy(o.target)){clear();return out("invalid_or_not_fresh_pair")}
+  if(!validPair(o,0)){clear();return out("invalid_or_not_fresh_pair")}
   const baseline={current:o.current,target:o.target};window.push({...baseline});window=window.slice(-4);
   if(window.length!==4)return out("insufficient_consecutive_pairs",baseline);
   const predict=k=>{

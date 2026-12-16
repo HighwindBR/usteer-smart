@@ -48,4 +48,5 @@ jobs:
           node lab/pragmatic-p2/sensitivity.test.mjs | tee -a "$log"
           node lab/pragmatic-p2/trend.test.mjs | tee -a "$log"
           node lab/pragmatic-p2/observer-output.test.mjs
+          node lab/pragmatic-p2/audit-provenance.test.mjs
           node lab/pragmatic-p2/observer-evidence.test.mjs "$log"

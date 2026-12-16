@@ -28,7 +28,7 @@ check('derived positive uplink remains directional and aged at read',signal.obse
 const ser=JSON.stringify(r);
 check('no identity or absolute timestamps in output',![id,'hostapd.synthetic','02:00:00:00:01:01','private-r24-capture','55259','56260'].some(x=>ser.includes(x)));
 check('no global experiment metrics on client projection',!Object.hasOwn(r,'evidence')&&!ser.includes('regretUtilitySeconds'));
-const o=(tick,extra={})=>({kind:'synthetic_comparable_pair',client:'local-secret-client',tick,session:1,context:1,epoch:1,band:2,complete:true,ambiguous:false,pairSession:1,pairContext:1,pairEpoch:1,sampleTick:tick,current:-70-tick,target:-65+tick,...extra});
+const o=(tick,extra={})=>({kind:'synthetic_comparable_pair',client:'local-secret-client',tick,session:1,context:1,epoch:1,band:2,complete:true,ambiguous:false,pairSession:1,pairContext:1,pairEpoch:1,pairBand:2,sampleTick:tick,current:-70-tick,target:-65+tick,...extra});
 const synthetic=observations=>describeSynthetic({kind:'synthetic_forecast_experiment',observations});
 const x=synthetic([0,1,2,3].map(t=>o(t)));
 check('synthetic forecast is explicitly separate',safe(x)&&x.kind==='synthetic_forecast'&&x.observation===null&&x.timeReference==='synthetic_tick'&&x.prediction.unit==='synthetic_proxy_dB');
