@@ -59,16 +59,20 @@ function survey(p,c,now){
  const raw={};for(const k of ["TIME","TIME_BUSY","TIME_TX","TIME_RX"]){const v=u64(a[k]);raw[k]=v===null?unknown("absent_or_invalid","ms","channel"):metric(v.toString(),"ms","channel",src,age);}
  let reason=pairReason(p,c,"survey",now);
  if(!reason&&(p.attrs.IN_USE!==true||a.IN_USE!==true))reason="channel_not_confirmed_in_use";
+ // Only a caller-declared common-origin synthetic counter model permits a ratio.
+ // Real driver origin and continuity are not established by decoded values.
+ if(!reason&&(p.counterBasis!=="synthetic_common_origin"||c.counterBasis!=="synthetic_common_origin"))reason="counter_basis_unqualified";
  const dt=k=>{const x=u64(p?.attrs?.[k]),y=u64(a[k]);return x===null||y===null||y<x?null:y-x};
  const total=reason?null:dt("TIME"),busy=reason?null:dt("TIME_BUSY");
  if(!reason&&(total===null||busy===null))reason="absent_invalid_reset_or_wrap";
  if(!reason&&total===0n)reason="zero_active_delta";
  if(!reason&&busy>total)reason="busy_exceeds_active";
+ if(!reason&&[p.attrs,a].some(z=>u64(z.TIME_BUSY)>u64(z.TIME)))reason="busy_absolute_exceeds_active";
  if(!reason&&total>BigInt(c.collectedMs-p.collectedMs+1000))reason="active_delta_exceeds_collection_interval_tolerance";
  const pct=(x)=>Number(x*10000n/total)/100;
  const occupation=reason?unknown(reason,"percent","channel"):metric(pct(busy),"percent","channel",src,age,"busy_delta_over_active_delta");
- const component=k=>{if(reason)return unknown(reason,"percent","channel");const d=dt(k);return d===null||d>total?unknown("absent_invalid_or_inconsistent_delta","percent","channel"):metric(pct(d),"percent","channel",src,age,"component_delta_over_active_delta");};
- return {frequencyMHz:valid?c.frequency:null,noise,raw,occupation,tx:component("TIME_TX"),rx:component("TIME_RX"),intervalMs:reason?null:c.collectedMs-p.collectedMs,interference:unknown("busy_time_not_interference_attribution","percent","channel"),action:false,authority:false};
+ const component=k=>{if(reason)return unknown(reason,"percent","channel");const d=dt(k);return d===null||d>total||[p.attrs,a].some(z=>u64(z[k])>u64(z.TIME))?unknown("absent_invalid_or_inconsistent_delta","percent","channel"):metric(pct(d),"percent","channel",src,age,"component_delta_over_active_delta");};
+ return {frequencyMHz:valid?c.frequency:null,counterBasis:valid&&c.counterBasis==="synthetic_common_origin"?"caller_declared_synthetic_common_origin":"unqualified",noise,raw,occupation,tx:component("TIME_TX"),rx:component("TIME_RX"),intervalMs:reason?null:c.collectedMs-p.collectedMs,interference:unknown("busy_time_not_interference_attribution","percent","channel"),action:false,authority:false};
 }
 
 function describe(adapterResult,clientId,history){
@@ -82,7 +86,7 @@ function describe(adapterResult,clientId,history){
  const alternativeReason=!u?"association_or_view_unknown":!individualAddress(u.bssid)?"radio_identity_unknown":coverage.downlink!=="complete_visible_page"?"downlink_coverage_incomplete":reports.length>1?"multiple_usable_reports":reports.length===1?"not_current_target_signal":"no_usable_report";
  const unique=alternativeReason==="not_current_target_signal";
  // No identifiers, BSSIDs, absolute timestamps, SSID or raw reports in diagnostic export.
- return {bandGHz:u?.band??null,signal,stability:{pattern:history?.pattern==="band_roundtrip_observed"?"band_roundtrip_observed":history?.pattern==="no_roundtrip_observed"?"no_roundtrip_observed":"unknown",observedChanges:["band_roundtrip_observed","no_roundtrip_observed"].includes(history?.pattern)&&safe(history?.changes)&&history.changes<=31?history.changes:null,continuity:"not_proven"},alternative:{status:unique?"recent_unverified_report":"unknown",rcpiDbm:unique?reports[0].targetDbm:null,rfAge:"unknown",direction:"ap_to_client",reason:alternativeReason,coverage:{...coverage}},action:false,authority:false};
+ return {bandGHz:u?.band??null,signal,stability:{pattern:history?.pattern==="band_roundtrip_observed"?"band_roundtrip_observed":history?.pattern==="no_roundtrip_observed"?"no_roundtrip_observed":"unknown",observedChanges:["band_roundtrip_observed","no_roundtrip_observed"].includes(history?.pattern)&&safe(history?.changes)&&history.changes<=31?history.changes:null,continuity:"not_proven",countMeaning:"observed_lower_bound_not_continuous",coverage:history?.coverage?{...history.coverage}:{usableReads:0,spanMs:null,capacityLimited:false,breakReason:"unavailable"}},alternative:{status:unique?"recent_unverified_report":"unknown",rcpiDbm:unique?reports[0].targetDbm:null,rfAge:"unknown",direction:"ap_to_client",reason:alternativeReason,coverage:{...coverage}},action:false,authority:false};
 }
 
 function boundedFrames(frames){

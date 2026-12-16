@@ -3,7 +3,7 @@ import {u64,rate,station,survey,describe,boundedFrames} from './diagnostics.mjs'
 function tests(emit){
  let n=0;const check=(name,v)=>{if(!v)throw Error(name);n++;emit("Z PASS "+name)};
  const ss=(t,attrs,extra={})=>({kind:"station",segment:"s1",stream:"radioA",ifindex:3,frequency:2462,context:1,client:"lab1",epoch:1,counterMode:"non_wed",complete:true,collectedMs:t,attrs,...extra});
- const sv=(t,attrs,extra={})=>({kind:"survey",segment:"s1",stream:"radioA",ifindex:3,frequency:2462,context:1,complete:true,collectedMs:t,attrs,...extra});
+ const sv=(t,attrs,extra={})=>({kind:"survey",counterBasis:"synthetic_common_origin",segment:"s1",stream:"radioA",ifindex:3,frequency:2462,context:1,complete:true,collectedMs:t,attrs,...extra});
  const p=ss(1000,{TX_RETRIES:10,TX_FAILED:11,TX_PACKETS:100,RX_PACKETS:50}),c=ss(2000,{TX_RETRIES:14,TX_FAILED:16,TX_PACKETS:110,RX_PACKETS:60,TX_BITRATE:{BITRATE32:12009},RX_BITRATE:{BITRATE:8667},INACTIVE_TIME:0});
  let s=station(p,c,2100);
  check("directional PHY rates and units",s.txPhy.value===1200.9&&s.rxPhy.value===866.7&&s.txPhy.direction==="ap_to_client"&&s.rxPhy.direction==="client_to_ap");

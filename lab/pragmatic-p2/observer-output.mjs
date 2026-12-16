@@ -14,7 +14,7 @@ function describeHistorical(input){
  const boundary=p?assessP1(p):null;
  return {...base(),kind:'historical_description',inputStatus:accepted&&p.pageView!=='unknown'?'parsed_projection':'unavailable_or_invalid',timeReference:'capture_read_not_now',sourceAssurance:'caller_declared_not_attested',observation:p?{
   pageView:p.pageView,bandGHz:p.current.bandGHz,signal:{...p.current.signal,rfAge:'unknown'},signalLevel:p.current.signalLevel,signalLevelMeaning:p.current.signalLevelMeaning,
-  stability:{...p.current.stability},alternative:{...p.current.alternative},
+  stability:{...p.current.stability},alternative:{...p.current.alternative},temporal:{...p.current.temporal},
   link:p.link,metadata:p.metadata,retention:p.retention
  }:null,prediction:unknownPrediction(boundary?.reason??'invalid_or_missing_input'),limitations:['no_current_rf_age','no_comparable_calibrated_pair','no_atomic_join','no_continuity_proof','no_operational_retention_qualification']};
 }

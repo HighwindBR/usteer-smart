@@ -28,7 +28,7 @@ jobs:
           git merge-base --is-ancestor 23e5a8dce861bea85548c8e678883d1c48078a08 HEAD
           test "$(git rev-parse 23e5a8dce861bea85548c8e678883d1c48078a08^{tree})" = 14138ed213633c3b273d2a33e0d773865d4bc95b
           git diff --exit-code 368f3a2e4755fc94a1fe2d34838ea271af1bc040 HEAD -- observer CMakeLists.txt '*.c' '*.h'
-          git diff --exit-code 23e5a8dce861bea85548c8e678883d1c48078a08 HEAD -- lab/pragmatic-rf ':!lab/pragmatic-rf/adapter.mjs' ':!lab/pragmatic-rf/report.mjs' ':!lab/pragmatic-rf/diagnostics.mjs' ':!lab/pragmatic-rf/diagnostics.test.mjs' ':!lab/pragmatic-rf/audit-identity.test.mjs'
+          git diff --exit-code 23e5a8dce861bea85548c8e678883d1c48078a08 HEAD -- lab/pragmatic-rf ':!lab/pragmatic-rf/adapter.mjs' ':!lab/pragmatic-rf/report.mjs' ':!lab/pragmatic-rf/diagnostics.mjs' ':!lab/pragmatic-rf/diagnostics.test.mjs' ':!lab/pragmatic-rf/audit-identity.test.mjs' ':!lab/pragmatic-rf/audit-temporal.test.mjs'
           node --version
       - name: Retain existing P0 and P1 regression coverage
         run: |
@@ -38,6 +38,7 @@ jobs:
           node lab/pragmatic-rf/diagnostics.test.mjs
           node lab/pragmatic-rf/report.test.mjs
           node lab/pragmatic-rf/audit-identity.test.mjs
+          node lab/pragmatic-rf/audit-temporal.test.mjs
       - name: Compare bounded synthetic counterfactual policies
         run: |
           set -euo pipefail

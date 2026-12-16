@@ -79,25 +79,27 @@ function capabilities(c){
 }
 
 function track(frames,id){
- if(!Array.isArray(frames)||frames.length>256||!bssidIdentity(id))return {pattern:"unknown",changes:0,action:false};
- id=id.toLowerCase();let segment=null,last=-1,prior=null,history=[],signature=null;
- const reset=()=>{prior=null;history=[];signature=null};
+ const unavailable={pattern:"unknown",changes:0,history:[],action:false,continuity:"not_proven",coverage:{usableReads:0,spanMs:null,capacityLimited:false,breakReason:"invalid_input"}};
+ if(!Array.isArray(frames)||frames.length>256||!bssidIdentity(id))return unavailable;
+ id=id.toLowerCase();let segment=null,last=-1,prior=null,history=[],signature=null,usableReads=0,firstRead=null,lastRead=null,capacityLimited=false,breakReason="start_of_window";
+ const reset=why=>{prior=null;history=[];signature=null;usableReads=0;firstRead=null;lastRead=null;capacityLimited=false;breakReason=why};
  for(const f of frames){
-  if(!f||typeof f.segment!=="string"||!f.segment||!f.page||!f.query){reset();segment=null;last=-1;continue}
-  if(f.segment!==segment){reset();segment=f.segment;last=-1}
+  if(!f||typeof f.segment!=="string"||!f.segment||!f.page||!f.query){reset("invalid_frame");segment=null;last=-1;continue}
+  if(f.segment!==segment){reset(segment===null?"start_of_window":"segment_changed");segment=f.segment;last=-1}
   const a=adaptPage(f.page,f.query);
-  if(!a.valid||a.atMs<last){reset();last=-1;segment=null;continue}
+  if(!a.valid||a.atMs<last){reset(a.valid?"clock_reversed":"invalid_page");last=-1;segment=null;continue}
   const c=a.clients.find(x=>x.id===id);
-  if(!c||c.association!=="unique_in_visible_page"){reset();last=a.atMs;continue}
+  if(!c||c.association!=="unique_in_visible_page"){reset("association_or_view_unknown");last=a.atMs;continue}
   const u=c.links[0],key=JSON.stringify([u.bssid,u.freq,u.context,u.epoch]);
-  if(a.atMs===last){if(signature!==key)reset();continue}
-  if(last>=0&&a.atMs-last>5000)reset();
-  if(prior&&prior.band===u.band&&(prior.bssid!==u.bssid||prior.context!==u.context||prior.epoch!==u.epoch||prior.freq!==u.freq))reset();
-  last=a.atMs;signature=key;
+  if(a.atMs===last){if(signature!==key)reset("equal_clock_association_conflict");continue}
+  if(last>=0&&a.atMs-last>5000)reset("capture_gap");
+  if(prior&&prior.band===u.band&&(prior.bssid!==u.bssid||prior.context!==u.context||prior.epoch!==u.epoch||prior.freq!==u.freq))reset("same_band_context_changed");
+  last=a.atMs;signature=key;usableReads++;firstRead??=a.atMs;lastRead=a.atMs;
   if(!prior||prior.band!==u.band)history.push({band:u.band,observedAtMs:a.atMs});
-  prior=u;history=history.filter(x=>a.atMs-x.observedAtMs<=60000).slice(-32);
+  prior=u;history=history.filter(x=>a.atMs-x.observedAtMs<=60000);
+  if(history.length>32){capacityLimited=true;history=history.slice(-32)}
   if(!history.length)history.push({band:u.band,observedAtMs:a.atMs});
  }
- return {pattern:history.length>=3?"band_roundtrip_observed":history.length?"no_roundtrip_observed":"unknown",changes:Math.max(0,history.length-1),history,action:false,continuity:"not_proven"};
+ return {pattern:history.length>=3?"band_roundtrip_observed":history.length?"no_roundtrip_observed":"unknown",changes:Math.max(0,history.length-1),history,action:false,continuity:"not_proven",coverage:{usableReads,spanMs:firstRead===null?null:lastRead-firstRead,capacityLimited,breakReason}};
 }
 export {bssidIdentity as individualAddress,reportPrimaryFreq,adaptPage,roster,capabilities,track};
