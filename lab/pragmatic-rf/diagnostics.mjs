@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Offline value-level diagnostics for explicitly decoded synthetic attributes. No netlink, RPC or action.
+import {individualAddress} from './adapter.mjs';
 function safe(x){return Number.isSafeInteger(x)&&x>=0}
 
 function u32(x){return safe(x)&&x<=4294967295}
@@ -71,13 +72,17 @@ function survey(p,c,now){
 }
 
 function describe(adapterResult,clientId,history){
- const c=adapterResult?.valid===true&&adapterResult.view==="visible_single_page"?adapterResult.clients?.find(x=>x.id===clientId):null;
+ const c=individualAddress(clientId)&&adapterResult?.valid===true&&adapterResult.view==="visible_single_page"?adapterResult.clients?.find(x=>x.id===clientId):null;
  const u=c?.association==="unique_in_visible_page"&&c.links?.length===1?c.links[0]:null;
- const sig=u?.signal;
+ // A placeholder AP may still describe the visible band, never attributable RSSI.
+ const sig=u&&individualAddress(u.bssid)?u.signal:null;
  const signal=sig&&Number.isInteger(sig.dbm)&&sig.dbm>=-127&&sig.dbm<0?metric(sig.dbm,"dBm","client_to_ap",sig.source,sig.ageAtReadMs,"collection_at_page_read"):unknown("no_unique_recent_collection","dBm","client_to_ap");
- const reports=u?adapterResult.reports.filter(x=>x.id===clientId&&x.targetEvidence==="recent_report_unverified"):[];
+ const coverage=adapterResult?.coverage??{uplink:"unknown",downlink:"unknown",requests:"unknown"};
+ const reports=u&&coverage.downlink==="complete_visible_page"?adapterResult.reports.filter(x=>x.id===clientId&&x.targetEvidence==="recent_report_unverified"):[];
+ const alternativeReason=!u?"association_or_view_unknown":!individualAddress(u.bssid)?"radio_identity_unknown":coverage.downlink!=="complete_visible_page"?"downlink_coverage_incomplete":reports.length>1?"multiple_usable_reports":reports.length===1?"not_current_target_signal":"no_usable_report";
+ const unique=alternativeReason==="not_current_target_signal";
  // No identifiers, BSSIDs, absolute timestamps, SSID or raw reports in diagnostic export.
- return {bandGHz:u?.band??null,signal,stability:{pattern:history?.pattern==="band_roundtrip_observed"?"band_roundtrip_observed":history?.pattern==="no_roundtrip_observed"?"no_roundtrip_observed":"unknown",observedChanges:["band_roundtrip_observed","no_roundtrip_observed"].includes(history?.pattern)&&safe(history?.changes)&&history.changes<=31?history.changes:null,continuity:"not_proven"},alternative:{status:reports.length===1?"recent_unverified_report":"unknown",rcpiDbm:reports.length===1?reports[0].targetDbm:null,rfAge:"unknown",direction:"ap_to_client",reason:"not_current_target_signal"},action:false,authority:false};
+ return {bandGHz:u?.band??null,signal,stability:{pattern:history?.pattern==="band_roundtrip_observed"?"band_roundtrip_observed":history?.pattern==="no_roundtrip_observed"?"no_roundtrip_observed":"unknown",observedChanges:["band_roundtrip_observed","no_roundtrip_observed"].includes(history?.pattern)&&safe(history?.changes)&&history.changes<=31?history.changes:null,continuity:"not_proven"},alternative:{status:unique?"recent_unverified_report":"unknown",rcpiDbm:unique?reports[0].targetDbm:null,rfAge:"unknown",direction:"ap_to_client",reason:alternativeReason,coverage:{...coverage}},action:false,authority:false};
 }
 
 function boundedFrames(frames){

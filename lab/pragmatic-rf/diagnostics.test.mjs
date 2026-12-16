@@ -39,7 +39,7 @@ function tests(emit){
  check("zero busy delta is observed zero",survey(x,{...y,attrs:{...y.attrs,TIME_BUSY:"100"}},2100).occupation.value===0);
  check("zero noise not valid",survey(x,{...y,attrs:{...y.attrs,NOISE:0}},2100).noise.value===null);
  check("implausible active interval withheld",survey(x,{...y,attrs:{...y.attrs,TIME:"9007199254750993"}},2100).occupation.reason==="active_delta_exceeds_collection_interval_tolerance");
- const id="02:00:00:00:00:01",ad={valid:true,view:"visible_single_page",clients:[{id,association:"unique_in_visible_page",links:[{band:2,signal:{dbm:-72,source:"nl80211_signal_avg",ageAtReadMs:10}}]}],reports:[]};
+ const id="02:00:00:00:00:01",ad={valid:true,view:"visible_single_page",clients:[{id,association:"unique_in_visible_page",links:[{band:2,bssid:"02:00:00:00:01:01",signal:{dbm:-72,source:"nl80211_signal_avg",ageAtReadMs:10}}]}],reports:[]};
  const d=describe(ad,id,{pattern:"band_roundtrip_observed",changes:2});
  check("explainable current signal and stability",d.signal.value===-72&&d.stability.observedChanges===2&&d.alternative.rcpiDbm===null);
  check("partial view never current signal",describe({...ad,view:"partial_or_filtered"},id,{}).signal.value===null);

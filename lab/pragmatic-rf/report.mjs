@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0-only
-import {adaptPage,track,roster,capabilities} from './adapter.mjs';
+import {individualAddress,adaptPage,track,roster,capabilities} from './adapter.mjs';
 import {boundedFrames,describe} from './diagnostics.mjs';
 function report(frames,id,metadata=null){
+ const validId=individualAddress(id);
+ id=validId?id.toLowerCase():null;
  const window=boundedFrames(frames);
  const last=window[window.length-1];
  const empty={status:"unknown",value:null,reason:"not_exposed_by_r24",rfAge:"unknown"};
  const a=last?adaptPage(last.page,last.query):null;
- const history=last&&a?.valid?track(window,id):null;
+ const history=validId&&last&&a?.valid?track(window,id):null;
  const current=describe(a,id,history);
  // Separate, non-atomic metadata projection; never grant association authority.
  const rs=metadata?roster(metadata.expected,metadata.nodes):null;
  const channels=rs?rs.channels.map(c=>({frequencyMHz:c.freq,identityValid:c.validIdentity,legacyLoad:c.load,legacyNoiseDbm:c.noise,collectionAge:"unknown",validity:"legacy_unverified",validatedOccupationPercent:null})):[];
  const clients=metadata?.clients;
  let cap=null;
- if(clients&&typeof clients==="object"&&!Array.isArray(clients)&&Object.keys(clients).length<=16){
+ if(validId&&clients&&typeof clients==="object"&&!Array.isArray(clients)&&Object.keys(clients).length<=16){
   const candidates=[];
   for(const node of Object.values(clients)){
    if(!node||typeof node!=="object"||Array.isArray(node)||Object.keys(node).length>32){candidates.length=0;break}
-   if(Object.hasOwn(node,id))candidates.push(node[id]);
+   for(const key of Object.keys(node))if(key.toLowerCase()===id)candidates.push(node[key]);
   }
   if(candidates.length===1)cap=capabilities(candidates[0]);
  }
