@@ -47,6 +47,9 @@ function observation(o,version){
  if(!keys(t,['status','associationConflict','signalConflict','alternativeConflict'])||!one(t.status,['no_equal_clock_conflict_observed','equal_clock_conflict'])||![t.associationConflict,t.signalConflict,t.alternativeConflict].every(bool))return false;
  const anyTie=t.associationConflict||t.signalConflict||t.alternativeConflict||Object.values(c).includes('unknown');
  if(anyTie!==(t.status==='equal_clock_conflict'))return false;
+ // Unknown downlink coverage is produced only by differing final-page coverage;
+ // that dimension participates in the alternative signature itself.
+ if(c.downlink==='unknown'&&!t.alternativeConflict)return false;
  const m=version===3?o.measurementConflicts:{signal:false,alternative:false};
  if(version===3&&(!keys(m,['scope','signal','alternative'])||m.scope!=='bounded_suffix_usable_measurements_only'||!bool(m.signal)||!bool(m.alternative)))return false;
  if(!one(o.association,['equal_clock_conflict','partial_or_filtered','not_seen_visible_page','unique_visible_page','ambiguous_visible_page'])||!one(o.radioIdentity,['individual_address_format_only','invalid_or_placeholder','unknown'])||!one(o.bandGHz,[null,2.4,5]))return false;

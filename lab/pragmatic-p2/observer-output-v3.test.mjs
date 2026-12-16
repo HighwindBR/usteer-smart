@@ -35,4 +35,44 @@ check('V3 invalid earlier tied page never masquerades as clean history',()=>{con
 check('V3 flags cannot claim conflict in absence or ordinary scalar',()=>{for(const f of [empty(),partial(),frame(),beacon()])for(const k of ['signal','alternative']){const z=clone(h([f]));z.observation.measurementConflicts[k]=true;assert(!validateOutputV3(z))}});
 check('native and serializer fixtures retain both explicit versions',()=>{const native=load('r24-native-report-fixtures.json');for(let i=1;i<=native.frames.length;i++){const f=input(native.frames.slice(0,i),'02:00:00:00:00:01');assert(validateOutputV2(h2(f)));assert(validateOutputV3(h3(f)))}for(const page of load('r24-serializer-fixtures.json').pages)for(const scope of ['unfiltered','filtered','unknown']){const fs=[{segment:'audit',page,query:{scope}}];assert(validateOutputV2(show2(fs)));assert(validateOutputV3(h(fs)))}});
 check('synthetic output exact apart from explicit version',()=>{const obs=[0,1,2,3].map(t=>({kind:'synthetic_comparable_pair',client:'a',tick:t,session:1,context:1,epoch:1,band:2,pairSession:1,pairContext:1,pairEpoch:1,pairBand:2,sampleTick:t,complete:true,ambiguous:false,current:-70-t,target:-65+t}));const input={kind:'synthetic_forecast_experiment',observations:obs},a=s3(input),b=s2(input);assert.deepEqual(a,{...b,contract:'pragmatic_observer_output_v3',version:3});assert.equal(a.observation,null);assert.equal(a.prediction.decisionTarget,null);assert(validateOutputV3(a))});
-assert.equal(n,12);
+check('P2512 downlink coverage conflict cannot be attributed only to requests',()=>{
+ const a=frame(),b=frame();b.page.pagination.downlink.offset=1;
+ for(const g of perm([a,b])){
+  const x=h(g).observation;assert.equal(x.coverage.downlink,'unknown');assert.equal(x.temporal.alternativeConflict,true);
+  reject(g,o=>{o.temporal.alternativeConflict=false;o.alternative.reason='downlink_coverage_incomplete'});
+ }
+ const c=frame();c.page.pagination.requests.offset=1;const x=h([a,c]);assert.equal(x.observation.temporal.alternativeConflict,false);assert(validateOutputV3(x));
+});
+check('P2512 V9 target binding and reception conflicts cannot masquerade as a singleton',()=>{
+ const a=beacon(),b=clone(a);Object.assign(b.page.downlink[0],{target_context_at_receive:6,target_context_current:6,target_freq_at_receive_mhz:5765,target_freq_current_mhz:5765,target_freq_mhz:5765,report_primary_freq_mhz:5765});b.page.downlink[0].report_metadata.channel=153;
+ for(const g of perm([a,b])){
+  const x=h(g);assert.equal(x.observation.temporal.alternativeConflict,true);assert.equal(x.observation.alternative.rcpiDbm,null);assert.equal(x.observation.signal.value,-53);assert.notDeepEqual(x,h([a]));
+  for(const side of [a,b]){const y=h([...g,reread(side)]);assert.equal(y.observation.measurementConflicts.alternative,true);assert.equal(y.observation.alternative.rcpiDbm,null);assert.notDeepEqual(y,h([side,reread(side)]))}
+ }
+ const fresh=reread(b);Object.assign(fresh.page.downlink[0],{received_ms:10000,last_received_ms:10000,receive_age_ms:1,last_receive_age_ms:1});assert.equal(h([a,b,fresh]).observation.alternative.rcpiDbm,-41);
+});
+check('P2512 distinct measurement conflicts coexist without asserting association conflict',()=>{
+ const a=beacon(),b=clone(a);b.page.uplink[0].collected_signal_dbm=-92;Object.assign(b.page.downlink[0],{rcpi_raw:100,standard_rcpi_dbm_x2:-120});
+ for(const g of perm([a,b]))for(const side of [a,b]){
+  const x=h([...g,reread(side)]).observation;assert.deepEqual(x.measurementConflicts,{scope:'bounded_suffix_usable_measurements_only',signal:true,alternative:true});assert.equal(x.signal.value,null);assert.equal(x.alternative.rcpiDbm,null);assert.equal(x.bandGHz,2.4);assert.equal(x.temporal.associationConflict,false);assert.equal(x.stability.observedChanges,0);
+ }
+});
+check('P2512 final tie permutation stress across page and evidence dimensions',()=>{
+ const a=frame(),b=frame(10000,5),c=frame();c.page.uplink[0].collected_signal_dbm=-92;
+ const d=frame();d.page.pagination.requests.offset=1;
+ const e=frame();e.page.pagination.downlink.offset=1;
+ const f=frame();f.page.pagination.uplink.returned=2;
+ const g=frame();delete g.query;
+ const j=frame();j.query.scope='unknown';
+ const k=frame();k.page.uplink[0].bssid='00:00:00:00:00:00';
+ const shapes=[a,b,c,d,e,f,g,j,k,empty(),partial(),ambiguous(),beacon()];
+ let count=0;
+ for(const x of shapes)for(const y of shapes)for(const z of shapes){
+  const list=[x,y,z],rotated=[z,x,y];
+  for(const produce of [h,show2]){
+   const left=produce(list),right=produce(rotated);assert.deepEqual(left,right);assert.equal(left.action,false);assert.equal(left.authority,false);count++;
+  }
+ }
+ assert.equal(count,4394);
+});
+assert.equal(n,16);
