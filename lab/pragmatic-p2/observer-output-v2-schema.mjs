@@ -4,7 +4,6 @@ const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const keys=(x,expected)=>object(x)&&Object.keys(x).length===expected.length&&expected.every(k=>Object.hasOwn(x,k));
 const one=(x,a)=>a.includes(x);
 const int=(x,a,b)=>Number.isSafeInteger(x)&&x>=a&&x<=b;
-const nat=x=>int(x,0,Number.MAX_SAFE_INTEGER);
 const bool=x=>typeof x==='boolean';
 const proxy=x=>Number.isFinite(x)&&x>=-127&&x<0;
 const frequency=x=>Number.isInteger(x)&&((x>=2412&&x<=2472&&(x-2412)%5===0)||x===2484||(x>=5180&&x<=5885&&x%5===0));
@@ -30,13 +29,29 @@ function metadata(m){
  if(m.capabilityStatus!=='single_declared_key'||!keys(c,['btm','linkMeasurement','mbo','beaconModes','btmResponse'])||![c.btm,c.linkMeasurement,c.mbo].every(x=>nullOr(x,bool))||!nullOr(c.beaconModes,v=>Array.isArray(v)&&v.length<=3&&new Set(v).size===v.length&&v.every(x=>one(x,['PASSIVE','ACTIVE','TABLE']))))return false;
  return nullOr(c.btmResponse,b=>keys(b,['code','ageAtReadMs','correlation','transfer'])&&int(b.code,0,255)&&int(b.ageAtReadMs,1,Number.MAX_SAFE_INTEGER)&&b.correlation==='unverified'&&b.transfer==='unknown');
 }
-function stability(s){
+function stability(s,tie,measurements){
  if(!keys(s,['pattern','observedChanges','continuity','countMeaning','coverage'])||s.continuity!=='not_proven'||s.countMeaning!=='observed_lower_bound_not_continuous')return false;
  const c=s.coverage;
- if(!keys(c,['usableReads','spanMs','capacityLimited','breakReason','windowDiscardedFrames','windowBoundary'])||!int(c.usableReads,0,256)||!nullOr(c.spanMs,x=>int(x,0,60000))||!bool(c.capacityLimited)||!int(c.windowDiscardedFrames,0,255)||!one(c.windowBoundary,['input_start','bounded_suffix'])||!one(c.breakReason,['invalid_input','start_of_window','invalid_frame','segment_changed','clock_reversed','invalid_page','association_or_view_unknown','equal_clock_association_conflict','capture_gap','same_band_context_changed','unavailable']))return false;
- if((c.usableReads===0)!==(c.spanMs===null)||c.usableReads+c.windowDiscardedFrames>256||(c.windowDiscardedFrames===0)!==(c.windowBoundary==='input_start'))return false;
- if(c.usableReads===0)return s.pattern==='unknown'&&s.observedChanges===null&&!c.capacityLimited;
- if(c.spanMs<c.usableReads-1||c.spanMs>Math.min(60000,5000*(c.usableReads-1)))return false;
+ if(!keys(c,['usableReads','spanMs','capacityLimited','breakReason','windowDiscardedFrames','windowBoundary'])||!int(c.usableReads,0,256)||!nullOr(c.spanMs,x=>int(x,0,60000))||!bool(c.capacityLimited)||!int(c.windowDiscardedFrames,0,255)||!one(c.windowBoundary,['input_start','bounded_suffix'])||!one(c.breakReason,['start_of_window','invalid_frame','invalid_page','association_or_view_unknown','equal_clock_association_conflict','capture_gap','same_band_context_changed']))return false;
+ const {usableReads:n,windowDiscardedFrames:discarded,spanMs,breakReason:reason}=c;
+ if((n===0)!==(spanMs===null)||(discarded===0)!==(c.windowBoundary==='input_start'))return false;
+ // A visible contradiction at the last clock needs at least two pages.
+ // With zero useful reads, that final group already accounts for the break.
+ const priorBreak=n>0&&reason!=='start_of_window';
+ let prefix=priorBreak?(reason==='equal_clock_association_conflict'?2:1):0;
+ const conflict=measurements.signal||measurements.alternative;
+ if(n===1&&conflict){
+  // A distinct measurement witness has to fit before the only useful clock.
+  // An invalid group may also include a valid page at that same earlier clock.
+  if(!priorBreak)return false;
+  if(reason!=='capture_gap')prefix=Math.max(prefix,2);
+ }
+ if(discarded+prefix+Math.max(n,1)+Number(tie)>256)return false;
+ if(n===0)return s.pattern==='unknown'&&s.observedChanges===null&&!c.capacityLimited;
+ const elapsedBefore=priorBreak?(reason==='capture_gap'?5001:1):0;
+ if(spanMs<n-1||spanMs>Math.min(60000-elapsedBefore,5000*(n-1)))return false;
+ // Beacon receptions expire at 5000 ms even with a larger caller TTL.
+ if(measurements.alternative&&(n===1?reason==='capture_gap':spanMs===5000*(n-1)))return false;
  if(c.capacityLimited&&(c.usableReads<33||s.observedChanges!==31))return false;
  return one(s.pattern,['band_roundtrip_observed','no_roundtrip_observed'])&&int(s.observedChanges,0,31)&&s.observedChanges<c.usableReads&&(s.pattern==='band_roundtrip_observed')===(s.observedChanges>=2);
 }
@@ -50,6 +65,10 @@ function observation(o,version){
  // Unknown downlink coverage is produced only by differing final-page coverage;
  // that dimension participates in the alternative signature itself.
  if(c.downlink==='unknown'&&!t.alternativeConflict)return false;
+ if(o.queryScope==='filtered'&&Object.values(c).some(x=>x!=='partial_or_filtered'))return false;
+ // Only a complete uplink page supplies an attributable signal signature.
+ // Partial downlink pages can still have different report signatures.
+ if(c.uplink==='partial_or_filtered'&&t.signalConflict)return false;
  const m=version===3?o.measurementConflicts:{signal:false,alternative:false};
  if(version===3&&(!keys(m,['scope','signal','alternative'])||m.scope!=='bounded_suffix_usable_measurements_only'||!bool(m.signal)||!bool(m.alternative)))return false;
  if(!one(o.association,['equal_clock_conflict','partial_or_filtered','not_seen_visible_page','unique_visible_page','ambiguous_visible_page'])||!one(o.radioIdentity,['individual_address_format_only','invalid_or_placeholder','unknown'])||!one(o.bandGHz,[null,2.4,5]))return false;
@@ -66,7 +85,7 @@ function observation(o,version){
  if(unique&&(c.uplink!=='complete_visible_page'||o.pageView!=='visible_single_page'||o.queryScope!=='unfiltered'))return false;
  if(!keys(s,['status','value','unit','direction','reason','source','collectionAgeMs','rfAge'])||s.unit!=='dBm'||s.direction!=='client_to_ap'||s.rfAge!=='unknown'||o.signalLevelMeaning!=='illustrative_rssi_only_not_link_health')return false;
  if(s.status==='observed'){
-  if(!unique||!identity||t.signalConflict||t.associationConflict||!int(s.value,-127,-1)||!one(s.source,['nl80211_signal_avg','ap_event_signal'])||!nat(s.collectionAgeMs)||s.reason!=='collection_at_page_read'||o.signalLevel!==(s.value<=-75?'low_observed_rssi':s.value>=-60?'higher_observed_rssi':'intermediate_observed_rssi'))return false;
+  if(!unique||!identity||t.signalConflict||t.associationConflict||!int(s.value,-127,-1)||!one(s.source,['nl80211_signal_avg','ap_event_signal'])||!int(s.collectionAgeMs,0,Number.MAX_SAFE_INTEGER-1)||s.reason!=='collection_at_page_read'||o.signalLevel!==(s.value<=-75?'low_observed_rssi':s.value>=-60?'higher_observed_rssi':'intermediate_observed_rssi'))return false;
  }else if(s.status!=='unknown'||s.value!==null||s.source!==null||s.collectionAgeMs!==null||o.signalLevel!=='unknown' )return false;
  const expectedSignal=t.associationConflict?'equal_clock_association_conflict':t.signalConflict?'equal_clock_signal_conflict':!unique?o.association:!identity?'radio_identity_unknown':m.signal?'conflicting_collection_in_window':s.status==='observed'?'collection_at_page_read':'no_unique_recent_collection';
  if(s.reason!==expectedSignal||m.signal&&s.status!=='unknown')return false;
@@ -77,7 +96,7 @@ function observation(o,version){
  const expectedAlternative=t.associationConflict?'equal_clock_association_conflict':t.alternativeConflict?'equal_clock_alternative_conflict':!unique?'association_or_view_unknown':!identity?'radio_identity_unknown':c.downlink!=='complete_visible_page'?'downlink_coverage_incomplete':m.alternative?'conflicting_reception_in_window':a.status==='recent_unverified_report'?'not_current_target_signal':null;
  if(expectedAlternative!==null?a.reason!==expectedAlternative:!one(a.reason,['multiple_usable_reports','no_usable_report']))return false;
  if(m.alternative&&a.status!=='unknown')return false;
- if(!stability(o.stability)||unique!==(o.stability.coverage.usableReads>0))return false;
+ if(!stability(o.stability,anyTie,m)||unique!==(o.stability.coverage.usableReads>0))return false;
  if(t.associationConflict&&o.stability.coverage.breakReason!=='equal_clock_association_conflict')return false;
  if(!unique&&!t.associationConflict&&o.stability.coverage.breakReason!=='association_or_view_unknown')return false;
  const l=o.link,r=o.retention;

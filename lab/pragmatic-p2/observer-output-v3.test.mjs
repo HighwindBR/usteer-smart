@@ -76,3 +76,97 @@ check('P2512 final tie permutation stress across page and evidence dimensions',(
  assert.equal(count,4394);
 });
 assert.equal(n,16);
+
+const runBoth=frames=>[show2(frames),h(frames)].map(x=>{
+ assert.equal(x.inputStatus,'parsed_projection');
+ return x.observation;
+});
+const series=(count,start=10000,step=1)=>Array.from({length:count},(_,i)=>frame(start+i*step));
+const requestTie=f=>{const other=clone(f);other.page.pagination.requests.offset=1;return other};
+const setReads=(o,n)=>Object.assign(o.stability.coverage,{usableReads:n,spanMs:n-1});
+check('P2514 account for every retained, discarded, reset and tied frame',()=>{
+ const fs=series(255),end=[...fs,requestTie(fs.at(-1))];
+ for(const o of runBoth(end))assert.equal(o.stability.coverage.usableReads,255);
+ reject(end,o=>setReads(o,256));
+ reject(series(256),o=>o.stability.coverage.breakReason='invalid_page');
+ const bad=frame(9999);bad.page.mode='invalid';
+ for(const o of runBoth([bad,...fs]))assert.equal(o.stability.coverage.breakReason,'invalid_page');
+ const pair=[frame(),requestTie(frame())];
+ for(const o of runBoth([...series(254,10001),...pair]))assert.equal(o.stability.coverage.windowDiscardedFrames,254);
+ reject(pair,o=>Object.assign(o.stability.coverage,{windowDiscardedFrames:255,windowBoundary:'bounded_suffix'}));
+ const earlier=[frame(9999),frame(9999,5),...series(254)];
+ for(const o of runBoth(earlier))assert.equal(o.stability.coverage.breakReason,'equal_clock_association_conflict');
+ reject(earlier,o=>setReads(o,255));
+ for(const o of runBoth([...series(254,10001),frame(),frame(10000,5)])){
+  assert.equal(o.stability.coverage.usableReads,0);
+  assert.equal(o.stability.coverage.windowDiscardedFrames,254);
+ }
+});
+check('P2514 elapsed budget includes the break preceding the useful sequence',()=>{
+ const spaced=(span,base)=>Array.from({length:13},(_,i)=>frame(base+Math.floor(i*span/12)));
+ const gap=[frame(),...spaced(54999,15001)];
+ for(const o of runBoth(gap))assert.equal(o.stability.coverage.breakReason,'capture_gap');
+ reject(gap,o=>o.stability.coverage.spanMs=55000);
+ const broken=[{...frame(),query:null},...spaced(59999,10001)];
+ for(const o of runBoth(broken))assert.equal(o.stability.coverage.breakReason,'invalid_frame');
+ reject(broken,o=>o.stability.coverage.spanMs=60000);
+ for(const o of runBoth(spaced(60000,10000)))assert.equal(o.stability.coverage.spanMs,60000);
+ for(const why of ['invalid_input','unavailable','clock_reversed','segment_changed'])
+  reject([frame()],o=>o.stability.coverage.breakReason=why);
+});
+check('P2514 filtered coverage, mixed scopes and directional signatures',()=>{
+ const mixed=frame();mixed.page.pagination.uplink.offset=mixed.page.pagination.downlink.offset=1;
+ const mixedPair=[partial(),mixed];
+ for(const o of runBoth(mixedPair))assert.deepEqual([o.queryScope,o.coverage.requests],['unknown','unknown']);
+ reject(mixedPair,o=>o.queryScope='filtered');
+ const diff=partial();diff.page.uplink[0].ap_context++;
+ for(const o of runBoth([partial(),diff]))assert.deepEqual([o.temporal.associationConflict,o.temporal.signalConflict],[true,false]);
+ reject([partial(),diff],o=>o.temporal.signalConflict=true);
+ const a=beacon();a.query.scope='filtered';
+ const b=clone(a);b.page.downlink[0].rsni_raw++;b.page.downlink[0].standard_rsni_db_x2++;
+ for(const o of runBoth([a,b]))assert.deepEqual([o.temporal.alternativeConflict,o.alternative.rcpiDbm],[true,null]);
+ for(const o of runBoth([frame(),requestTie(frame())]))assert.equal(o.temporal.alternativeConflict,false);
+});
+check('P2514 prior measurement can survive a reset but cannot precede window start',()=>{
+ const a=beacon(),bad=frame(10001);bad.page.mode='invalid';
+ for(const mask of [1,2,3]){
+  const b=reread(a,10002);
+  if(mask&1)b.page.uplink[0].collected_signal_dbm=-92;
+  if(mask&2)Object.assign(b.page.downlink[0],{rcpi_raw:100,standard_rcpi_dbm_x2:-120});
+  const x=clone(h([a,b])),y=h([a,bad,b]).observation;
+  assert.deepEqual([y.stability.coverage.usableReads,y.stability.coverage.breakReason],[1,'invalid_page']);
+  assert.deepEqual([y.measurementConflicts.signal,y.measurementConflicts.alternative],[!!(mask&1),!!(mask&2)]);
+  assert.equal(show2([a,bad,b]).observation,null);
+  setReads(x.observation,1);
+  assert(!validateOutputV3(x));assert.throws(()=>readOutputV3(x),TypeError);
+ }
+ const seq=series(255),end=reread(seq.at(-1),10255);
+ end.page.uplink[0].collected_signal_dbm=-92;
+ assert.equal(h([...seq,end]).observation.measurementConflicts.signal,true);
+});
+check('P2514 age is strictly below the largest representable TTL',()=>{
+ const max=Number.MAX_SAFE_INTEGER,a=frame(max-1);
+ a.page.uplink_collection_ttl_ms=max;
+ Object.assign(a.page.uplink[0],{collected_ms:0,collection_age_ms:max-1});
+ for(const o of runBoth([a]))assert.equal(o.signal.collectionAgeMs,max-1);
+ reject([a],o=>o.signal.collectionAgeMs=max);
+});
+check('P2514 distinct witnesses respect frame budget and reception age',()=>{
+ const a=beacon(),bad=frame(10001);bad.page.mode='invalid';
+ const b=reread(a,10002);
+ Object.assign(b.page.downlink[0],{rcpi_raw:100,standard_rcpi_dbm_x2:-120});
+ const x=clone(h([a,bad,b]));
+ const c=x.observation.stability.coverage;
+ Object.assign(c,{windowDiscardedFrames:253,windowBoundary:'bounded_suffix'});
+ assert(validateOutputV3(x));
+ c.windowDiscardedFrames++;
+ assert(!validateOutputV3(x));
+ Object.assign(c,{windowDiscardedFrames:0,windowBoundary:'input_start',breakReason:'capture_gap'});
+ assert(!validateOutputV3(x));
+ const y=clone(h([a,b]));
+ y.observation.stability.coverage.spanMs=5000;
+ assert(!validateOutputV3(y));
+ y.observation.stability.coverage.spanMs=4999;
+ assert(validateOutputV3(y));
+});
+assert.equal(n,22);
