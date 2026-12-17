@@ -82,7 +82,7 @@ function report(frames,id,metadata=null){
    if(!node||typeof node!=="object"||Array.isArray(node)||Object.keys(node).length>32){candidates.length=0;break}
    for(const key of Object.keys(node))if(key.toLowerCase()===id)candidates.push(node[key]);
   }
-  if(candidates.length===1)cap=capabilities(candidates[0]);
+  if(candidates.length===1&&candidates[0]!==null&&typeof candidates[0]==="object"&&!Array.isArray(candidates[0]))cap=capabilities(candidates[0]);
  }
  const rf=current.signal.value;
  const level=rf===null?"unknown":rf<=-75?"low_observed_rssi":rf>=-60?"higher_observed_rssi":"intermediate_observed_rssi";

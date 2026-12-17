@@ -39,22 +39,34 @@ function stability(s,tie,measurements){
  // A visible contradiction at the last clock needs at least two pages.
  // With zero useful reads, that final group already accounts for the break.
  const priorBreak=n>0&&reason!=='start_of_window';
- let prefix=priorBreak?(reason==='equal_clock_association_conflict'?2:1):0;
- const conflict=measurements.signal||measurements.alternative;
- if(n===1&&conflict){
-  // A distinct measurement witness has to fit before the only useful clock.
-  // An invalid group may also include a valid page at that same earlier clock.
-  if(!priorBreak)return false;
-  if(reason!=='capture_gap')prefix=Math.max(prefix,2);
- }
- if(discarded+prefix+Math.max(n,1)+Number(tie)>256)return false;
+ const prefix=priorBreak?(reason==='equal_clock_association_conflict'?2:1):0;
+ const available=256-discarded-Math.max(n,1)-Number(tie);
+ if(available<prefix)return false;
  if(n===0)return s.pattern==='unknown'&&s.observedChanges===null&&!c.capacityLimited;
  const elapsedBefore=priorBreak?(reason==='capture_gap'?5001:1):0;
  if(spanMs<n-1||spanMs>Math.min(60000-elapsedBefore,5000*(n-1)))return false;
- // Beacon receptions expire at 5000 ms even with a larger caller TTL.
- if(measurements.alternative&&(n===1?reason==='capture_gap':spanMs===5000*(n-1)))return false;
- if(c.capacityLimited&&(c.usableReads<33||s.observedChanges!==31))return false;
- return one(s.pattern,['band_roundtrip_observed','no_roundtrip_observed'])&&int(s.observedChanges,0,31)&&s.observedChanges<c.usableReads&&(s.pattern==='band_roundtrip_observed')===(s.observedChanges>=2);
+ if(c.capacityLimited&&(n<33||s.observedChanges!==31))return false;
+ if(!one(s.pattern,['band_roundtrip_observed','no_roundtrip_observed'])||!int(s.observedChanges,0,31)||s.observedChanges>=n||(s.pattern==='band_roundtrip_observed')!==(s.observedChanges>=2))return false;
+ if(!measurements.signal&&!measurements.alternative)return true;
+ // Minimum actual transition count (saturation is a lower bound).
+ const k=c.capacityLimited?32:s.observedChanges;
+ // Latest possible same-band reading before final, maximizing over placements.
+ const j=k<n-1?n-2:n-3;
+ const internal=j>=0&&(!measurements.alternative||Math.max(n-1-j,spanMs-5000*j)<5000);
+ if(internal)return true;
+ if(!priorBreak)return false;
+ // Necessary minimum retained prefix cost, shared by both measurement types.
+ let frames=2, age=1;
+ switch(reason){
+  case 'capture_gap': frames=1;age=5001;break;
+  case 'association_or_view_unknown': age=2;break;
+  case 'same_band_context_changed':
+   // If at least one return is possible the previous group can match the
+   // final association. Otherwise a separate earlier clock is necessary.
+   if(k>=2&&k%2===0){frames=1;age=1}else age=2;
+   break;
+ }
+ return available>=frames&&spanMs+age<=60000&&(!measurements.alternative||spanMs+age<5000);
 }
 function observation(o,version){
  if(!keys(o,['queryScope','coverage','pageView','association','radioIdentity','bandGHz','signal','signalLevel','signalLevelMeaning','stability','alternative','temporal','link','metadata','retention',...(version===3?['measurementConflicts']:[])]))return false;

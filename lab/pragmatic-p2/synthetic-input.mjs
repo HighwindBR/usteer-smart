@@ -12,7 +12,7 @@ const record=x=>x!==null&&typeof x==="object"&&!Array.isArray(x);
 const faultKeys=new Set(["kind","complete","ambiguous","sampleTick","pairSession","pairContext","pairEpoch","pairBand"]);
 const generationFields=["pairSession","pairContext","pairEpoch","pairBand"];
 function validEnvelope(o){
- return record(o)&&int(o.tick,0,LIMITS.tick)&&typeof o.client==="string"&&o.client.length>0&&o.client.length<=32&&int(o.session,1,LIMITS.session)&&int(o.context,1,LIMITS.context)&&int(o.epoch,1,LIMITS.epoch)&&validBand(o.band);
+ return record(o)&&int(o.tick,0,LIMITS.tick)&&typeof o.client==="string"&&o.client.length>0&&o.client.length<=32&&int(o.session,1,LIMITS.session)&&int(o.context,1,LIMITS.context)&&int(o.epoch,1,LIMITS.epoch)&&validBand(o.band)&&(!Object.hasOwn(o,"externalChange")||typeof o.externalChange==="boolean");
 }
 function validPair(o,maxLag){
  return o.kind==="synthetic_comparable_pair"&&o.complete===true&&o.ambiguous===false&&o.pairSession===o.session&&o.pairContext===o.context&&o.pairEpoch===o.epoch&&o.pairBand===o.band&&int(o.sampleTick,0,o.tick)&&o.tick-o.sampleTick<=maxLag&&proxy(o.current)&&proxy(o.target);

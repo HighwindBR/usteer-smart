@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix="observer-mutations-") as tmp:
         else:
             assert exact_kill(result.returncode,result.stdout,marker), result.stdout[-4000:]
     evidence="pragmatic-p2/observer-evidence.test.mjs"
-    tests=[evidence,"pragmatic-p2/sensitivity.test.mjs","pragmatic-p2/trend.test.mjs","pragmatic-rf/audit-identity.test.mjs","pragmatic-p2/observer-output.test.mjs"]
+    tests=[evidence,"pragmatic-p2/sensitivity.test.mjs","pragmatic-p2/trend.test.mjs","pragmatic-rf/audit-identity.test.mjs","pragmatic-p2/observer-output.test.mjs","pragmatic-p2/observer-output-v3.test.mjs"]
     for t in tests:
         run(t)
     print("Z PASS P25 mutation positive controls")
@@ -147,12 +147,21 @@ with tempfile.TemporaryDirectory(prefix="observer-mutations-") as tmp:
         ("Y7-untyped","delete policies[0].rows[4].decision.authority;","P2517 explicit passive decision flags"),
         ("Y9-typed","forecasts[0].records[1].baseline.current=String(forecasts[0].records[1].baseline.current);","P2517 typed forecast details before censoring"),
         ("Y16-nonfinite","forecasts[0].records[47].baseline={current:-61,target:Infinity};","P2517 typed forecast details before censoring"),
+        ("V19-censored-value","forecasts[0].records[47].trend.current=-88;","P2522 independent exact issued and censored forecast details"),
+        ("V19-forecast-reason",'forecasts[0].records[47].reason="invalid_envelope";',"P2522 independent exact issued and censored forecast details"),
+        ("V19-policy-reason",'policies[0].rows[4].decision.reason="synthetic_condition_met";',"P2522 compatible policy decision reasons"),
         ("Y17-missing-action","delete forecasts[0].records[47].action;","P2517 typed forecast details before censoring"),
     ]:
         mutate(tag,study,ret,edit+ret,tests[2],marker)
     mutate("Y11-same-freq-collapse","pragmatic-p2/observer-output.mjs","link:p.link,metadata:p.metadata",
            "link:p.link,metadata:{...p.metadata,channels:p.metadata.channels.map(c=>p.metadata.channels.find(z=>z.frequencyMHz===c.frequencyMHz))}",
            tests[4],"P2517 distinct metrics at repeated frequency in either order")
+    mutate("V19-witness","pragmatic-p2/observer-output-v2-schema.mjs","if(internal)return true;","if(internal||n===2&&k===1)return true;",tests[5],"P2520 witness representability")
+    mutate("V19-metadata","pragmatic-rf/report.mjs",'candidates.length===1&&candidates[0]!==null&&typeof candidates[0]==="object"&&!Array.isArray(candidates[0])','candidates.length===1',tests[5],"P2521 malformed client record")
+    mutate("V19-RF-age","pragmatic-rf/adapter.mjs","d.received_ms-d.compatible_request_sent_ms<15000","d.received_ms-d.compatible_request_sent_ms<=15000",tests[5],"P2521 optional RF consistency")
+    mutate("V19-RF-width","pragmatic-rf/adapter.mjs","uint(d.report_metadata[k])&&d.report_metadata[k]<=max","uint(d.report_metadata[k])&&d.report_metadata[k]<=max+1",tests[5],"P2521 optional RF consistency")
+    mutate("V19-movement","pragmatic-p2/synthetic-input.mjs",'&&(!Object.hasOwn(o,"externalChange")||typeof o.externalChange==="boolean")','',tests[2],"P2522 optional dated move flag shared by forecast and policy")
+    mutate("V19-fraction","pragmatic-p2/trend.test.mjs","trend[k]>=base[k]-12&&trend[k]<=base[k]+12","Math.abs(trend[k]-base[k])<=12",tests[2],"P2522 fractional model bounds inclusive without tolerance")
     for t in tests:
         run(t)
     print("Z PASS P25 mutation restoration positive controls")

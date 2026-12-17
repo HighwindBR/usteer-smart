@@ -223,3 +223,101 @@ check('P2518 not_provided describes the absence of the metadata block',()=>{
  }
 });
 assert.equal(n,25);
+
+check('P2520 conflict witness exists in final band or retained prefix',()=>{
+ // Enumerate the possible band histories for each exact transition count.
+ // Construct the latest possible same-band witness independently of the reader.
+ const make=(t,b=2,received=t,mask=0,first=false)=>{
+  const f=b===2?beacon():frame(t,b),now=100000+t,at=100000+received;
+  f.page.monotonic_ms=now;f.page.uplink_collection_ttl_ms=70000;f.page.report_ttl_ms=30000;
+  Object.assign(f.page.uplink[0],{collected_ms:mask&1?at:now,collection_age_ms:mask&1?now-at:0,collected_signal_dbm:first&&mask&1?-86:-53});
+  if(b===2){
+   const time=mask&2?at:now,d=f.page.downlink[0];
+   Object.assign(d,{received_ms:time,last_received_ms:time,receive_age_ms:now-time,last_receive_age_ms:now-time,compatible_request_sent_ms:time-2,rcpi_raw:first&&mask&2?100:138,standard_rcpi_dbm_x2:first&&mask&2?-120:-82,interpretation:"standard_unverified"});
+   delete d.legacy_alternative_dbm;
+  }
+  return f;
+ };
+ const templates=[1,2,3].map(m=>h([make(0,2,0,m,true),make(1,2,0,m)]).observation);
+ const edit=(x,m)=>{const z=clone(x);for(const k of ['measurementConflicts','signal','signalLevel','alternative'])z.observation[k]=clone(templates[m-1][k]);return z};
+ const verify=(x,ok)=>{assert.equal(validateOutputV3(x),ok,"P2520 witness representability");if(ok)assert.deepEqual(readOutputV3(x),x);else assert.throws(()=>readOutputV3(x),TypeError)};
+ let positives=0,negatives=0;
+ for(let len=2;len<=13;len++){
+  const best=Array(len).fill(null);
+  for(let bits=0;bits<2**(len-1);bits++){
+   const bands=Array.from({length:len},(_,i)=>i===len-1||bits&(1<<i)?2:5);
+   const changes=bands.slice(1).filter((b,i)=>b!==bands[i]).length;
+   const j=bands.lastIndexOf(2,len-2);
+   if(!best[changes]||j>best[changes].j)best[changes]={j,bands};
+  }
+  for(let k=0;k<len;k++){
+   const {j,bands}=best[k],spans=new Set([len-1,5000*(len-1),5000*(len-1)-1]);
+   for(let i=1;i<len;i++)for(const off of [-1,0,1])if(5000*i+off<=5000*(len-1))spans.add(5000*i+off);
+   for(const span of spans){
+    const ts=[0];let rest=span-(len-1);
+    for(let i=1;i<len;i++){const take=Math.min(rest,4999);rest-=take;ts.push(ts.at(-1)+1+take)}
+    const plain=h(bands.map((b,i)=>make(ts[i],b)));
+    assert.equal(plain.observation.stability.observedChanges,k);
+    for(const m of [1,2,3]){
+     const ok=j>=0&&(!(m&2)||span-ts[j]<5000),z=edit(plain,m);
+     if(ok){
+      const actual=h(bands.map((b,i)=>i===j||i===len-1?make(ts[i],b,ts[j],m,i===j):make(ts[i],b)));
+      assert.deepEqual(actual,z);assert.equal(show2(bands.map((b,i)=>i===j||i===len-1?make(ts[i],b,ts[j],m,i===j):make(ts[i],b))).observation,null);
+      positives++;
+     }else negatives++;
+     verify(z,ok);
+    }
+   }
+  }
+ }
+ assert.deepEqual([positives,negatives],[6299,253]);
+ const invalid=make(1);invalid.page.mode='invalid';
+ const padding=n=>Array.from({length:n},()=>({...make(0),segment:'discarded'}));
+ verify(edit(h([make(0),make(5001,5),make(5002)]),2),false);
+ verify(edit(h([invalid,make(2,5),make(5001)]),2),false);
+ for(const m of [1,2,3]){
+  verify(edit(h([...padding(253),invalid,make(2,5),make(3)]),m),false);
+  const actual=h([...padding(252),make(0,2,0,m,true),invalid,make(3,5),make(4999,2,0,m)]);
+  verify(actual,true);assert.deepEqual([actual.observation.measurementConflicts.signal,actual.observation.measurementConflicts.alternative],[!!(m&1),!!(m&2)]);
+ }
+ for(const len of [32,33,34,255,256])for(const elapsed of [4999,5000]){
+  for(const repeat of [false,true]){
+   const bands=Array.from({length:len},(_,i)=>((len-1-i-(repeat&&i<len-1?1:0))%2===0)?2:5);
+   const j=bands.lastIndexOf(2,len-2),ts=bands.map((_,i)=>i===len-1?j+elapsed:i);
+   const actual=h(bands.map((b,i)=>i===j||i===len-1?make(ts[i],b,ts[j],3,i===j):make(ts[i],b)));
+   assert.deepEqual([actual.observation.measurementConflicts.signal,actual.observation.measurementConflicts.alternative],[true,elapsed<5000]);verify(actual,true);
+  }
+ }
+});
+
+check('P2521 capability key requires a record while ambiguity stays explicit',()=>{
+ for(const produce of [h2,h3]){
+  const meta=metadata=>produce({...input(),metadata}).observation.metadata;
+  for(const x of [null,4,'x',[],false])assert.equal(meta({clients:{a:{[id]:x}}}).capabilityStatus,'absent_invalid_or_ambiguous','P2521 malformed client record');
+  assert.equal(meta({clients:{a:{[id]:{}},b:{[id.toUpperCase()]:null}}}).capabilityStatus,'absent_invalid_or_ambiguous');
+  assert.equal(meta({clients:{a:{[id]:{}}}}).capabilityStatus,'single_declared_key');
+  assert.equal(meta({clients:{a:{[id.toUpperCase()]:{'bss-transition-management':false}}}}).capabilities.btm,false);
+  assert.equal(meta(null).capabilityStatus,'not_provided');
+ }
+});
+check('P2521 optional correlation and beacon fields gate comparable measurements',()=>{
+ const good=beacon();good.page.downlink[0].interpretation='standard_unverified';delete good.page.downlink[0].legacy_alternative_dbm;
+ // Shift reception and reading together to expose exact 15-second boundaries.
+ Object.assign(good.page.downlink[0],{received_ms:50000,last_received_ms:50000,compatible_request_sent_ms:35001,receive_age_ms:1,last_receive_age_ms:1});
+ good.page.monotonic_ms=50001;Object.assign(good.page.uplink[0],{collected_ms:50000,collection_age_ms:1});
+ const assess=(mutate,ok)=>{
+  const b=clone(good);mutate(b.page.downlink[0]);for(const o of runBoth([b]))assert.deepEqual([o.signal.value,o.alternative.rcpiDbm],[-53,ok?-41:null],"P2521 optional RF consistency");
+  if(!ok){Object.assign(b.page.downlink[0],{rcpi_raw:100,standard_rcpi_dbm_x2:-120});for(const o of runBoth([b,reread(good,50002)]))assert.deepEqual([o.signal.value,o.alternative.rcpiDbm],[-53,-41])}
+ };
+ for(const age of [14999,15000,15001])assess(d=>d.compatible_request_sent_ms=d.received_ms-age,age===14999);
+ for(const k of ['compatible_request_sent_ms','compatible_request_id','compatible_requested_mode'])assess(d=>delete d[k],true);
+ for(const v of [0,-1,1.5,null,'1',Number.MAX_SAFE_INTEGER+1])assess(d=>d.compatible_request_id=v,false);
+ for(const v of [1,Number.MAX_SAFE_INTEGER])assess(d=>d.compatible_request_id=v,true);
+ for(const v of [0,1,2,3,-1,1.5,'1',null])assess(d=>d.compatible_requested_mode=v,[0,1,2].includes(v));
+ assess(d=>d.pending_request_id_at_receive=9,false);assess(d=>d.pending_request_outcome_current='success',false);
+ for(const [k,max] of [['report-info',255],['antenna-id',255],['parent-tsf',65535]]){
+  assess(d=>delete d.report_metadata[k],true);
+  for(const v of [0,max,max+1,-1,null,'0',0.5])assess(d=>d.report_metadata[k]=v,v===0||v===max);
+ }
+});
+assert.equal(n,28);

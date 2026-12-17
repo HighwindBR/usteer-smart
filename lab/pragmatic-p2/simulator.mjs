@@ -16,7 +16,7 @@ function decideFactory(name,config){
  const output=(kind,reason,target=null)=>({kind,reason,target,action:false,authority:false});
  const clear=()=>{streak=0;lastQualified=-1};
  const decide=o=>{
-  if(!validEnvelope(o)||(Object.hasOwn(o,"externalChange")&&typeof o.externalChange!=="boolean")){clear();pending=null;return output("abstain","invalid_envelope")}
+  if(!validEnvelope(o)){clear();pending=null;return output("abstain","invalid_envelope")}
   if(client!==null&&client!==o.client){clear();pending=null;return output("abstain","wrong_client")}
   client=o.client;
   if(o.tick<=lastTick){clear();pending=null;return output("abstain","repeated_or_reversed_tick")}

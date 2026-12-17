@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import {forecastFactory,trendVeto} from './trend.mjs';
 import {cases,forecastStudy,run} from './trend-study.mjs';
-import {simulate} from './simulator.mjs';
+import {simulate,decideFactory} from './simulator.mjs';
 function checks(emit){
  let n=0;const check=(name,x)=>{if(!x)throw Error(name);n++;emit("Z PASS "+name)};
  const r=run(),ss=cases(),eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -22,11 +22,15 @@ function checks(emit){
   passive(y.decision)&&typeof y.decision.reason==="string"&&y.decision.reason.length>0)));
  // This bound belongs to the pinned three-tick model, outside the JSON schema.
  const fitsModel=(base,trend)=>trend===null||base!==null&&
-  ["current","target"].every(k=>Math.abs(trend[k]-base[k])<=12);
+  ["current","target"].every(k=>trend[k]>=base[k]-12&&trend[k]<=base[k]+12);
  const base={current:-64,target:-60};
  check("P2518 three-tick model bound on issued and censored predictions",
   fitsModel(base,{current:-52,target:-72})&&!fitsModel(base,{current:-1,target:-60})&&
   r.forecasts.every(x=>x.records.every(row=>fitsModel(row.baseline,row.trend))));
+ const fraction={current:-52.4,target:-63.6};
+ check("P2522 fractional model bounds inclusive without tolerance",
+  fitsModel(fraction,{current:-64.4,target:-51.6})&&fitsModel(fraction,{current:-40.4,target:-75.6})&&
+  !fitsModel(fraction,{current:-64.4001,target:-51.6})&&!fitsModel(fraction,{current:-40.3999,target:-75.6}));
  // Independently reduce each published trajectory's actual details and truth.
  const sameFields=(a,b)=>Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k]===b[k]);
  const counters=()=>({issued:0,abstained:0,censored:0,scored:0,currentAE:0,targetAE:0,gapAE:0,tp:0,fp:0,tn:0,fn:0});
@@ -82,6 +86,100 @@ function checks(emit){
  }
  check("P2511 independent forecast detail reductions",r.forecasts.every(x=>forecastReduction(x,ss.find(s=>s.name===x.scenario))));
  check("P2511 independent policy detail reductions",r.policies.every(x=>policyReduction(x,ss.find(s=>s.name===x.scenario))));
+ // Reconstruct fixed-association forecasts from the input trajectory, not from
+ // emitted pairs. Censoring is confined to scoring, never detail verification.
+ function exactForecast(x,s){
+  const history=[];const band=s.initialBand,other=band===2?5:2;
+  for(const row of x.records){
+   const t=row.tick,z=s.steps[t],fault=z.observation??{};
+   if(z.restart===true||z.contextChange===true)history.length=0;
+   const values={current:z.proxy[band],target:z.proxy[other]};
+   const usable=(!Object.hasOwn(fault,"sampleTick")||fault.sampleTick===t)&&
+    (!Object.hasOwn(fault,"complete")||fault.complete===true)&&Object.values(values).every(proxy);
+   // The preregistered fixed-association scenarios use only these fault keys.
+   if(Object.keys(fault).some(k=>!["sampleTick","complete"].includes(k)))return false;
+   let reason="invalid_or_not_fresh_pair",baseline=null,trend=null;
+   if(!usable)history.length=0;
+   else{
+    baseline=values;history.push(values);if(history.length>4)history.shift();
+    reason="insufficient_consecutive_pairs";
+    if(history.length===4){
+     const predicted={};
+     for(const k of ["current","target"]){
+      const [a,b,c]=history.slice(1).map((v,i)=>v[k]-history[i][k]);
+      const mid=[a,b,c].sort((l,r)=>l-r)[1];
+      if(Math.max(a,b,c)-mid<=3&&mid-Math.min(a,b,c)<=3){
+       const value=values[k]+3*(mid>4?4:mid< -4?-4:mid);
+       if(proxy(value))predicted[k]=value;
+      }
+     }
+     if(Object.keys(predicted).length===2){reason="heuristic_trend";trend=predicted}
+     else reason="unstable_or_out_of_range";
+    }
+   }
+   if(row.reason!==reason||!eq(row.baseline,baseline)||!eq(row.trend,trend))return false;
+  }
+  return true;
+ }
+ check("P2522 independent exact issued and censored forecast details",r.forecasts.every(x=>exactForecast(x,ss.find(s=>s.name===x.scenario))));
+ // Reconstruct Smart eligibility, timer, persistence and veto from the
+ // scenario and the trajectory's association, not from the published reason.
+ function policyReasons(x,s){
+  let band=s.initialBand,session=1,context=1,epoch=1,until=-1,streak=0,lastQualified=-1,lastSample=-1,previous=null;
+  const samples=[],fresh=[];
+  for(const row of x.rows){
+   const t=row.tick,z=s.steps[t],fault=z.observation??{};
+   if(Object.keys(fault).some(k=>!["sampleTick","complete"].includes(k)))return false;
+   if(z.restart===true){session++;context=1;epoch=1;until=-1}
+   if(z.contextChange===true){context++;epoch++}
+   const moved=z.externalBand!==undefined&&z.externalBand!==band;
+   if(moved){band=z.externalBand;epoch++;until=Math.max(until,t+5)}
+   const generation=[session,context,epoch,band].join("/");
+   if(generation!==previous||moved){streak=0;lastQualified=-1;fresh.length=0}
+   previous=generation;
+   const alt=band===2?5:2,values={current:z.proxy[band],target:z.proxy[alt]};
+   samples.push({generation,values});
+   const at=Object.hasOwn(fault,"sampleTick")?fault.sampleTick:t,source=samples[at];
+   const complete=!!source&&source.generation===generation&&(!Object.hasOwn(fault,"complete")||fault.complete===true)&&Object.values(source.values).every(proxy);
+   let forecastNegative=false;
+   if(complete&&at===t){
+    fresh.push(values);if(fresh.length>4)fresh.shift();
+    if(fresh.length===4){
+     const result={};
+     for(const k of ["current","target"]){
+      const diffs=fresh.slice(1).map((q,i)=>q[k]-fresh[i][k]).sort((a,b)=>a-b);
+      if(diffs[2]-diffs[1]<=3&&diffs[1]-diffs[0]<=3){
+       const v=values[k]+3*Math.max(-4,Math.min(4,diffs[1]));
+       if(proxy(v))result[k]=v;
+      }
+     }
+     forecastNegative=Object.keys(result).length===2&&!positive(result);
+    }
+   }else fresh.length=0;
+   let kind="abstain",reason="missing_stale_repeated_or_noncomparable";
+   if(complete&&Number.isInteger(at)&&at>=0&&at<=t&&t-at<=1&&at>lastSample&&(!moved||at===t)){
+    lastSample=at;kind="hold";const p=source.values;
+    if(!positive(p)){reason="threshold_or_margin_not_met";streak=0;lastQualified=-1}
+    else{
+     if(at!==lastQualified+1)streak=0;
+     lastQualified=at;streak++;
+     if(t<until){reason="cooldown_or_backoff";streak=0;lastQualified=-1}
+     else if(streak<3)reason="persistence_not_met";
+     else{
+      streak=0;lastQualified=-1;
+      if(x.policy==="trend_veto"&&forecastNegative)reason="forecast_veto";
+      else{
+       kind="recommend";reason="synthetic_condition_met";until=t+(z.accept?5:8);
+       if(z.accept){band=alt;epoch++}
+      }
+     }
+    }
+   }else{streak=0;lastQualified=-1}
+   if(row.decision.kind!==kind||row.decision.reason!==reason)return false;
+  }
+  return true;
+ }
+ check("P2522 compatible policy decision reasons",r.policies.every(x=>policyReasons(x,ss.find(s=>s.name===x.scenario))));
  check("forecast denominator and confusion conservation",r.forecasts.every(x=>[x.lastValue,x.trend,x.pairedBaseline].every(m=>m.issued+m.abstained===x.opportunities&&m.issued===m.scored+m.censored&&m.tp+m.fp+m.tn+m.fn===m.scored)&&x.trend.scored===x.pairedBaseline.scored));
  check("forecast no action or authority",r.forecasts.every(x=>!x.action&&!x.authority&&x.records.every(y=>!y.action&&!y.authority)));
  check("policy conservation and no actions",r.policies.every(x=>{const m=x.metrics;return !x.action&&!x.authority&&m.steps===m.abstain+m.hold+m.recommend&&m.recommend===m.accepted+m.refused&&x.rows.every(y=>!y.decision.action&&!y.decision.authority&&(y.before!==y.band)===(y.outcome==="modeled_accept"))}));
@@ -97,6 +195,16 @@ function checks(emit){
  check("trend policy future metamorphic",ss.every(s=>eq(simulate({...s,steps:s.steps.slice(0,24)},"smart",undefined,"trend_veto").rows,simulate({...s,steps:s.steps.map((x,i)=>i<24?x:{...x,proxy:{2:-50,5:-90},utility:{2:100,5:0},accept:false})},"smart",undefined,"trend_veto").rows.slice(0,24))));
  check("veto count and no feedback/transfer",r.policies.filter(x=>x.policy==="trend_veto").every(x=>x.metrics.vetoes===x.rows.filter(y=>y.decision.reason==="forecast_veto").length&&x.rows.filter(y=>y.decision.reason==="forecast_veto").every(y=>y.outcome==="none"&&y.before===y.band)));
  const o=(tick,extra={})=>({kind:"synthetic_comparable_pair",client:"a",tick,session:1,context:1,epoch:1,band:2,complete:true,ambiguous:false,pairSession:1,pairContext:1,pairEpoch:1,pairBand:2,sampleTick:tick,current:-70-tick,target:-65+tick,...extra});
+ check("P2522 optional dated move flag shared by forecast and policy",(()=>{
+  for(const value of [null,0,1,"true",{},[],undefined]){
+   const q=o(0,{externalChange:value});
+   if(forecastFactory()(q).reason!=="invalid_envelope"||decideFactory("smart").decide(q).reason!=="invalid_envelope")return false;
+  }
+  for(const q of [o(0),o(0,{externalChange:false}),o(0,{externalChange:true})]){
+   if(!forecastFactory()(q).baseline||decideFactory("smart").decide(q).kind==="abstain")return false;
+  }
+  return true;
+ })());
  let f=forecastFactory();[0,1,2].forEach(t=>f(o(t)));let x=f(o(3));
  check("exact linear forecast and horizon",x.trend.current===-76&&x.trend.target===-59&&x.horizon===3);
  const fences=[{sampleTick:2},{complete:false},{ambiguous:true},{kind:"p1_uncalibrated"},{pairEpoch:2},{target:null},{client:"b"},{context:2,pairContext:2},{epoch:2,pairEpoch:2},{session:2,pairSession:2},{band:5}];
@@ -121,6 +229,6 @@ function checks(emit){
  emit("P23 VETO CONTROL "+JSON.stringify({reference:ref.metrics,variant:veto.metrics}));
  return {n,r};
 }
-const {n,r}=checks(console.log);if(n!==36)throw Error('count '+n);
+const {n,r}=checks(console.log);if(n!==40)throw Error('count '+n);
 for(const {records,...x} of r.forecasts)console.log('P23 FORECAST '+JSON.stringify(x));
 for(const {rows,...x} of r.policies)console.log('P23 POLICY '+JSON.stringify(x));

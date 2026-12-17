@@ -42,3 +42,19 @@ The original 1,266-line evidence digest is unchanged. The additional workflow ch
 ## Limits
 
 V3 remains suitable for planning with curated offline examples only. Device integration and operational use remain blocked. The trend and veto remain experimental. Strict authority remains WAIT_AUTHORITY. B-TOPO-01 and B-WIRE-02 remain BLOCKED, B-RF remains OPEN and G6 remains HOLD. P2.5.19 requires an independent targeted review of the frozen successor. This document grants no operational authority.
+
+## P2.5.20 · Measurement witness feasibility
+
+Persistent conflict needs an earlier retained reading at which the final measurement identity could have been visible. With n distinct useful clocks, exact k transitions and span s, the latest potentially matching earlier band index j is n−2 when k<n−1, and n−3 otherwise. For a saturated count use the minimum actual transition count 32, not the displayed 31. A negative index excludes an internal witness. The earliest possible age at j is max(n−1−j, s−5000j), with a strictly less than 5,000 ms requirement for beacon reception.
+
+If no internal witness fits, a prior retained break must admit a witness within the frame and time budget. Invalid groups or association conflicts may contain a valid page; unknown association needs a separate earlier clock; a capture gap imposes at least 5,001 ms; a same-band context change can admit a matching prior group only when a return to the final identity is possible. A witness may serve both measurement dimensions. Final same-clock disagreement cannot substitute for a persistent witness in the same dimension. Discarded frames cannot supply evidence. These are necessary bounds on representability, not reconstruction, origin attestation or a claim of complete reachability.
+
+## P2.5.21 · Optional metadata consistency
+
+A unique client capability key must contain a non-null, non-array object. An empty record may carry entirely unknown capabilities; duplicate matching keys remain ambiguous even if one value is malformed. Missing metadata retains its distinct status. For the frozen r24 reference subset, an optional compatible request time is strictly less than 15,000 ms before reception; a present identifier is a positive safe integer and requested mode is 0–2. Pending request fields are incompatible with a compatible summary. Optional report-info and antenna-id are unsigned 8-bit and parent-tsf unsigned 16-bit. No new mandatory fields, origin claim or change to frozen captures. Unusable reports cannot suppress a subsequent coherent reading by contributing a false conflict.
+
+## P2.5.22–23 · Synthetic input and evidence
+
+The optional dated-movement flag must be boolean in the common synthetic envelope. Mathematical bounds use the inclusive endpoints on the baseline scale, avoiding subtractive roundoff at decimal boundaries. An independent fixed-association trajectory oracle checks issued and censored forecast details and reasons before drawing conclusions from error totals. A separate oracle reconstructs Smart policy eligibility, timers, persistence and veto reasons for the preregistered scenarios. Mutations of an unscored value, an inconsistent reason, witness feasibility, malformed capability, optional RF age and widths, movement flag and fractional predicate must fail the specified assertion. Model parameters, historical records, frozen fixtures and experimental adverse outcomes are unchanged.
+
+The independent re-review of this successor remains outstanding. No operational authority is granted.
