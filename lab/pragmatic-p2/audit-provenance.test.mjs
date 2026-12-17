@@ -41,3 +41,37 @@ check('P2510 unseen delayed sample in same generation and first fresh sample rem
  const gap=decideFactory('hold');assert.equal(gap.decide(o(0)).kind,'hold');assert.equal(gap.decide(o(2,{epoch:2,pairEpoch:2,sampleTick:1})).kind,'hold');
 });
 assert.equal(n,15);
+
+check('P2515 explicit external movement dates the new generation across a missing tick',()=>{
+ for(const policy of ['hold','threshold','margin','persistence','smart'])for(const band of [2,5]){
+  const prev=band===2?5:2;
+  const now={band,pairBand:band,epoch:2,pairEpoch:2};
+  for(const dated of [false,true])for(const sampleTick of [1,2]){
+   const p=decideFactory(policy);
+   p.decide(o(0,{band:prev,pairBand:prev,current:-60,target:-80}));
+   const d=p.decide(o(2,{...now,externalChange:dated,sampleTick}));
+   assert.equal(d.kind==='abstain',dated&&sampleTick===1);
+   if(d.kind==='abstain')assert.notEqual(p.decide(o(3,{...now,sampleTick:2})).kind,'abstain');
+  }
+  const isolated=decideFactory(policy);
+  assert.equal(isolated.decide(o(2,{...now,externalChange:true,sampleTick:1})).kind,'abstain');
+  assert.equal(isolated.decide(o(3,{...now,externalChange:'yes'})).reason,'invalid_envelope');
+ }
+});
+check('P2515 dated event resets persistence and preserves integrated timing',()=>{
+ for(const delayed of [true,false]){
+  const p=decideFactory('persistence');
+  p.decide(o(0,{current:-60,target:-80}));
+  const direct=[2,3,4,5].map(t=>p.decide(o(t,{band:5,pairBand:5,epoch:2,pairEpoch:2,
+   externalChange:t===2,sampleTick:t-Number(delayed)})).kind);
+  const s=scenario(Array.from({length:6},(_,t)=>step({proxy:{2:-55,5:-80},
+   ...(t===2?{externalBand:5}:{}),observation:t===1?{complete:false}:delayed&&t>=2?{sampleTick:t-1}:{}})));
+  const integrated=simulate(s,'persistence').rows.slice(2).map(r=>r.decision.kind);
+  assert.deepEqual(direct,delayed?['abstain','hold','hold','recommend']:['hold','hold','recommend','hold']);
+  assert.deepEqual(direct,integrated);
+ }
+ const p=decideFactory('persistence');
+ assert.deepEqual([0,1,2,3,4].map(t=>p.decide(o(t,{externalChange:t===2})).kind),
+  ['hold','hold','hold','hold','recommend']);
+});
+assert.equal(n,17);

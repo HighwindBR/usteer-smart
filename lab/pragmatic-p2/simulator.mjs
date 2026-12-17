@@ -16,7 +16,7 @@ function decideFactory(name,config){
  const output=(kind,reason,target=null)=>({kind,reason,target,action:false,authority:false});
  const clear=()=>{streak=0;lastQualified=-1};
  const decide=o=>{
-  if(!validEnvelope(o)){clear();pending=null;return output("abstain","invalid_envelope")}
+  if(!validEnvelope(o)||(Object.hasOwn(o,"externalChange")&&typeof o.externalChange!=="boolean")){clear();pending=null;return output("abstain","invalid_envelope")}
   if(client!==null&&client!==o.client){clear();pending=null;return output("abstain","wrong_client")}
   client=o.client;
   if(o.tick<=lastTick){clear();pending=null;return output("abstain","repeated_or_reversed_tick")}
@@ -26,6 +26,9 @@ function decideFactory(name,config){
   // Global synthetic tick never restarts. Keep consumed sample high-water mark
   // separately from policy persistence and from generation boundaries.
   if(session!==null&&(o.session!==session||o.context!==context||o.epoch!==epoch))generationFloor=generationLastTick+1;
+  // The movement is dated at this tick, before sampling. Without a dated
+  // movement, retain the weaker floor for previously unseen delayed pairs.
+  if(o.externalChange===true){generationFloor=o.tick;clear()}
   lastBand=o.band;
   if(o.session!==session){session=o.session;until=-1;clear()}
   if(o.context!==context||o.epoch!==epoch){context=o.context;epoch=o.epoch;clear()}
