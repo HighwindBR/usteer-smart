@@ -207,3 +207,19 @@ check('P2516 unusable scalar objects do not make JSON key order observable',()=>
  }
 });
 assert.equal(n,24);
+
+check('P2518 not_provided describes the absence of the metadata block',()=>{
+ const name='synthetic-radio';
+ const metadata={expected:[{name,bssid:ap,freq:2462}],nodes:{[name]:{bssid:ap,freq:2462,load:0,noise:-97}}};
+ for(const [produce,validate,read] of [[h2,validateOutputV2,readOutputV2],[h3,validateOutputV3,readOutputV3]]){
+  const absent=produce(input()).observation.metadata;
+  assert.deepEqual([absent.capabilityStatus,absent.roster,absent.channels],['not_provided','unknown',[]]);
+  const z=clone(produce({...input(),metadata})),m=z.observation.metadata;
+  assert.deepEqual([m.capabilityStatus,m.roster,m.channels.length],['absent_invalid_or_ambiguous','match_observed',1]);
+  m.capabilityStatus='not_provided';
+  assert(!validate(z));assert.throws(()=>read(z),TypeError);
+  m.roster='unknown';assert(!validate(z));
+  m.roster='mismatch_observed';m.channels=[];assert(!validate(z));
+ }
+});
+assert.equal(n,25);

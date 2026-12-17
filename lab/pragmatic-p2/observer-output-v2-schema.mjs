@@ -25,7 +25,8 @@ function metadata(m){
  if(!m.channels.every(x=>keys(x,['frequencyMHz','identityValid','legacyLoad','legacyNoiseDbm','collectionAge','validity','validatedOccupationPercent'])&&frequency(x.frequencyMHz)&&bool(x.identityValid)&&nullOr(x.legacyLoad,v=>int(v,0,100))&&nullOr(x.legacyNoiseDbm,v=>int(v,-127,-1))&&x.collectionAge==='unknown'&&x.validity==='legacy_unverified'&&x.validatedOccupationPercent===null))return false;
  if(m.roster==='match_observed'&&!m.channels.length||m.roster!=='unknown'&&m.channels.some(x=>!x.identityValid))return false;
  const c=m.capabilities;
- if(c===null)return one(m.capabilityStatus,['not_provided','absent_invalid_or_ambiguous']);
+ if(m.capabilityStatus==='not_provided')return c===null&&m.roster==='unknown'&&m.channels.length===0;
+ if(c===null)return m.capabilityStatus==='absent_invalid_or_ambiguous';
  if(m.capabilityStatus!=='single_declared_key'||!keys(c,['btm','linkMeasurement','mbo','beaconModes','btmResponse'])||![c.btm,c.linkMeasurement,c.mbo].every(x=>nullOr(x,bool))||!nullOr(c.beaconModes,v=>Array.isArray(v)&&v.length<=3&&new Set(v).size===v.length&&v.every(x=>one(x,['PASSIVE','ACTIVE','TABLE']))))return false;
  return nullOr(c.btmResponse,b=>keys(b,['code','ageAtReadMs','correlation','transfer'])&&int(b.code,0,255)&&int(b.ageAtReadMs,1,Number.MAX_SAFE_INTEGER)&&b.correlation==='unverified'&&b.transfer==='unknown');
 }

@@ -23,7 +23,7 @@ check('negative results not hidden',manifest.p23.trend.currentAE+manifest.p23.tr
 check('evidence explicitly synthetic no action',manifest.scope==='synthetic_experiments_not_client_data'&&!manifest.action&&!manifest.authority);
 // Freeze the exact experimental records, not just aggregates or cardinalities.
 // Digest independently derived from the audited CI/job and reproduced local records;
-// excludes P2 HISTORICAL NEGATIVE, which the original workflow does not tee here.
+// excludes P2 HISTORICAL NEGATIVE. The full stream has its own additional check.
 const records=lines.filter(x=>/^(P2 RESULT|P22 ROW|P22 SUMMARY|P23 FORECAST|P23 POLICY|P23 VETO CONTROL) \{/.test(x));
 check('P25 exact historical experiment record stream',records.length===1266&&sha256(records.join('\n')+'\n')==='228ce3dd39ca4be6f233c2d945cad8479ab36efbe3e1eb0fc05b4ab5a1c2e3fe');
 check('P25 immutable original evidence manifest',sha256(manifestBytes)==='997bcc6d2e2073b55f0ecb6a45e67ea2a5dadba7039e216a737a2b72538b6761'&&manifest.contract==='pragmatic_observer_experiment_evidence_v1'&&manifest.action===false&&manifest.authority===false&&manifest.source.commit==='e5d00af7e46949d4ddae21d809601cfb641e6279'&&manifest.source.run===49601707350&&manifest.source.job===152746513617);

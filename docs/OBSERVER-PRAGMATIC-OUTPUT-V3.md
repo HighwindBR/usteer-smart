@@ -7,3 +7,7 @@ V3 retains V2 structure, units, abstentions and authority constants, but histori
 Final tied group requires explicitly valid query (including declared unknown); missing/null/bad query or invalid page gives null observation. Earlier invalid equal-clock groups do not seed history. The reader validates useful read count, elapsed span (distinct integer milliseconds, at most 5 s gap, at most 60 s window), truncation requires at least 33 reads and 31 observed changes, and known association iff history has useful reads. Unknown association cannot have useful history. Equal-clock status requires a dimension flag or coverage conflict; requests-only conflict valid. Unknown signal/alternative reasons follow association, final conflict, identity, coverage and measurement flag precedence. No verification of hidden source history by reader.
 
 Scope remains offline lab, WAIT_AUTHORITY, no action, no operational qualification. Planning-only Dashboard; independent targeted re-audit required before any later gate decision.
+
+## Post-bb1260c reader rules
+
+See [P2.5.14 through P2.5.18](OBSERVER-P25-COHERENCE.md) for the shared V2/V3 rules and their limits. In particular, the stability counter can restart inside the same measurement window. One useful read since a reset can still have earlier evidence. The two flags apply independently to the otherwise displayable scalars. A missing metadata block has capabilityStatus `not_provided`, an unknown roster and no channels. Forecast arithmetic is checked in the model suite separately from the versioned reader.

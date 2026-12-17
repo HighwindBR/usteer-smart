@@ -15,3 +15,7 @@ Planning-only Dashboard: isolated read-only historical display from curated fixt
 ## Residual audit disposition
 
 The independent re-audit of 4119d57 rejected the original semantic-coherence guarantee. Historical exact V2 remains available at that SHA. The residual lab implementation now strengthens validation and rejects unrepresentable persistent measurement conflicts as unavailable; see the explicitly versioned V3 for granular representation. Neither version is qualified for direct per-device integration. No implicit migration.
+
+## Post-bb1260c reader rules
+
+The transitional V2 and V3 implementations share the window, coverage, beacon and metadata rules in [P2.5.14 through P2.5.18](OBSERVER-P25-COHERENCE.md). Select a reader by explicit version and keep the producer revision with the fixture. These checks enforce necessary relationships among visible fields. They cannot reconstruct hidden frames or certify that every accepted projection was produced by the lab. A V2 observation remains unavailable when a measurement conflict would need the V3 flags.

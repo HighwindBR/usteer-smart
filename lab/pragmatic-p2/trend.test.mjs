@@ -20,6 +20,13 @@ function checks(emit){
   passive(y)&&pair(y.baseline)&&pair(y.trend)&&typeof y.reason==="string"&&y.reason.length>0)));
  check("P2517 explicit passive decision flags",r.policies.every(x=>passive(x)&&x.rows.every(y=>
   passive(y.decision)&&typeof y.decision.reason==="string"&&y.decision.reason.length>0)));
+ // This bound belongs to the pinned three-tick model, outside the JSON schema.
+ const fitsModel=(base,trend)=>trend===null||base!==null&&
+  ["current","target"].every(k=>Math.abs(trend[k]-base[k])<=12);
+ const base={current:-64,target:-60};
+ check("P2518 three-tick model bound on issued and censored predictions",
+  fitsModel(base,{current:-52,target:-72})&&!fitsModel(base,{current:-1,target:-60})&&
+  r.forecasts.every(x=>x.records.every(row=>fitsModel(row.baseline,row.trend))));
  // Independently reduce each published trajectory's actual details and truth.
  const sameFields=(a,b)=>Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k]===b[k]);
  const counters=()=>({issued:0,abstained:0,censored:0,scored:0,currentAE:0,targetAE:0,gapAE:0,tp:0,fp:0,tn:0,fn:0});
@@ -114,6 +121,6 @@ function checks(emit){
  emit("P23 VETO CONTROL "+JSON.stringify({reference:ref.metrics,variant:veto.metrics}));
  return {n,r};
 }
-const {n,r}=checks(console.log);if(n!==35)throw Error('count '+n);
+const {n,r}=checks(console.log);if(n!==36)throw Error('count '+n);
 for(const {records,...x} of r.forecasts)console.log('P23 FORECAST '+JSON.stringify(x));
 for(const {rows,...x} of r.policies)console.log('P23 POLICY '+JSON.stringify(x));

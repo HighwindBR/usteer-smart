@@ -51,12 +51,13 @@ jobs:
           set -euo pipefail
           log="$RUNNER_TEMP/p2-experiment.log"
           node lab/pragmatic-p2/simulator.test.mjs | tee "$log"
-          node lab/pragmatic-p2/p1-boundary.test.mjs
+          node lab/pragmatic-p2/p1-boundary.test.mjs | tee -a "$log"
           node lab/pragmatic-p2/sensitivity.test.mjs | tee -a "$log"
           node lab/pragmatic-p2/trend.test.mjs | tee -a "$log"
           node lab/pragmatic-p2/observer-output.test.mjs
           node lab/pragmatic-p2/audit-provenance.test.mjs
           node lab/pragmatic-p2/observer-evidence.test.mjs "$log"
+          node lab/pragmatic-p2/observer-history.test.mjs "$log"
           python3 lab/pragmatic-p2/audit-mutations.py "$log"
           node lab/pragmatic-p2/observer-output-v2.test.mjs
           node lab/pragmatic-p2/observer-output-v3.test.mjs
