@@ -29,6 +29,15 @@ function pageShape(p,q){
  }return true;
 }
 
+// Tie signatures consume scalars only, even for reports that cannot supply RCPI.
+const scalarOrNull=value=>uint(value)?value:null;
+function compatibleSummary(d){
+ if(d.correlation_status!=="compatible")return false;
+ if(Object.hasOwn(d,"correlation_candidates")&&d.correlation_candidates!==1)return false;
+ return !Object.hasOwn(d,"compatible_request_sent_ms")||
+  (uint(d.compatible_request_sent_ms)&&uint(d.received_ms)&&d.compatible_request_sent_ms<=d.received_ms);
+}
+
 function adaptPage(p,q={scope:"unknown"}){
  const bad={valid:false,reason:"page_contract",action:false,authority:false,clients:[],reports:[],view:"unknown"};
  if(!pageShape(p,q))return bad;
@@ -54,10 +63,10 @@ function adaptPage(p,q={scope:"unknown"}){
   const bound=whole&&u&&u.bssid===receiver&&u.context===d.receiver_context_at_receive&&u.context===d.receiver_context_current&&u.epoch===d.association_epoch_at_receive&&u.epoch===d.association_epoch_current&&u.freq===d.receiver_freq_at_receive_mhz&&u.freq===d.receiver_freq_current_mhz&&uint(d.target_context_at_receive)&&d.target_context_at_receive>0&&d.target_context_at_receive===d.target_context_current&&d.target_freq_at_receive_mhz===d.target_freq_current_mhz;
   // Frozen quality.c requires present nonzero start-time, present duration, and compatible local-request status.
   // Only exact safe integers in parsed JSON can be inspected; no attestation of the request.
-  const qualityMetadata=uint(d.report_metadata?.["start-time"])&&d.report_metadata["start-time"]>0&&uint(d.report_metadata?.duration)&&d.correlation_status==="compatible";
+  const qualityMetadata=uint(d.report_metadata?.["start-time"])&&d.report_metadata["start-time"]>0&&uint(d.report_metadata?.duration)&&d.report_metadata.duration<=65535&&compatibleSummary(d);
   const targetOk=qualityMetadata&&d.source==="beacon_report"&&bssidIdentity(receiver)&&bssidIdentity(target)&&target!==receiver&&band(d.target_freq_current_mhz)!==null&&u&&band(d.target_freq_current_mhz)!==u.band&&d.report_frequency_status==="matches_ap_at_receive"&&d.report_primary_freq_mhz===d.target_freq_current_mhz&&d.metadata_status==="partial_or_present"&&d.report_metadata?.["rep-mode"]===0&&d.report_late===false&&d.report_incapable===false&&d.report_refused===false;
   const usable=Boolean(completeDown&&bssidIdentity(id)&&d.target_freq_mhz===d.target_freq_at_receive_mhz&&reportPrimaryFreq(d.report_metadata)===d.report_primary_freq_mhz&&num&&time&&quality&&bound&&targetOk&&d.possible_repeat===false&&d.possible_repeat_count===0&&d.correlation==="unverified"&&d.correlation_verified===false);
-  reports.push({id,receiver,target,source:d.source,receivedMs:uint(d.received_ms)?d.received_ms:null,receiverContext:d.receiver_context_at_receive??null,receiverEpoch:d.association_epoch_at_receive??null,receiverFreq:d.receiver_freq_at_receive_mhz??null,targetContext:d.target_context_at_receive??null,targetFreq:d.target_freq_at_receive_mhz??null,rcpiRaw:uint(d.rcpi_raw)&&d.rcpi_raw<=255?d.rcpi_raw:null,rsniRaw:uint(d.rsni_raw)&&d.rsni_raw<=255?d.rsni_raw:null,quality:d.quality?.status==="reference_candidate"?"reference_candidate":"limited_or_unknown",targetEvidence:usable?"recent_report_unverified":"unknown",targetDbm:usable?(d.rcpi_raw-220)/2:null,rfAge:"unknown"});
+  reports.push({id,receiver,target,source:d.source,receivedMs:uint(d.received_ms)?d.received_ms:null,receiverContext:scalarOrNull(d.receiver_context_at_receive),receiverEpoch:scalarOrNull(d.association_epoch_at_receive),receiverFreq:scalarOrNull(d.receiver_freq_at_receive_mhz),targetContext:scalarOrNull(d.target_context_at_receive),targetFreq:scalarOrNull(d.target_freq_at_receive_mhz),rcpiRaw:uint(d.rcpi_raw)&&d.rcpi_raw<=255?d.rcpi_raw:null,rsniRaw:uint(d.rsni_raw)&&d.rsni_raw<=255?d.rsni_raw:null,quality:d.quality?.status==="reference_candidate"?"reference_candidate":"limited_or_unknown",targetEvidence:usable?"recent_report_unverified":"unknown",targetDbm:usable?(d.rcpi_raw-220)/2:null,rfAge:"unknown"});
  }
  return {valid:true,action:false,authority:false,view:whole?"visible_single_page":"partial_or_filtered",atMs:now,coverage,clients,reports};
 }

@@ -30,7 +30,12 @@ jobs:
           git merge-base --is-ancestor 4119d57aa84c654a30bb47678a7dab3c4d868ff7 HEAD
           test "$(git rev-parse 4119d57aa84c654a30bb47678a7dab3c4d868ff7^{tree})" = b54829153a424dc1d434b715537c8d420608a3dc
           git diff --exit-code 368f3a2e4755fc94a1fe2d34838ea271af1bc040 HEAD -- observer CMakeLists.txt '*.c' '*.h'
-          git diff --exit-code 23e5a8dce861bea85548c8e678883d1c48078a08 HEAD -- lab/pragmatic-rf ':!lab/pragmatic-rf/adapter.mjs' ':!lab/pragmatic-rf/report.mjs' ':!lab/pragmatic-rf/diagnostics.mjs' ':!lab/pragmatic-rf/diagnostics.test.mjs' ':!lab/pragmatic-rf/audit-identity.test.mjs' ':!lab/pragmatic-rf/audit-temporal.test.mjs'
+          git diff --exit-code 23e5a8dce861bea85548c8e678883d1c48078a08 HEAD -- lab/pragmatic-rf ':!lab/pragmatic-rf/adapter.mjs' ':!lab/pragmatic-rf/adapter.test.mjs' ':!lab/pragmatic-rf/report.mjs' ':!lab/pragmatic-rf/diagnostics.mjs' ':!lab/pragmatic-rf/diagnostics.test.mjs' ':!lab/pragmatic-rf/audit-identity.test.mjs' ':!lab/pragmatic-rf/audit-temporal.test.mjs'
+          # The synthetic receiver clock is 9999. Pin the one adjustment
+          # to its request timestamp, preserving every original assertion.
+          git show 23e5a8dce861bea85548c8e678883d1c48078a08:lab/pragmatic-rf/adapter.test.mjs |
+            sed 's/received_ms:9999,last_received_ms:9999/compatible_request_sent_ms:9998,received_ms:9999,last_received_ms:9999/' |
+            cmp - lab/pragmatic-rf/adapter.test.mjs
           node --version
       - name: Retain existing P0 and P1 regression coverage
         run: |

@@ -19,7 +19,7 @@ const perm=xs=>xs.length<2?[xs]:xs.flatMap((x,i)=>perm(xs.filter((_,j)=>j!==i)).
 const empty=()=>{const f=frame();f.page.uplink=[];f.page.pagination.uplink=pg(0);return f};
 const partial=()=>{const f=frame();f.query.scope='filtered';return f};
 const ambiguous=()=>{const f=frame();f.page.uplink.push({...f.page.uplink[0],bssid:alt});f.page.pagination.uplink=pg(2);return f};
-function beacon(){const f=frame();f.page.downlink=[{...p.downlink[0],mac:id,receiver_bssid:ap,target_bssid:alt,target_context_at_receive:5,target_context_current:5,association_epoch_at_receive:1,association_epoch_current:1,received_ms:9999,last_received_ms:9999,receive_age_ms:1,last_receive_age_ms:1,fresh:true,rsni_raw:36,rsni_status:'in_range',standard_rsni_db_x2:16,possible_repeat:false,possible_repeat_count:0,report_late:false,report_incapable:false,report_refused:false,report_metadata:{...p.downlink[0].report_metadata,'rep-mode':0},quality:clone(p.downlink[1].quality)}];f.page.pagination.downlink=pg(1);return f}
+function beacon(){const f=frame();f.page.downlink=[{...p.downlink[0],mac:id,receiver_bssid:ap,target_bssid:alt,target_context_at_receive:5,target_context_current:5,association_epoch_at_receive:1,association_epoch_current:1,compatible_request_sent_ms:9998,received_ms:9999,last_received_ms:9999,receive_age_ms:1,last_receive_age_ms:1,fresh:true,rsni_raw:36,rsni_status:'in_range',standard_rsni_db_x2:16,possible_repeat:false,possible_repeat_count:0,report_late:false,report_incapable:false,report_refused:false,report_metadata:{...p.downlink[0].report_metadata,'rep-mode':0},quality:clone(p.downlink[1].quality)}];f.page.pagination.downlink=pg(1);return f}
 function reread(f,t=10001){const a=clone(f);a.page.monotonic_ms=t;for(const u of a.page.uplink)u.collection_age_ms=t-u.collected_ms;for(const d of a.page.downlink)d.receive_age_ms=d.last_receive_age_ms=t-d.received_ms;return a}
 const reject=(frames,edit)=>{for(const [produce,validate,read] of [[h,validateOutputV3,readOutputV3],[show2,validateOutputV2,readOutputV2]]){const z=clone(produce(frames));edit(z.observation);assert.equal(validate(z),false);assert.throws(()=>read(z),TypeError)}};
 let n=0;function check(name,f){f();n++;console.log('Z PASS P259 '+name)}
@@ -170,3 +170,40 @@ check('P2514 distinct witnesses respect frame budget and reception age',()=>{
  assert(validateOutputV3(y));
 });
 assert.equal(n,22);
+
+check('P2516 duration and redundant correlation fields gate usable beacons',()=>{
+ const good=beacon();
+ const faults=[
+  d=>d.report_metadata.duration=65536,
+  d=>d.report_metadata.duration=Number.MAX_SAFE_INTEGER,
+  ...[0,2,'1',null].map(count=>d=>d.correlation_candidates=count),
+  ...[10000,-1,1.5,'9998',null].map(t=>d=>d.compatible_request_sent_ms=t)
+ ];
+ for(const apply of faults){
+  const bad=clone(good),d=bad.page.downlink[0];apply(d);
+  for(const o of runBoth([bad]))assert.deepEqual([o.signal.value,o.alternative.rcpiDbm],[-53,null]);
+  Object.assign(d,{rcpi_raw:100,standard_rcpi_dbm_x2:-120});
+  for(const o of runBoth([bad,reread(good)]))
+   assert.deepEqual([o.signal.value,o.alternative.rcpiDbm],[-53,-41]);
+ }
+ for(const duration of [0,65535])for(const sent of [undefined,9998,9999]){
+  const f=clone(good),d=f.page.downlink[0];d.report_metadata.duration=duration;
+  if(sent===undefined){delete d.compatible_request_sent_ms;delete d.correlation_candidates}
+  else{d.compatible_request_sent_ms=sent;d.correlation_candidates=1}
+  for(const o of runBoth([f]))assert.equal(o.alternative.rcpiDbm,-41);
+ }
+});
+check('P2516 unusable scalar objects do not make JSON key order observable',()=>{
+ for(const key of ['receiver_context_at_receive','association_epoch_at_receive','receiver_freq_at_receive_mhz',
+                   'target_context_at_receive','target_freq_at_receive_mhz']){
+  const a=beacon(),bad=clone(a.page.downlink[0]);
+  bad.target_bssid='02:ac:ca:01:01:03';bad[key]={one:1,two:2};
+  a.page.downlink.push(bad);a.page.pagination.downlink.returned++;
+  const b=clone(a);b.page.downlink[1][key]={two:2,one:1};
+  assert.deepEqual(a,b);assert.notEqual(JSON.stringify(a),JSON.stringify(b));
+  const expected=runBoth([a]);
+  for(const o of expected)assert.deepEqual([o.signal.value,o.alternative.rcpiDbm],[-53,-41]);
+  for(const frames of [[a,b],[b,a],[a,a]])assert.deepEqual(runBoth(frames),expected);
+ }
+});
+assert.equal(n,24);

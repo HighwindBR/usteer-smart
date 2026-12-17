@@ -47,7 +47,7 @@ check('P257 contradictory collection never restored by reread',()=>{
 const ap='02:ac:ca:01:01:01',alt='02:ac:ca:01:01:02';
 function beaconFrame(){
  const f=frame();
- f.page.downlink=[{...p.downlink[0],mac:id,receiver_bssid:ap,target_bssid:alt,target_context_at_receive:5,target_context_current:5,association_epoch_at_receive:1,association_epoch_current:1,received_ms:9999,last_received_ms:9999,receive_age_ms:1,last_receive_age_ms:1,fresh:true,rsni_raw:36,rsni_status:'in_range',standard_rsni_db_x2:16,possible_repeat:false,possible_repeat_count:0,report_late:false,report_incapable:false,report_refused:false,report_metadata:{...p.downlink[0].report_metadata,'rep-mode':0},quality:structuredClone(p.downlink[1].quality)}];
+ f.page.downlink=[{...p.downlink[0],mac:id,receiver_bssid:ap,target_bssid:alt,target_context_at_receive:5,target_context_current:5,association_epoch_at_receive:1,association_epoch_current:1,compatible_request_sent_ms:9998,received_ms:9999,last_received_ms:9999,receive_age_ms:1,last_receive_age_ms:1,fresh:true,rsni_raw:36,rsni_status:'in_range',standard_rsni_db_x2:16,possible_repeat:false,possible_repeat_count:0,report_late:false,report_incapable:false,report_refused:false,report_metadata:{...p.downlink[0].report_metadata,'rep-mode':0},quality:structuredClone(p.downlink[1].quality)}];
  f.page.pagination.downlink=pg(1);return f;
 }
 check('P257 same reception contradiction persists and independent RSSI stays visible',()=>{
