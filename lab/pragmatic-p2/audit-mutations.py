@@ -12,12 +12,21 @@ if not __debug__:
     raise RuntimeError("mutation verification requires assertions enabled")
 
 def exact_kill(returncode, stdout, marker):
-    # Node prints the thrown exception on its own unindented line. A previous
-    # PASS, source snippet, other assertion, syntax error or timeout is not it.
+    # Require agreement between the original diagnostic and the exception
+    # object. A matching header alone cannot identify a multiline message.
+    import json
+    prefix="P2517_EXCEPTION "
+    reports=[line[len(prefix):] for line in stdout.splitlines() if line.startswith(prefix)]
+    if len(reports)!=1:
+        return False
+    try:
+        report=json.loads(reports[0])
+    except ValueError:
+        return False
     errors=[(m.group(1),m.group(2)) for line in stdout.splitlines()
             if (m:=re.fullmatch(r"([A-Za-z]*Error(?: \[[A-Z0-9_]+\])?): (.*)",line))]
     return (returncode==1 and len(errors)==1
-            and errors[0] in [("AssertionError [ERR_ASSERTION]",marker),("Error",marker)]
+            and report==list(errors[0]) and errors[0] in [("AssertionError [ERR_ASSERTION]",marker),("Error",marker)]
             and "Z PASS "+marker not in stdout.splitlines())
 
 root=Path(__file__).resolve().parent.parent
@@ -32,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix="observer-mutations-") as tmp:
         data.write_text("\n".join(rows)+"\n")
     write_rows(records)
     def run(test,marker=None):
-        cmd=["node",str(w/test)]
+        cmd=["node","--require",str(w/"pragmatic-p2"/"mutation-report.cjs"),str(w/test)]
         if test.endswith("observer-evidence.test.mjs"):
             cmd.append(str(data))
         result=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=30)
@@ -67,7 +76,8 @@ with tempfile.TemporaryDirectory(prefix="observer-mutations-") as tmp:
     obj["metrics"]["accepted"]=777
     rows[i]="P23 POLICY "+json.dumps(obj,separators=(",",":"))
     write_rows(rows)
-    result=subprocess.run(["node",str(w/evidence),str(data)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=30)
+    node=["node","--require",str(p/"mutation-report.cjs")]
+    result=subprocess.run(node+[str(w/evidence),str(data)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=30)
     expected="P2.3 exact forecast totals"
     assert "Z PASS "+expected in result.stdout.splitlines()
     assert exact_kill(result.returncode,result.stdout,"P2.3 exact policy totals and supplemental control")
@@ -76,11 +86,19 @@ with tempfile.TemporaryDirectory(prefix="observer-mutations-") as tmp:
     # Real processes for negative controls, including an exact-looking PASS.
     for js in ["let =", "console.log('Z PASS '+process.argv[1]); throw Error('unrelated')",
                "throw new TypeError(process.argv[1])", "console.log(process.argv[1])"]:
-        z=subprocess.run(["node","-e",js,expected],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=10)
+        z=subprocess.run(node+["-e",js,expected],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=10)
         assert not exact_kill(z.returncode,z.stdout,expected),z.stdout
     for js in ["throw Error(process.argv[1])", "require('node:assert/strict').ok(false,process.argv[1])"]:
-        z=subprocess.run(["node","-e",js,expected],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=10)
+        z=subprocess.run(node+["-e",js,expected],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=10)
         assert exact_kill(z.returncode,z.stdout,expected),z.stdout
+    for js in [r"throw Error(process.argv[1]+'\nadditional detail')",
+               r"throw Error(process.argv[1]+'\n    at example.js:1:1')",
+               r"throw Error(process.argv[1]+'\r')",
+               r"require('node:assert/strict').ok(false,process.argv[1]+'\nmore')",
+               r"require('node:assert/strict').equal(1,2,process.argv[1]+'\nmore')"]:
+        z=subprocess.run(node+["-e",js,expected],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=10)
+        assert z.returncode==1 and "P2517_EXCEPTION " in z.stdout and not exact_kill(z.returncode,z.stdout,expected),z.stdout
+    print("Z PASS P2517 reject exception continuations including stack-shaped text")
     assert not exact_kill(-9,"Error: "+expected,expected)
     print("Z PASS P2511 mutation attribution exact X15 and process controls")
     manifest=p/"observer-evidence.json"
@@ -122,6 +140,19 @@ with tempfile.TemporaryDirectory(prefix="observer-mutations-") as tmp:
     mutate("X12-lost-record","pragmatic-p2/trend-study.mjs","records.push({tick,...p});","if(tick!==2)records.push({tick,...p});",tests[2],"P2511 forecast details exact ordered ticks")
     mutate("X12-duplicate-tick","pragmatic-p2/trend-study.mjs","records.push({tick,...p});","records.push({tick:tick===2?1:tick,...p});",tests[2],"P2511 forecast details exact ordered ticks")
     mutate("X13-duplicate-channel","pragmatic-p2/observer-output.mjs","link:p.link,metadata:p.metadata","link:p.link,metadata:{...p.metadata,channels:p.metadata.channels.map(()=>p.metadata.channels[0])}",tests[4],"P2511 historical exact channel multiset")
+    study="pragmatic-p2/trend-study.mjs"
+    ret="return {forecasts,policies};"
+    for tag,edit,marker in [
+        ("Y6-censored","forecasts[0].records[47].baseline={};","P2517 typed forecast details before censoring"),
+        ("Y7-untyped","delete policies[0].rows[4].decision.authority;","P2517 explicit passive decision flags"),
+        ("Y9-typed","forecasts[0].records[1].baseline.current=String(forecasts[0].records[1].baseline.current);","P2517 typed forecast details before censoring"),
+        ("Y16-nonfinite","forecasts[0].records[47].baseline={current:-61,target:Infinity};","P2517 typed forecast details before censoring"),
+        ("Y17-missing-action","delete forecasts[0].records[47].action;","P2517 typed forecast details before censoring"),
+    ]:
+        mutate(tag,study,ret,edit+ret,tests[2],marker)
+    mutate("Y11-same-freq-collapse","pragmatic-p2/observer-output.mjs","link:p.link,metadata:p.metadata",
+           "link:p.link,metadata:{...p.metadata,channels:p.metadata.channels.map(c=>p.metadata.channels.find(z=>z.frequencyMHz===c.frequencyMHz))}",
+           tests[4],"P2517 distinct metrics at repeated frequency in either order")
     for t in tests:
         run(t)
     print("Z PASS P25 mutation restoration positive controls")

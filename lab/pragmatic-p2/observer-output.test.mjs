@@ -22,6 +22,14 @@ check('P2511 historical exact channel multiset',JSON.stringify(multiset(r.observ
 const duplicateExpected=[{...expected[0]},{...expected[1],freq:2462}],duplicateNodes={a:{bssid:expected[0].bssid,freq:2462,load:0,noise:0},b:{bssid:expected[1].bssid,freq:2462,load:0,noise:0}};
 const duplicateChannels=hist(f,id,{expected:duplicateExpected,nodes:duplicateNodes}).observation.metadata.channels;
 check('P2511 same frequency on distinct radios remains representable',duplicateChannels.length===2&&duplicateChannels.every(c=>c.frequencyMHz===2462&&c.identityValid));
+const repeated=expected.map(item=>({...item,freq:2462}));
+const distinctMetrics=[{load:8,noise:-97},{load:72,noise:-85}];
+const projected=distinctMetrics.map(({load,noise})=>({...expectedChannels[0],identityValid:true,legacyLoad:load,legacyNoiseDbm:noise}));
+check('P2517 distinct metrics at repeated frequency in either order',[[0,1],[1,0]].every(order=>{
+ const nodes=Object.fromEntries(order.map(i=>[repeated[i].name,{...repeated[i],...distinctMetrics[i]}]));
+ const meta=hist(f,id,{expected:repeated,nodes}).observation.metadata;
+ return meta.roster==='match_observed'&&JSON.stringify(multiset(meta.channels))===JSON.stringify(multiset(projected));
+}));
 check('P1 projection always abstains from forecast',r.prediction.status==='abstain'&&r.prediction.reference===null&&r.prediction.trend===null&&r.prediction.horizonTicks===null);
 check('all native prefixes abstain',f.every((_,i)=>{const x=hist(f.slice(0,i+1));return safe(x)&&x.prediction.status==='abstain'}));
 check('all serializer pages abstain',old.pages.every((page,i)=>{const x=hist([{segment:'historical',page,query:{scope:i===8||i===9?'filtered':'unfiltered'}}],'00:00:00:00:00:00');return safe(x)&&x.prediction.status==='abstain'}));
@@ -50,6 +58,6 @@ check('synthetic output omits identity and no recommendation',!JSON.stringify(x)
 check('cross-kind input refused',describeSynthetic({kind:'historical_p1',frames:f,clientId:id}).prediction.status==='abstain');
 check('deterministic and no shared mutable history',JSON.stringify(synthetic([0,1,2,3].map(t=>o(t))))===JSON.stringify(x)&&synthetic([o(0)]).prediction.trend===null);
 check('input fixtures unchanged',JSON.stringify(native)===JSON.stringify(load('r24-native-report-fixtures.json')));
-if(count!==28)throw Error('test count '+count);
+if(count!==29)throw Error('test count '+count);
 console.log('P24 HISTORICAL EXAMPLE '+JSON.stringify(r));
 console.log('P24 SYNTHETIC EXAMPLE '+JSON.stringify(x));

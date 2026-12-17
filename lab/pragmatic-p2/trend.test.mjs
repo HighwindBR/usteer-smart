@@ -8,9 +8,18 @@ function checks(emit){
  check("14 forecasts and 28 policy paths",r.forecasts.length===14&&r.policies.length===28&&ss.every(x=>x.steps.length===48));
  check("deterministic",eq(r,run()));
  // Require every detail to exist before evaluating universal predicates.
- const exactTicks=(rows,len)=>Array.isArray(rows)&&rows.length===len&&rows.every((row,i)=>row&&row.tick===i);
+ const exactTicks=(rows,len)=>Array.isArray(rows)&&rows.length===len&&Array.from(rows).every((row,i)=>row&&row.tick===i);
  check("P2511 forecast details exact ordered ticks",r.forecasts.every(x=>x.opportunities===48&&exactTicks(x.records,48)));
  check("P2511 policy details exact ordered ticks",r.policies.every(x=>x.metrics.steps===48&&exactTicks(x.rows,48)));
+ // Validate both numbers and passive flags before censoring or coercive arithmetic.
+ const passive=x=>x?.action===false&&x.authority===false;
+ const proxy=v=>Number.isFinite(v)&&v>=-127&&v<0;
+ const pair=p=>p===null||!!p&&typeof p==="object"&&!Array.isArray(p)&&Object.keys(p).length===2&&
+  Object.hasOwn(p,"current")&&Object.hasOwn(p,"target")&&proxy(p.current)&&proxy(p.target);
+ check("P2517 typed forecast details before censoring",r.forecasts.every(x=>passive(x)&&x.records.every(y=>
+  passive(y)&&pair(y.baseline)&&pair(y.trend)&&typeof y.reason==="string"&&y.reason.length>0)));
+ check("P2517 explicit passive decision flags",r.policies.every(x=>passive(x)&&x.rows.every(y=>
+  passive(y.decision)&&typeof y.decision.reason==="string"&&y.decision.reason.length>0)));
  // Independently reduce each published trajectory's actual details and truth.
  const sameFields=(a,b)=>Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k]===b[k]);
  const counters=()=>({issued:0,abstained:0,censored:0,scored:0,currentAE:0,targetAE:0,gapAE:0,tp:0,fp:0,tn:0,fn:0});
@@ -105,6 +114,6 @@ function checks(emit){
  emit("P23 VETO CONTROL "+JSON.stringify({reference:ref.metrics,variant:veto.metrics}));
  return {n,r};
 }
-const {n,r}=checks(console.log);if(n!==33)throw Error('count '+n);
+const {n,r}=checks(console.log);if(n!==35)throw Error('count '+n);
 for(const {records,...x} of r.forecasts)console.log('P23 FORECAST '+JSON.stringify(x));
 for(const {rows,...x} of r.policies)console.log('P23 POLICY '+JSON.stringify(x));
